@@ -5,8 +5,8 @@
 // Sandboxes don't nest: inside a sandbox (`piton sandbox inside`) the launch can't apply its sandbox and the merge runs
 // in the calling session's, so this fails at once there, naming the group.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { piton, requireHost } from "./config.mjs";
@@ -206,5 +206,45 @@ await runTests({
         c.close();
         assert.equal(git(ctx.source, "rev-parse", "HEAD"), target);
         assert.ok(!existsSync(local), "the hook couldn't write a protected file");
+    },
+
+    // Names kept for the user's own files: an update that brings one is left to them, without a question. Others go on.
+    async "a source update that brings a private name is left to the user"(ctx) {
+        await trust(ctx);
+        writeFileSync(join(ctx.source, ".git/info/exclude"), "/.piton/.local\n/.piton/*.local.*\n");
+        const mine = [".piton/.local/work/P-1/plan.md", ".piton/notes.local.md"];
+        for (const path of mine) {
+            mkdirSync(dirname(join(ctx.source, path)), { recursive: true });
+            writeFileSync(join(ctx.source, path), "mine");
+        }
+        const upstream = join(ctx.dir, "upstream");
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), upstream]);
+        git(upstream, "config", "user.email", "t@t");
+        git(upstream, "config", "user.name", "t");
+        const push = () => {
+            git(upstream, "commit", "-q", "-m", "change");
+            git(upstream, "push", "-q", "origin", "HEAD:main");
+            return git(upstream, "rev-parse", "HEAD");
+        };
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { token, relay } = await piSession(c, ctx.source);
+        const update = async () => (await agentRequest(relay, token, { type: "source_update", branch: "main" })).outcome;
+        const before = git(ctx.source, "rev-parse", "HEAD");
+        for (const path of [...mine, ".piton/.local"]) {
+            mkdirSync(dirname(join(upstream, path)), { recursive: true });
+            writeFileSync(join(upstream, path), "theirs");
+            git(upstream, "add", "-f", path);
+            const target = push();
+            const left = await update();
+            assert.equal(left.kind, "left", JSON.stringify(left));
+            assert.ok(left.reason.includes(path) && left.reason.includes(`merge --ff-only ${target}`), left.reason);
+            assert.equal(git(ctx.source, "rev-parse", "HEAD"), before);
+            for (const own of mine) assert.equal(readFileSync(join(ctx.source, own), "utf8"), "mine");
+            git(upstream, "rm", "-q", path);
+        }
+        const target = push();
+        assert.deepEqual(await update(), { kind: "updated", target });
+        for (const own of mine) assert.equal(readFileSync(join(ctx.source, own), "utf8"), "mine");
+        c.close();
     },
 });

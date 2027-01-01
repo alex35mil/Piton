@@ -934,6 +934,33 @@ fn a_new_place_that_changes_files_is_noticed() {
     }
 }
 
+/// Names alone say what a change concerns: a private file, and what's above or below one.
+#[test]
+fn names_say_which_changes_concern_private_files() {
+    for path in [
+        ".piton",
+        ".piton/.local",
+        ".piton/.local/work/P-1/plan.md",
+        ".piton/config.local.toml",
+        ".piton/notes.local.md/x",
+        ".PITON/.Local/x",
+        ".piton/MCP.Local.json",
+    ] {
+        assert!(concerns(path), "{path}");
+    }
+    for path in [
+        ".piton/config.toml",
+        ".piton/rules/x.local.md",
+        ".piton/.locals",
+        ".pitons/.local",
+        "docs/.piton/.local/x",
+        "config.local.toml",
+        "README",
+    ] {
+        assert!(!concerns(path), "{path}");
+    }
+}
+
 /// What was approved is one place: when it leads to another by now, nothing is classified or written.
 #[test]
 fn an_approved_place_is_never_exchanged() {

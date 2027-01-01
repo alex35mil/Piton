@@ -400,7 +400,8 @@ impl From<UpdateError> for WorkerRefusal {
                 checkout: checkout.clone(),
                 message: e.to_string(),
             },
-            UpdateError::Apply { .. }
+            UpdateError::Private { .. }
+            | UpdateError::Apply { .. }
             | UpdateError::Merge { .. }
             | UpdateError::Checkout { .. }
             | UpdateError::Ref { .. } => Self::Failed { message: e.to_string() },

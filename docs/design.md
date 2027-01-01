@@ -578,6 +578,10 @@ says "worker".
   - without the branch: it's created at the remote's commit, tracking `origin/<branch>`;
   - on it with uncommitted changes, with commits the remote lacks, or checked out in another worktree: `left` as it
     is, with the reason;
+  - on it, and the update concerns the user's private files (`.piton/.local/`, `.piton/*.local.*`): `left`, naming the file and the
+    command to update by hand, before anyone is asked and whatever `update_protected_files` says. The incoming names decide
+    (`private_files::may_change`), so nothing on the disk can change the answer; `.piton/.local` being a link
+    refuses too. It's looked at again before the first change, and once approved files are written, which are then put back;
   - the remote no longer has it (it shipped and was deleted): `gone`, nothing to update.
 
   Each outcome is logged with how long it took, and the workflow reports it in one line. A failure never undoes the

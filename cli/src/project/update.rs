@@ -15,6 +15,9 @@
 //! hooks can't write any protected file (`.piton/config.local.toml` included). The commit is the one the remote reports,
 //! never a remote-tracking ref an agent could have rewritten. `[workers.permissions] update_protected_files` answers the
 //! question before anyone is asked. See "Workers" in docs/design.md.
+//!
+//! The source's private files are the user's alone ([`super::private_files`]): an update that concerns one is left to them,
+//! whatever they answered.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -26,14 +29,16 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    SHARED_PATH,
     depot::{CloneEnd, Depot},
     git,
     place::PlaceRefusal,
+    private_files::{UsersTurn, may_change},
     remote::{self, CommandFailure},
     repository::Repository,
     submodules,
 };
-use crate::agent::{FileMode, ProtectedRoots, Removable, Removed, read_bytes, remove_entry, write_file};
+use crate::agent::{FileMode, ProtectedRoots, Removable, Removed, read_bytes, remove_entry, shell_word, write_file};
 
 /// A full commit SHA, validated where it enters (a request, Git's output).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -334,6 +339,17 @@ pub enum UpdateError {
         files.join(", ")
     )]
     Denied { into: UpdateTarget, files: Vec<String> },
+    /// The source stays as it was, for its private files: the user brings it up to `target`.
+    #[error(
+        "{} was left as it is: {reason}. Your own files there are untouched. To update by hand, first move {SHARED_PATH} and every .piton/*.local.* file out of the checkout, then run `{}`. Keep them outside until Git ignores their names again; docs/daemon.md says how to check",
+        checkout.display(),
+        by_hand(checkout, target)
+    )]
+    Private {
+        checkout: PathBuf,
+        target: Sha,
+        reason: UsersTurn,
+    },
     /// The approved files can't be written as Git has them (a symlink or submodule, a folder swapped for a link).
     #[error("can't apply the approved change to {checkout}: {reason}")]
     Apply { checkout: PathBuf, reason: String },
@@ -349,6 +365,12 @@ pub enum UpdateError {
         branch: String,
         stderr: String,
     },
+}
+
+/// The command that does what [`apply`] would.
+fn by_hand(checkout: &Path, target: &Sha) -> String {
+    let checkout = shell_word(&checkout.to_string_lossy());
+    format!("git -C {checkout} merge --ff-only {target}")
 }
 
 /// What a shipped pull request does to the branch it merged into in the source, checked and decided: what [`apply`] does.
@@ -490,28 +512,55 @@ pub fn plan_source(
     // Files will change: before anyone is asked about them.
     remote::prepare_checkout(runner, depot, checkout, &target, &|_| {})?;
     let roots = roots(checkout, checkout);
-    let changed = git::text(
-        checkout,
-        &[
-            "diff",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            "HEAD",
-            target.as_str(),
-            "--",
-        ],
-    )
-    .map_err(|stderr| UpdateError::Merge {
-        checkout: checkout.to_path_buf(),
-        stderr,
-    })?;
+    let changed = changed(checkout, &target).map_err(|refused| refused.of(checkout, &target))?;
     let files = protected(&roots, [changed.as_str()]);
     let into = UpdateTarget::Source {
         checkout: checkout.to_path_buf(),
     };
     let approved = decide(approved, rule, into, branch, &target, files)?;
     Ok(SourcePlan::FastForward { target, approved })
+}
+
+/// Why a fast-forward doesn't go on.
+#[derive(Debug, thiserror::Error)]
+enum NotNow {
+    /// Git's message, when it can't say what would change.
+    #[error("{0}")]
+    Git(String),
+    #[error(transparent)]
+    Private(UsersTurn),
+}
+
+impl NotNow {
+    /// The error of an update of `checkout` to `target` that changed nothing, or put everything back.
+    fn of(self, checkout: &Path, target: &Sha) -> UpdateError {
+        let checkout = checkout.to_path_buf();
+        match self {
+            NotNow::Git(stderr) => UpdateError::Merge { checkout, stderr },
+            NotNow::Private(reason) => UpdateError::Private {
+                checkout,
+                target: target.clone(),
+                reason,
+            },
+        }
+    }
+}
+
+/// What a fast-forward of `checkout` to `target` changes, as Git names it, NUL-separated. Refused when it concerns the
+/// user's private files: asked again right before each change, since `HEAD` and the checkout can change meanwhile.
+fn changed(checkout: &Path, target: &Sha) -> Result<String, NotNow> {
+    let args = [
+        "diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        "HEAD",
+        target.as_str(),
+        "--",
+    ];
+    let changed = git::text(checkout, &args).map_err(NotNow::Git)?;
+    may_change(checkout, changed.split_terminator('\0')).map_err(NotNow::Private)?;
+    Ok(changed)
 }
 
 /// Whether a linked worktree of `checkout` has `local_ref` checked out.
@@ -647,6 +696,7 @@ pub fn apply(site: &Site<'_>, plan: &SourcePlan) -> Result<(), UpdateError> {
         reason,
     };
     let root = std::fs::canonicalize(checkout).map_err(|e| apply_failed(e.to_string()))?;
+    changed(checkout, target).map_err(|refused| refused.of(checkout, target))?;
     // Everything is read and checked up front, so a refusal comes before anything is written.
     let to = updates(checkout, target, approved).map_err(apply_failed)?;
     let kept = approved
@@ -656,6 +706,19 @@ pub fn apply(site: &Site<'_>, plan: &SourcePlan) -> Result<(), UpdateError> {
         .map_err(apply_failed)?;
     if let Err(reason) = set_entries(site, &root, &to) {
         return Err(apply_failed(reason + &put_back(site, &root, &kept)));
+    }
+    // Writing took a while.
+    if !kept.is_empty()
+        && let Err(refused) = changed(checkout, target)
+    {
+        let left = put_back(site, &root, &kept);
+        return Err(match left.is_empty() {
+            true => refused.of(checkout, target),
+            false => UpdateError::Merge {
+                checkout: checkout.to_path_buf(),
+                stderr: format!("{refused}{left}"),
+            },
+        });
     }
     match runner.sandboxed(checkout, &["merge", "--ff-only", target.as_str()]) {
         Ok(_) => Ok(()),
@@ -1569,7 +1632,8 @@ pub mod tests {
                 None => std::fs::remove_file(&path).unwrap(),
             }
         }
-        git(upstream, &["add", "-A"]);
+        // Also what the developer's own Git ignores everywhere.
+        git(upstream, &["add", "-A", "-f", "."]);
         git(upstream, &["commit", "-q", "-m", "change"]);
         git(upstream, &["push", "-q", "origin", "HEAD:main"]);
         Sha::try_from(git(upstream, &["rev-parse", "HEAD"])).unwrap()
@@ -2471,6 +2535,191 @@ pub mod tests {
             "mine"
         );
         assert_eq!(git(&source, &["ls-files", ".pi/settings.json"]), "");
+    }
+
+    /// A source set up as recommended, with files of the user's own, and the upstream.
+    fn with_private_files() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (dir, source, upstream) = repos();
+        std::fs::write(source.join(".git/info/exclude"), "/.piton/.local\n/.piton/*.local.*\n").unwrap();
+        for path in MINE {
+            std::fs::create_dir_all(source.join(path).parent().unwrap()).unwrap();
+            std::fs::write(source.join(path), "mine").unwrap();
+        }
+        (dir, source, upstream)
+    }
+
+    const MINE: [&str; 2] = [".piton/.local/work/P-1/plan.md", ".piton/config.local.toml"];
+
+    /// The commit, the files Git sees or ignores, and the text of the user's own.
+    fn as_it_is(source: &Path) -> (String, String, Vec<String>) {
+        let mine = MINE.map(|path| std::fs::read_to_string(source.join(path)).unwrap());
+        (head(source), status(source), mine.to_vec())
+    }
+
+    /// An update that brings a private name is left to the user, whatever they allowed: the checkout stays as it is.
+    #[test]
+    fn an_update_that_brings_a_private_name_is_left() {
+        for path in [
+            ".piton",
+            ".piton/.local",
+            ".piton/.local/other.md",
+            ".piton/.local/work/P-1",
+            ".piton/.local/work/P-1/plan.md",
+            ".piton/config.local.toml",
+            ".piton/config.local.toml/x",
+            ".piton/new.local.md",
+        ] {
+            let (_dir, source, upstream) = with_private_files();
+            let target = push(&upstream, &[(path, Some("theirs")), ("README", Some("2"))]);
+            let before = as_it_is(&source);
+            for (answer, rule) in [
+                (SourceAnswer::Ask, PermissionMode::Ask),
+                (SourceAnswer::Ask, PermissionMode::Allow),
+                (approve(&target, &[path]), PermissionMode::Ask),
+            ] {
+                let runner = Recorder::default();
+                let left = plan_source(&runner, &source, "main", &answer, rule).unwrap_err();
+                assert!(matches!(left, UpdateError::Private { .. }), "{path}: {left:?}");
+                let said = left.to_string();
+                for part in [path, "untouched", &format!("merge --ff-only {target}")] {
+                    assert!(said.contains(part), "{path}: {said}");
+                }
+                assert_eq!(runner.ran("merge"), 0, "{path}");
+                assert_eq!(as_it_is(&source), before, "{path}");
+            }
+        }
+    }
+
+    /// A project can have such a name in Git. Its changes are the user's to take, and later updates go on.
+    #[test]
+    fn a_private_name_in_git_is_left_until_the_user_took_it() {
+        let path = ".piton/team.local.md";
+        for change in [Some("newer"), None] {
+            let (_dir, source, upstream) = repos();
+            push(&upstream, &[(path, Some("team"))]);
+            git(&source, &["pull", "-q", "--ff-only", "origin", "main"]);
+            let update = || {
+                let runner = Recorder::default();
+                let plan = plan_source(&runner, &source, "main", &SourceAnswer::Ask, PermissionMode::Ask)?;
+                apply(&runner, &source, &plan)
+            };
+            push(&upstream, &[("README", Some("2"))]);
+            assert_eq!(update(), Ok(()));
+            let target = push(&upstream, &[(path, change)]);
+            assert!(matches!(update(), Err(UpdateError::Private { .. })), "{change:?}");
+            assert_eq!(std::fs::read_to_string(source.join(path)).unwrap(), "team");
+            git(&source, &["merge", "-q", "--ff-only", target.as_str()]);
+            let target = push(&upstream, &[("README", Some("3"))]);
+            assert_eq!((update(), head(&source).as_str()), (Ok(()), target.as_str()));
+        }
+    }
+
+    /// Makes the work folder a link, as a user could.
+    fn link_work_folder(source: &Path) {
+        let local = source.join(".piton/.local");
+        let kept = source.join(".git/kept");
+        std::fs::rename(&local, &kept).unwrap();
+        std::os::unix::fs::symlink(&kept, &local).unwrap();
+    }
+
+    #[test]
+    fn an_update_needs_an_ordinary_work_folder() {
+        let (_dir, source, upstream) = with_private_files();
+        push(&upstream, &[("README", Some("2"))]);
+        let runner = Recorder::default();
+        let plan = || plan_source(&runner, &source, "main", &SourceAnswer::Ask, PermissionMode::Ask);
+        let ordinary = plan().unwrap();
+        link_work_folder(&source);
+        let before = as_it_is(&source);
+        // Linked since it was planned, too.
+        for left in [plan().unwrap_err(), apply(&runner, &source, &ordinary).unwrap_err()] {
+            assert!(left.to_string().contains(".piton/.local is a link"), "{left}");
+        }
+        assert_eq!((as_it_is(&source), runner.ran("merge")), (before, 0));
+    }
+
+    /// What the update changes is read again before the first change: `HEAD` can be another commit by then.
+    #[test]
+    fn an_update_looks_again_before_it_changes_anything() {
+        let (_dir, source, upstream) = repos();
+        let start = head(&source);
+        push(&upstream, &[(".piton/team.local.md", Some("team"))]);
+        git(&source, &["pull", "-q", "--ff-only", "origin", "main"]);
+        push(&upstream, &[("README", Some("2"))]);
+        let runner = Recorder::default();
+        let plan = plan_source(&runner, &source, "main", &SourceAnswer::Ask, PermissionMode::Ask).unwrap();
+        git(&source, &["reset", "-q", "--hard", &start]);
+        let left = apply(&runner, &source, &plan).unwrap_err();
+        assert!(matches!(left, UpdateError::Private { .. }), "{left:?}");
+        assert_eq!(
+            (head(&source), status(&source), runner.ran("merge")),
+            (start, String::new(), 0)
+        );
+    }
+
+    /// Once approved files are written it looks a last time. They're put back, and what can't be is said.
+    #[test]
+    fn an_update_thats_left_late_puts_its_files_back() {
+        /// Links the work folder once `.pi/z` is written, and then does the rest.
+        struct Linked<F: Fn(&Path)>(Recorder, PathBuf, F);
+        impl<F: Fn(&Path)> GitRunner for Linked<F> {
+            fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+                self.0.sandboxed(checkout, args)
+            }
+
+            fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+                self.0.fed(checkout, args, fed)
+            }
+
+            fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+                self.0.clone_end(service)
+            }
+
+            fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+                self.0.remote(command, silence)
+            }
+
+            fn stands(&self) -> Result<(), String> {
+                if self.1.join(".pi/z").exists() && !self.1.join(".piton/.local").is_symlink() {
+                    link_work_folder(&self.1);
+                    (self.2)(&self.1);
+                }
+                Ok(())
+            }
+        }
+        let files = [".pi/old/gone.ts", ".pi/z"];
+        let started = || {
+            let (dir, source, upstream) = with_private_files();
+            let target = push(&upstream, &[(files[0], Some("newer")), (files[1], Some("z"))]);
+            let git = Recorder::default();
+            let plan = plan_source(&git, &source, "main", &approve(&target, &files), PermissionMode::Ask).unwrap();
+            (dir, source, plan)
+        };
+        let (_dir, source, plan) = started();
+        let before = as_it_is(&source);
+        let runner = Linked(Recorder::default(), source.clone(), |_| {});
+        let left = apply(&runner, &source, &plan).unwrap_err();
+        assert!(matches!(left, UpdateError::Private { .. }), "{left:?}");
+        assert_eq!(as_it_is(&source).0, before.0);
+        assert_eq!(git(&source, &["status", "--porcelain"]), "");
+        assert_eq!(std::fs::read_to_string(source.join(files[0])).unwrap(), "old");
+        assert!(!source.join(files[1]).exists());
+        assert_eq!(runner.0.ran("merge"), 0);
+
+        // A folder in the place of a file that has to go stays.
+        let (_dir, source, plan) = started();
+        let runner = Linked(Recorder::default(), source.clone(), |source| {
+            std::fs::remove_file(source.join(".pi/z")).unwrap();
+            std::fs::create_dir(source.join(".pi/z")).unwrap();
+        });
+        let failed = apply(&runner, &source, &plan).unwrap_err();
+        let said = failed.to_string();
+        assert!(matches!(failed, UpdateError::Merge { .. }), "{failed:?}");
+        assert!(
+            said.contains("is a link") && said.contains("couldn't put back .pi/z"),
+            "{said}"
+        );
+        assert!(!said.contains("left as it is") && !said.contains("untouched"), "{said}");
     }
 
     /// A file only a changed `HEAD` has isn't removed, also when the user's rule allows updates.

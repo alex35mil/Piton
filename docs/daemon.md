@@ -246,6 +246,27 @@ the apps ask, and `piton worker create` refuses (`protected_files_update`) and p
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
 creating a worker and leaves your checkout as it is after shipping.
 
+**Your own files in `.piton/`** are the work files in `.piton/.local/` and your local settings, `.piton/*.local.*`. When Piton
+updates your checkout, the commits that come in don't change them. Your hooks run then too, and can write work files, as in any
+session there. They can't write local settings.
+
+- **Recommended:** keep `.piton` and `.piton/.local` ordinary folders, and let Git ignore `.piton/.local/` and `.piton/*.local.*`.
+  Project setup checks that Git ignores the folder, and adds the line for local settings once you have some. It doesn't check whether
+  the folder is a link.
+- **When the remote brings a file with such a name,** or one in the place of `.piton` or `.piton/.local`, Piton leaves your checkout as it is, whatever
+  `update_protected_files` says. The session names the first such file. Piton updates again once the remote's
+  version no longer differs from yours in any of these names. So if they aren't meant to be in Git, remove them on the remote.
+- **To update by hand instead,** first move `.piton/.local` and every `.piton/*.local.*` file out of the checkout. Then run the command the
+  session shows. After the update, run `git -C <your checkout> check-ignore <path>` for each file, with its path in the checkout.
+  Bring a file back only if that prints the path and nothing is at that path. Otherwise a commit could take it: keep it outside.
+- **When your project keeps such a file in Git on purpose,** the same happens each time the remote changes it. Keep nothing private in it.
+  Other updates go on.
+- **While `.piton/.local` is a link,** Piton doesn't fast-forward your checkout. Make it an ordinary folder, or update by hand as above.
+- **Piton looks only at these names in the checkout's own `.piton/`.** Keep other private files out of the checkout, such as one that a local
+  settings file links to. For a project inside this one, or a name in letters that only some disks take for the same,
+  keep a copy of the private files elsewhere. For another Git repository that covers the project's folder, see
+  "Limits with work files and local settings" above.
+
 Outside the sandbox, Piton's own Git runs the filters your settings name, such as Git LFS, and no filter only the
 repository's `.git/config` names (except Git LFS's own). A touched file under one, such as git-crypt's, can show as
 changed until you run `git status` there. In a partial clone, Piton's reads download nothing by themselves: when a diff

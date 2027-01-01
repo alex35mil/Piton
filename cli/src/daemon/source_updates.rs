@@ -123,11 +123,15 @@ fn bring_up(
     answer: &SourceAnswer,
     rule: crate::config::PermissionMode,
 ) -> Result<SourceUpdated, SourceUpdateError> {
-    let plan = match update::plan_source(site, depot, branch, answer, rule) {
+    let updated = update::plan_source(site, depot, branch, answer, rule)
+        .and_then(|plan| update::apply(site, &plan).map(|()| plan));
+    let plan = match updated {
         Ok(plan) => plan,
         Err(UpdateError::Blocked(blocked)) => return Err(SourceUpdateError::Blocked(blocked)),
-        // The user's own rule, not a failure.
-        Err(e @ UpdateError::Denied { .. }) => return Ok(SourceUpdated::Left { reason: e.to_string() }),
+        // The user's own rule, or their own files: not a failure.
+        Err(e @ (UpdateError::Denied { .. } | UpdateError::Private { .. })) => {
+            return Ok(SourceUpdated::Left { reason: e.to_string() });
+        }
         Err(
             e @ (UpdateError::Connection { .. }
             | UpdateError::Authentication { .. }
@@ -139,7 +143,6 @@ fn bring_up(
             | UpdateError::Ref { .. }),
         ) => return Err(failed(e)),
     };
-    update::apply(site, &plan).map_err(failed)?;
     Ok(match plan {
         SourcePlan::Current => SourceUpdated::Current,
         SourcePlan::FastForward { target, .. }
