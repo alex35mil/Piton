@@ -193,6 +193,8 @@ pub enum Unanswered {
     TimedOut,
     /// Whoever asked stopped waiting (its connection closed).
     AskerLeft,
+    /// The user answered, but another folder is where the session's checkout was: the yes wasn't for that one.
+    Replaced,
 }
 
 impl Ask {
@@ -311,29 +313,52 @@ impl Ask {
         }
     }
 
+    /// Whether a yes does something in the session's checkout or project, so it's for the one that was there.
+    pub fn is_about_the_checkout(&self) -> bool {
+        match self.class() {
+            Class::Approval | Class::Notice => true,
+            Class::Input => false,
+        }
+    }
+
+    /// A yes for a checkout that isn't there any more. What made connections it refused is to be told.
+    pub fn replaced(self) -> Option<network::RefusedConnections> {
+        match self.unanswered(Unanswered::Replaced) {
+            Left::Nothing | Left::Again(_) => None,
+            Left::Refused(refused) => Some(refused),
+        }
+    }
+
     /// Ends the question unanswered: its asker hears why, unless it's asked again later.
     fn unanswered(self, why: Unanswered) -> Left {
         let ran_out = |what: &str| match why {
             Unanswered::RunEnded => format!("the run ended before the user answered; {what}"),
             Unanswered::TimedOut => format!("the user didn't answer in time; {what}"),
             Unanswered::AskerLeft => what.to_string(),
+            Unanswered::Replaced => format!("another folder is where this session's checkout was; {what}"),
         };
         match (self, why) {
             // Nothing waits on its answer, and the block stays: it's asked again.
             (ask @ Ask::Process(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
-            (Ask::Process(_), Unanswered::TimedOut | Unanswered::AskerLeft) => Left::Nothing,
+            (Ask::Process(_), Unanswered::TimedOut | Unanswered::AskerLeft | Unanswered::Replaced) => Left::Nothing,
             // No run asked it: it's still open.
             (ask @ Ask::Agreement(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
-            (Ask::Agreement(_), Unanswered::TimedOut | Unanswered::AskerLeft) => Left::Nothing,
+            (Ask::Agreement(_), Unanswered::TimedOut | Unanswered::AskerLeft | Unanswered::Replaced) => Left::Nothing,
             // The connections keep waiting.
             (ask @ Ask::Network(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
-            (Ask::Network(network), Unanswered::TimedOut | Unanswered::AskerLeft) => {
-                let reason = network::unanswered(&network.to, "the user didn't answer in time");
+            (Ask::Network(network), why @ (Unanswered::TimedOut | Unanswered::AskerLeft | Unanswered::Replaced)) => {
+                let why = match why {
+                    Unanswered::Replaced => "another folder is where this session's checkout was",
+                    Unanswered::RunEnded | Unanswered::TimedOut | Unanswered::AskerLeft => {
+                        "the user didn't answer in time"
+                    }
+                };
+                let reason = network::unanswered(&network.to, why);
                 Left::Refused(network.refuse(reason))
             }
             (Ask::Protected(change), why) => {
                 change.unanswered(|undone| match why {
-                    Unanswered::TimedOut => ran_out(undone),
+                    Unanswered::TimedOut | Unanswered::Replaced => ran_out(undone),
                     Unanswered::RunEnded | Unanswered::AskerLeft => ran_out("ask again if it's still needed"),
                 });
                 Left::Nothing
@@ -341,7 +366,7 @@ impl Ask {
             (Ask::Command(command), why) => {
                 let _ = command.reply.send(agent::RunDecision::NotRun {
                     reason: match why {
-                        Unanswered::TimedOut => ran_out("it didn't run"),
+                        Unanswered::TimedOut | Unanswered::Replaced => ran_out("it didn't run"),
                         Unanswered::RunEnded | Unanswered::AskerLeft => "the run ended before the user answered".into(),
                     },
                 });
@@ -521,6 +546,10 @@ pub struct Place {
 }
 
 impl Taken {
+    pub fn ask(&self) -> &Ask {
+        &self.entry.ask
+    }
+
     pub fn into_ask(self) -> Ask {
         self.entry.ask
     }

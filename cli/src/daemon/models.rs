@@ -16,7 +16,13 @@ impl super::SessionLaunch {
         tokens: &std::sync::Arc<crate::agent::Tokens>,
         pattern: &str,
     ) -> Result<models::ModelRef, launch::LaunchError> {
-        let run = oneoff::Launch::new(&self.place, &self.config, &self.prepared, &self.launch_config.mcp_hosts);
+        let run = oneoff::Launch::new(
+            &self.place,
+            &self.trust,
+            &self.config,
+            &self.prepared,
+            &self.launch_config.mcp_hosts,
+        )?;
         let args = launch::command_line(
             &self.config,
             &launch::SessionArg::New(Default::default()),

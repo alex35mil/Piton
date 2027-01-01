@@ -173,7 +173,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::project::{Base, WorkerInfo, deletion::SeenWork};
+    use crate::project::{Base, WorkerInfo, deletion::SeenWork, repository::Repository};
 
     fn made(state: &State, name: &str) -> WorkerDeletion {
         let worker = WorkerInfo {
@@ -183,7 +183,9 @@ mod tests {
             item_id: Some("github:o/r#1".into()),
             base: Base::Recorded { branch: "main".into() },
         };
-        let folder = state.worker_made(&worker, 1).unwrap();
+        let project = state.project_at(&worker.source).unwrap().unwrap().id;
+        let clone = Repository::imagined(&worker.path, 7);
+        let folder = state.worker_made(project, &worker, &clone, 1).unwrap();
         WorkerDeletion {
             folder,
             clone: FolderOnDisk::made_up(7, 1_700_000_000_123_456_789),
@@ -236,6 +238,20 @@ mod tests {
             .accept_worker_deletions(std::slice::from_ref(&first), &[])
             .unwrap();
         assert_eq!(folder_state(&state, &first), "deleting");
+        // Another clone may be at its place already, and is no one Piton made. This one is its project's alone.
+        let leaving = state.clone_made(&first.worker).unwrap().unwrap();
+        let mine = Some(leaving.project);
+        let (this, another) = (
+            Repository::imagined(&first.worker, 7).id(),
+            Repository::imagined(&first.worker, 70).id(),
+        );
+        assert!(leaving.allows(&this, mine) && leaving.allows(&another, mine));
+        assert!(!leaving.allows(&this, None));
+        let there = crate::state::projects::MadeClone {
+            deleting: false,
+            ..leaving
+        };
+        assert!(there.allows(&this, mine) && !there.allows(&another, mine));
         assert_eq!(state.worker_deletions().unwrap(), [first.clone()]);
         assert_eq!(
             state.workers(Path::new("/p/app")).unwrap().len(),

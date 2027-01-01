@@ -11,9 +11,11 @@ use crate::{
     agent::agreement_question::{Asked, Asks, Decided},
     agreements::{Answer, Standing, Subject, landing},
     config::tables::shipping::Landing,
+    launch::LaunchError,
     project::{identity::ProjectId, place::CheckoutPlace},
     session::{SessionCmd, SessionKey, lock, now_ms},
     state::{Declined, StateError},
+    tracker::TrackerError,
 };
 
 /// The questions sessions show now, each by [`question_of`]: there's one at a time of each.
@@ -111,19 +113,17 @@ struct Proposed {
 }
 
 impl Daemon {
+    /// The project of the very repository `place` was found with: an answer is never another one's at its path.
     pub(super) fn agreement_project(&self, place: &CheckoutPlace) -> Result<ProjectId, AgreementError> {
-        let source = place.source();
-        lock(&self.state)
-            .project_here(source)?
-            .map(|project| project.id)
-            .ok_or_else(|| AgreementError::NoProject(source.to_path_buf()))
+        self.project_of(place)?
+            .project
+            .ok_or_else(|| AgreementError::NoProject(place.source().to_path_buf()))
     }
 
     /// What the user said to exactly `subject` in `place`'s project.
-    pub(super) fn standing(&self, place: &CheckoutPlace, subject: &Subject) -> Result<Standing, StateError> {
-        let state = lock(&self.state);
-        match state.project_here(place.source())? {
-            Some(project) => Ok(state.agreement(project.id, subject)?.into()),
+    pub(super) fn standing(&self, place: &CheckoutPlace, subject: &Subject) -> Result<Standing, TrackerError> {
+        match self.project_of(place).map_err(LaunchError::from)?.project {
+            Some(project) => Ok(lock(&self.state).agreement(project, subject)?.into()),
             None => Ok(Standing::Undecided),
         }
     }

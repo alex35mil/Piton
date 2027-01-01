@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Daemon, workers::blocking};
 use crate::{
+    config::KeptGrants,
     launch::{
         LaunchError,
         git::{CheckoutGit, policy_before_tools},
@@ -14,9 +15,10 @@ use crate::{
         WorkerRefusal,
         depot::{Depot, DepotRefusal, Login, Operation, Origin, is_remembered, surely_no_remote},
         identity::ProjectId,
-        place::CheckoutPlace,
+        place::{CheckoutPlace, PlaceRefusal},
+        update::GitRunner,
     },
-    session::lock,
+    trust::WorkspaceTrust,
 };
 
 /// The folder of the depots in the daemon's state folder, by project number.
@@ -39,23 +41,28 @@ pub fn folder(state: &Path, project: ProjectId) -> PathBuf {
     state.join(FOLDER).join(project.to_string())
 }
 
+/// The source of `place`, looked at again, while it's still the repository `place` was found with.
+fn source_now(place: &CheckoutPlace) -> Result<CheckoutPlace, PlaceRefusal> {
+    CheckoutPlace::kept_source(place.source())?.still(place.source_repository()?)
+}
+
 impl Daemon {
-    /// Opens the depot of the project whose source is at `place`, before anything of the project runs. The caller holds the
-    /// source's lock.
+    /// Opens the depot of the project whose repository `place` was found with, before anything of the project runs: another
+    /// one that's there by now has its own. The caller holds the source's lock.
     pub(super) async fn open_depot(&self, place: &CheckoutPlace) -> Result<OpenDepot, WorkerRefusal> {
         let failed = |message: String| WorkerRefusal::Failed { message };
-        let source = CheckoutPlace::kept_source(place.source())?;
-        let project = lock(&self.state)
-            .project_at(source.source())
-            .map_err(|e| failed(e.to_string()))?
+        let source = source_now(place)?;
+        let project = self
+            .project_of(&source)?
+            .project
             .ok_or_else(|| failed(format!("{} is no project's", source.source().display())))?;
         let config = self.config();
         let writable = self.agents_may_write(&source)?;
-        let (home, user) = (folder(&config.state_dir(), project.id), config.paths.home.clone());
+        let (home, user) = (folder(&config.state_dir(), project), config.paths.home.clone());
         let env = self.base_env.clone();
         blocking(move || {
             let mut depot = Origin {
-                source: source.source(),
+                source: source.repository(),
                 home: &home,
                 env: &env,
                 writable: &writable,
@@ -68,13 +75,17 @@ impl Daemon {
     }
 
     /// What agents in the project whose source is at `source` may write: by a launch's sandbox there, resolved now, and in
-    /// every worker.
+    /// every worker. By the user's answer for the very repository `source` was found with. Refused when that can't be read:
+    /// as if nothing was granted, a file agents may write would count as the user's.
     fn agents_may_write(
         &self,
         source: &CheckoutPlace,
     ) -> Result<impl Fn(&Path) -> bool + Send + 'static + use<>, WorkerRefusal> {
         let workspace = source.workspace();
-        let filter = self.source_filter(source.source());
+        let trust = self.place_files_trust(source).map_err(|e| WorkerRefusal::Failed {
+            message: format!("can't tell what agents may write in {}: {e}", source.source().display()),
+        })?;
+        let filter = trust.filter();
         let policy = policy_before_tools(&self.config(), &self.base_env, &workspace, &filter)
             .map_err(|e| unsandboxed(&workspace.checkout, e))?;
         let workers = crate::project::workers_dir(source.source());
@@ -85,56 +96,63 @@ impl Daemon {
     }
 
     /// Git for a checkout of the project (a new worker, or the source after shipping), in the sandbox a launch there gets,
-    /// with the source's trust decision, and `opened`'s login closed to it.
+    /// with the source's trust decision, and `opened`'s login closed to it. With what of its settings that decision keeps.
     pub(super) async fn checkout_git(
         &self,
         place: &CheckoutPlace,
         opened: OpenDepot,
-    ) -> Result<(CheckoutGit, Depot), WorkerRefusal> {
+    ) -> Result<(CheckoutGit, Depot, KeptGrants), WorkerRefusal> {
         let workspace = &place.workspace();
-        let filter = self.source_filter(workspace.source());
+        // One look for both sandboxes. Without one nothing is granted, which is the stricter answer here.
+        let trust = self.source_trust(place);
+        let filter = trust.as_ref().map_or_else(KeptGrants::none, WorkspaceTrust::filter);
         let (tools, base, config) = (&self.integrations, &self.base_env, self.config());
         let refused = |e| unsandboxed(&workspace.checkout, e);
         // Whether a login is in reach there, before the project's tools run, and after: they may have opened more.
-        let before = CheckoutGit::before_tools(&config, base, workspace, &filter, &opened.login).map_err(refused)?;
+        let before =
+            CheckoutGit::before_tools(&config, base, workspace, trust.clone(), &opened.login).map_err(refused)?;
         let opened = blocking(move || {
             before.check_login(&opened.login).map_err(DepotRefusal::from)?;
+            // A helper may have waited for the user. The project's tools run next.
+            before.stands().map_err(|message| WorkerRefusal::Failed { message })?;
             Ok(opened)
         })
         .await?;
-        let git = CheckoutGit::for_workspace(&config, tools, base, workspace, &filter, &opened.login)
+        place.confirm()?;
+        let git = CheckoutGit::for_workspace(&config, tools, base, workspace, trust, &opened.login)
             .await
             .map_err(refused)?;
         blocking(move || {
             opened.depot.check_closed(&opened.login, &|file| git.writable(file))?;
             git.check_login(&opened.login).map_err(DepotRefusal::from)?;
-            Ok((git, opened.depot))
+            Ok((git, opened.depot, filter))
         })
         .await
     }
 
-    /// Remembers the address of the project at `source`, before an agent works there. One that's remembered already stays:
-    /// another one is refused when it's used ([`Daemon::open_depot`]). When Git may be an agent's, or that can't be told,
-    /// nothing runs and nothing is remembered, and what comes next goes on. Blocking: Git.
-    pub(super) fn remember_address(&self, source: &Path) {
-        let project = match lock(&self.state).project_at(source) {
+    /// Remembers the address of the project whose repository `place` was found with, before an agent works there. One that's
+    /// remembered already stays: another one is refused when it's used ([`Daemon::open_depot`]). When Git may be an
+    /// agent's, or that can't be told, nothing runs and nothing is remembered, and what comes next goes on. Blocking: Git.
+    pub(super) fn remember_address(&self, place: &CheckoutPlace) {
+        let source = place.source();
+        let project = match self.project_of(place).map(|found| found.project) {
             Ok(Some(project)) => project,
             // The Assistant's folder.
             Ok(None) => return,
             Err(e) => return crate::log!("{}: can't remember its remote's address: {e}", source.display()),
         };
-        let home = folder(&self.config().state_dir(), project.id);
+        let home = folder(&self.config().state_dir(), project);
         // Every launch comes here: what follows takes longer than the rest of it.
         if is_remembered(&home) || surely_no_remote(source) {
             return;
         }
-        let place = CheckoutPlace::kept_source(source).map_err(WorkerRefusal::from);
-        let writable = match place.and_then(|place| self.agents_may_write(&place)) {
-            Ok(writable) => writable,
+        let looked = source_now(place).map_err(WorkerRefusal::from);
+        let (looked, writable) = match looked.and_then(|looked| Ok((looked.clone(), self.agents_may_write(&looked)?))) {
+            Ok(found) => found,
             Err(e) => return crate::log!("{}: can't remember its remote's address: {e}", source.display()),
         };
         let origin = Origin {
-            source,
+            source: looked.repository(),
             home: &home,
             env: &self.base_env,
             writable: &writable,
@@ -152,6 +170,7 @@ impl Daemon {
                 | DepotRefusal::Redirected { .. }
                 | DepotRefusal::Submodule { .. }
                 | DepotRefusal::Reachable(_)
+                | DepotRefusal::Place(_)
                 | DepotRefusal::Failed { .. }),
             ) => crate::log!("{}: can't remember its remote's address: {e}", source.display()),
         }

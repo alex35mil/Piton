@@ -3,8 +3,8 @@
 // connects, and anything that changes after it pauses the connection. Nothing is read from a tracker here.
 // Parent folders count only below the user's home folder, which these tests stay out of: `trust/mod.rs` tests them.
 // Usage (in cli/): cargo build && node tests/e2e/tracker-connection.mjs, or `mise run cli:test:sockets`.
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
@@ -62,6 +62,23 @@ async function project(ctx, text = github()) {
     git(ctx.source, "remote", "set-url", "origin", "git@github.com:acme/app.git");
     await trust(ctx);
 }
+
+/// The project's folder goes to `away`, and an unrelated repository that names the same tracker comes to its place, trusted.
+async function unrelated(ctx, away) {
+    renameSync(ctx.source, join(ctx.dir, away));
+    mkdirSync(join(ctx.source, ".piton"), { recursive: true });
+    git(ctx.source, "init", "-q", "-b", "main");
+    git(ctx.source, "config", "user.email", "t@t");
+    git(ctx.source, "config", "user.name", "t");
+    git(ctx.source, "commit", "-q", "--allow-empty", "-m", "theirs");
+    git(ctx.source, "remote", "add", "origin", "git@github.com:acme/app.git");
+    await project(ctx);
+}
+/// What has the project's place goes to `to`, and the one at `away` comes back.
+const back = (ctx, away, to) => {
+    renameSync(ctx.source, join(ctx.dir, to));
+    renameSync(join(ctx.dir, away), ctx.source);
+};
 
 /// The question a session shows now, when it's one of these.
 const shown = (c, key) => {
@@ -351,6 +368,98 @@ await runCases({
         await c.answer(key, question, "send", { fields: { decision: { option: "everything" }, "new_items.everything": { option: "shared" } } });
         await until(() => c.lines.some((l) => JSON.stringify(l).includes("isn't connected to its tracker")), "nobody is told");
         assert.deepEqual([(await status(ctx)).state.state, existsSync(local(ctx))], ["not_connected", false]);
+        c.close();
+    },
+
+    // A local file that came with Git and that the user said is theirs: for the repository they said it in.
+    async "a claimed file says what's shared in its own repository alone"(ctx) {
+        await project(ctx);
+        writeFileSync(local(ctx), SHARES);
+        git(ctx.source, "add", "-f", ".piton");
+        git(ctx.source, "commit", "-q", "-m", "ours");
+        await trust(ctx);
+        git(ctx.source, "rm", "-q", "--cached", ".piton/config.local.toml");
+        git(ctx.source, "commit", "-q", "-m", "gone");
+        assert.equal((await status(ctx)).sync.exchange.share_new_items, false, "the repository's until it's claimed");
+        const claimed = await cli(ctx, ["trust", "reset", "--local-files"]);
+        assert.equal(claimed.code, 0, claimed.err);
+        await trust(ctx);
+        assert.equal((await connected(ctx, everything)).sync.exchange.share_new_items, true);
+
+        // A copy is the same project, whose connection pauses: nothing in the file counts, and it takes no answers.
+        execFileSync("cp", ["-R", ctx.source, join(ctx.dir, "copy")]);
+        back(ctx, "copy", "first");
+        await trust(ctx);
+        const copy = await status(ctx);
+        assert.equal(copy.state.state, "paused", JSON.stringify(copy));
+        assert.deepEqual(copy.sync.exchange, { comes_in: { what: "picked" }, share_new_items: false });
+        assert.match(copy.ignored.join(), /config\.local\.toml is ignored: the file came with the repository/);
+        const refused = await tracker(ctx, ["connect", "--id", copy.tracker.id, ...everything]);
+        assert.notEqual(refused.code, 0);
+        assert.match(refused.err, /config\.local\.toml can't hold your answers/);
+
+        // An unrelated repository has no connection, and the file says nothing there either.
+        await unrelated(ctx, "copy");
+        writeFileSync(local(ctx), SHARES);
+        const theirs = await status(ctx);
+        assert.equal(theirs.state.state, "not_connected");
+        assert.equal(theirs.sync.exchange.share_new_items, false);
+        assert.match(theirs.ignored.join(), /config\.local\.toml is ignored/);
+
+        back(ctx, "first", "theirs");
+        await trust(ctx);
+        const home = await status(ctx);
+        assert.equal(home.state.state, "connected", JSON.stringify(home));
+        assert.equal(home.sync.exchange.share_new_items, true);
+    },
+
+    // A worker stays beside the source's place when its project is moved away: it doesn't speak for who comes there.
+    async "a worker left behind reads and changes nothing of another project"(ctx) {
+        const made = await cli(ctx, ["worker", "create", "fix", "--json"]);
+        assert.equal(made.code, 0, made.err);
+        const worker = made.json.worker.path;
+        await project(ctx);
+        await connected(ctx, narrowest);
+        await unrelated(ctx, "mine");
+        await connected(ctx, everything);
+        const theirs = async () => [await status(ctx), (await cli(ctx, ["agreements", "status", "--json"])).json, readFileSync(local(ctx), "utf8")];
+        const before = await theirs();
+        const id = before[0].tracker.id;
+        for (const args of [
+            ["tracker", "status"],
+            ["tracker", "connect", "--id", id, ...narrowest],
+            ["tracker", "disconnect"],
+            ["agreements", "status"],
+            ["agreements", "allow", id],
+            ["agreements", "reset"],
+        ]) {
+            const refused = await cli(ctx, args, worker);
+            assert.notEqual(refused.code, 0, args.join(" "));
+            assert.match(refused.err, /isn't the worker Piton made there/, args.join(" "));
+        }
+        assert.deepEqual(await theirs(), before);
+        back(ctx, "mine", "theirs");
+        const mine = await status(ctx, worker);
+        assert.equal(mine.state.state, "connected", JSON.stringify(mine));
+    },
+
+    // The user may think about it for long: a no is for the project it was asked about, wherever that is by then.
+    async "don't connect counts for its project, also when another has its place by then"(ctx) {
+        await project(ctx);
+        await connected(ctx, everything);
+        const wide = readFileSync(local(ctx), "utf8");
+        writeFileSync(local(ctx), wide.replace("share_new_items = true", "share_new_items = false"));
+        const c = connect(ctx);
+        const { key } = await started(c, ctx);
+        const question = await asked(c, key);
+        await unrelated(ctx, "mine");
+        await c.answer(key, question, "send", { fields: { decision: { option: "deny" } } });
+        await until(() => !shown(c, key), "the question stays");
+        assert.deepEqual((await status(ctx)).state, { state: "not_connected", declined: false }, "the other one was asked nothing");
+        back(ctx, "mine", "theirs");
+        await until(async () => (await status(ctx)).state.declined, "the no isn't kept");
+        writeFileSync(local(ctx), wide);
+        assert.deepEqual((await status(ctx)).state, { state: "not_connected", declined: true }, "the old settings don't bring it back");
         c.close();
     },
 

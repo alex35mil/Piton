@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import PitonKit
@@ -161,6 +162,40 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     #expect(await store.approve(.session(7), question: "q1", within: .seconds(30)) == .delivered)
     let yes = await sent(fake, "session.approve").first
     #expect(yes?["session"]?.uint64 == 7 && yes?["question"]?.string == "q1")
+}
+
+/// "Needs trust" means nobody has the message: it waits, failed, and goes once when it's sent again.
+@Test @MainActor func aChatsMessageStaysWhileTheChatNeedsTrust() async throws {
+    let trusted = Mutex(false)
+    let needed = try JSONDecoder().decode(
+        JSON.self,
+        from: Data(
+            #"""
+            {"trust_needed": {"about": "fnox", "source": "/Users/me/it's", "repository": 4, "asked": "first_time",
+             "grants": ["a"], "added": ["a"], "resources": {"pi": [], "mcp_servers": []}}}
+            """#.utf8))
+    let fake = daemon { type, _ in
+        guard type == "chat.send", !trusted.withLock({ $0 }) else {
+            return .ok(type == "chat.send" ? .object(["session": .integer(7)]) : .object([:]))
+        }
+        return .ok(needed)
+    }
+    let store = store(fake)
+    store.start()
+    defer { store.stop() }
+    let refused = await store.reply(to: .chat(3, session: 7), text: "go", within: .seconds(30))
+    guard case .refused(let why) = refused else {
+        Issue.record("\(refused)")
+        return
+    }
+    #expect(why.contains(#"`piton trust allow --fnox '/Users/me/it'\''s'`"#), "\(why)")
+    let waiting = try #require(store.outbox.first)
+    #expect(store.outbox.map(\.text) == ["go"])
+    trusted.withLock { $0 = true }
+    store.retry(waiting.id)
+    try await until { store.outbox.isEmpty }
+    let tried = await sent(fake, "chat.send")
+    #expect(tried.count == 2 && tried.allSatisfy { $0["message_id"]?.string == waiting.id })
 }
 
 @Test @MainActor func aReplyThatCannotGoYetWaitsInTheOutboxAndAnAnswerDoesNot() async throws {

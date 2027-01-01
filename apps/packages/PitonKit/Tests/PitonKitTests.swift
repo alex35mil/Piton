@@ -1337,12 +1337,13 @@ private let decoder = JSONDecoder()
     let compact = Request.sessionCompact(3).json(id: "c")
     #expect(compact["type"]?.string == "session.compact" && compact["session"]?.uint64 == 3)
     #expect(Request.projectSessions(project: 4, before: 20, limit: nil).json(id: "r")["before"] == .integer(20))
-    let trust = Request.trustDecide(
-        workspace: "/r/app", about: .fnox, source: "/r", decision: .declined, grants: ["a", "b"]
-    ).json(id: "t")
+    let shown = TrustNeeded(
+        about: .fnox, source: "/r", repository: 7, asked: .anotherRepository, grants: ["a", "b"], added: ["a", "b"],
+        resources: .init(pi: [], mcpServers: []))
+    let trust = Request.trustDecide(workspace: "/r/app", shown, decision: .declined).json(id: "t")
     #expect(trust["type"]?.string == "trust.decide")
     #expect(trust["workspace"]?.string == "/r/app" && trust["source"]?.string == "/r")
-    #expect(trust["about"]?.string == "fnox")
+    #expect(trust["about"]?.string == "fnox" && trust["repository"]?.uint64 == 7)
     #expect(trust["decision"]?.string == "declined")
     #expect(trust["grants"] == .array([.string("a"), .string("b")]))
 }
@@ -1350,17 +1351,19 @@ private let decoder = JSONDecoder()
 /// A start the daemon refused for trust: the question's contents, with the grants not trusted yet marked new.
 @Test func decodesTrustNeeded() throws {
     let json = #"""
-        {"about":"folder","source":"/r","grants":["sandbox.presets \"rust\"","sandbox.presets \"swift\""],
+        {"about":"folder","source":"/r","repository":3,"asked":"another_repository","grants":["sandbox.presets \"rust\"","sandbox.presets \"swift\""],
          "added":["sandbox.presets \"swift\""],"resources":{"pi":[".pi/extensions"],"mcp_servers":["docs"]}}
         """#
     let needed = try JSONDecoder().decode(TrustNeeded.self, from: Data(json.utf8))
     #expect(needed.about == .folder && needed.source == "/r")
+    #expect(needed.repository == 3 && needed.asked == .anotherRepository)
     #expect(needed.resources.pi == [".pi/extensions"])
     #expect(needed.resources.mcpServers == ["docs"])
     #expect(needed.isNew(#"sandbox.presets "swift""#))
     #expect(!needed.isNew(#"sandbox.presets "rust""#))
     let firstTime = TrustNeeded(
-        about: .repository, source: "/r", grants: ["a"], added: ["a"], resources: .init(pi: [], mcpServers: []))
+        about: .repository, source: "/r", repository: 1, asked: .firstTime, grants: ["a"], added: ["a"],
+        resources: .init(pi: [], mcpServers: []))
     #expect(!firstTime.isNew("a"), "nothing is new when nothing was trusted")
     #expect(CreateOutcome.trustNeeded(needed).created == nil)
     #expect(throws: Connection.RequestError.self) { try CreateOutcome.trustNeeded(needed).session() }

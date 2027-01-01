@@ -72,7 +72,8 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
     public let workflows: WorkflowsState
     public let tracker: TrackerAvailability
     public let defaults: Defaults
-    /// Piton has never worked in it (no session, no chat): choosing it opens its chat, not a new session's prompt.
+    /// Piton has never worked in it (no session, no chat), and its chat can start: choosing it opens its chat, not a new
+    /// session's prompt.
     public let firstOpen: Bool
 
     enum CodingKeys: String, CodingKey {

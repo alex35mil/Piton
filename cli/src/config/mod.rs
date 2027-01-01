@@ -77,13 +77,13 @@ pub use self::{
         },
         ownership::{
             GitNotRun, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach, git_state, in_repository, local_file,
-            new_local_file, outermost_repository,
+            new_local_file, outermost_repository, repositories_around, settings_source,
         },
         parse::validate_table,
         resolve::{
-            Known, LaunchConfig, McpHosts, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustAbout,
-            TrustInputs, TrustSubject, WorkspaceInputs, launch_levels, resolve, resolve_global_project, resolve_launch,
-            resolve_workflows, trust_inputs,
+            Known, LaunchConfig, McpHosts, ReadFrom, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustAbout,
+            TrustInputs, TrustRead, TrustSubject, WorkspaceInputs, launch_levels, resolve, resolve_global_project,
+            resolve_launch, resolve_workflows, trust_inputs,
         },
     },
     write::{
@@ -146,6 +146,11 @@ impl ConfigError {
             at: None,
             reason: reason.into(),
         }
+    }
+
+    /// What was read isn't from the repository that was looked at.
+    pub fn replaced(path: impl Into<PathBuf>) -> Self {
+        Self::invalid(path, "the repository changed while its files were read; try again")
     }
 }
 

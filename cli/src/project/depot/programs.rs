@@ -146,12 +146,8 @@ impl From<DepotRefusal> for GitRefusal {
 /// The `git` of the developer folder the user selected (`xcode-select`): Xcode's or the Command Line Tools'.
 fn selected_by_the_user() -> Result<PathBuf, String> {
     // Without variables: `DEVELOPER_DIR` would answer for it.
-    let out = crate::processes::command("/usr/bin/xcode-select")
-        .arg("-p")
-        .env_clear()
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut command = crate::processes::command("/usr/bin/xcode-select");
+    let out = crate::processes::output::output(command.arg("-p").env_clear()).map_err(|e| e.to_string())?;
     match out.status.success() {
         true => git_of(Path::new(String::from_utf8_lossy(&out.stdout).trim())),
         false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),

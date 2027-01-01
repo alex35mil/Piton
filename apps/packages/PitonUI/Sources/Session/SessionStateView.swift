@@ -121,7 +121,13 @@ struct SessionStateView: View {
             actions.dialog = nil
             guard let decision else { return }
             request {
-                try await store.decideTrust(workspace: workspace, needed, decision)
+                do {
+                    try await store.decideTrust(workspace: workspace, needed, decision)
+                } catch {
+                    // The session keeps the question it failed with: the retry asks about what's there now.
+                    try? await store.retry(key)
+                    throw error
+                }
                 try await store.retry(key)
             }
         }

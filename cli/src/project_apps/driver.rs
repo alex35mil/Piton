@@ -18,10 +18,10 @@ use super::{
 use crate::{
     agent::{
         PiShell, Runtime,
-        run::{EXIT_GRACE, Owner, RunSpec, Spawn, Started, exit_code, pump, start, start_with_input},
+        run::{EXIT_GRACE, Owner, RunPlace, RunSpec, Spawn, Started, exit_code, pump, start, start_with_input},
     },
     config::tables::project_apps::{Launch, ProjectAppDefinition, Ready},
-    launch::Env,
+    launch::{Env, basis::Basis},
     processes::{Ending, Process, Registry, Running},
     session::{Holds, SessionKey, now_ms},
     xcode_app::{self, Update, XcodeApp},
@@ -52,6 +52,8 @@ pub struct Job {
     pub name: String,
     pub definition: ProjectAppDefinition,
     pub checkout: PathBuf,
+    /// The checkout as it was found: every command of the run is for that one, however long after.
+    pub basis: Arc<Basis>,
     pub place: Place,
     /// `PITON_SEED`, `PITON_APP`, and the ports.
     pub variables: Env,
@@ -594,6 +596,7 @@ impl Driver {
             runtime: &job.place.runtime,
             spawn,
             cwd: &job.checkout,
+            place: RunPlace::Checkout(&job.basis),
             env,
             timeout: None,
             // Its commands ask the daemon nothing.
@@ -737,6 +740,7 @@ mod tests {
             address: definition.address(ports),
             definition,
             checkout: dir.to_path_buf(),
+            basis: crate::launch::basis::tests::basis(&std::fs::canonicalize(dir).unwrap(), None),
             place: Place {
                 runtime: Runtime::Host { by: Why::Approval },
                 shell: PiShell {
@@ -877,6 +881,26 @@ mod tests {
             read(dir.path(), "order"),
             "prepare\nseed\nstart\nstop\nseed\nstart\nstop\n"
         );
+    }
+
+    /// A run can last for days: no step of it, its `stop` included, works in what has the checkout's place by then.
+    #[tokio::test]
+    async fn no_step_runs_in_another_checkout() {
+        let disk = crate::project::place::tests::Disk::new();
+        let app = disk.repository("app");
+        let text = "[web]\nseed = 'echo seed >> order'\nstart = 'echo start >> order'\nstop = 'echo stop >> order'\n";
+        let mut run = run(text, &app, &BTreeMap::new());
+        assert_eq!(run.settled().await, State::Ready);
+        std::fs::rename(&app, disk.root.join("away")).unwrap();
+        disk.repository("app");
+        run.reset().await.unwrap();
+        let end = run.until(|state| state.phase() == Phase::Over).await;
+        assert!(
+            matches!(&end, State::Failed { reason, .. } if reason.contains("another repository")),
+            "{end:?}"
+        );
+        assert!(!app.join("order").exists());
+        assert_eq!(read(&disk.root.join("away"), "order"), "seed\nstart\n");
     }
 
     /// A step that fails ends the run with its reason, its output, and its `stop`.

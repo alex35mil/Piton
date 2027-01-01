@@ -21,7 +21,8 @@ use crate::{
         self, ProjectError, Relation, SHARED_PATH,
         depot::{Depot, DepotRefusal},
         remote::{self, RemoteRetry},
-        update::{self, Blocked, GitRunner, ProtectedFilesAnswer, UpdateError, UpdateTarget},
+        repository::Repository,
+        update::{self, Blocked, GitRunner, ProtectedFilesAnswer, Site, UpdateError, UpdateTarget},
     },
     relations::{WorkBase, WorkerRow},
 };
@@ -370,7 +371,11 @@ impl From<project::place::PlaceRefusal> for WorkerRefusal {
             | PlaceRefusal::NotItsWorker { .. }
             | PlaceRefusal::SourceGone { .. }
             | PlaceRefusal::NoWorkers { .. }
-            | PlaceRefusal::Misplaced { .. } => Self::Failed {
+            | PlaceRefusal::Misplaced { .. }
+            | PlaceRefusal::Replaced { .. }
+            | PlaceRefusal::AnotherProject { .. }
+            | PlaceRefusal::NotItsClone { .. }
+            | PlaceRefusal::Shared { .. } => Self::Failed {
                 message: refusal.to_string(),
             },
         }
@@ -456,15 +461,22 @@ fn checked_source(source: &Path) -> Result<PathBuf> {
 /// [`Cloned::reset`]. The source isn't changed. With `mise`, a worker of a mise-trusted source is trusted too: its
 /// config files are the source's, cloned, so cloning never grants trust the user hasn't given. `paths` locates the
 /// configuration chain the skip list and the update setting come from. `found` is what the relations say the request's
-/// work item starts from (`State::work_base`), when it names one.
+/// work item starts from (`State::work_base`), when it names one. All of it was decided for the repository `of`: another
+/// one that's at the source by now is refused before anything is made.
 pub fn clone(
     request: &CreateRequest,
+    of: &Repository,
     found: Option<WorkBase>,
     mise: Option<&Mise>,
     paths: &crate::config::Paths,
     filter: &crate::config::KeptGrants,
 ) -> Result<Cloned> {
     let source = checked_source(&request.source)?;
+    let look = |path: &Path| Repository::at(path).map_err(|e| failed(format!("can't read {}: {e}", path.display())));
+    let from = look(&source)?;
+    if !from.continues(of) {
+        return Err(project::place::PlaceRefusal::Replaced { path: source }.into());
+    }
     let slug = project::name::slug(&request.name).ok_or_else(|| WorkerRefusal::InvalidName {
         name: request.name.clone(),
     })?;
@@ -499,11 +511,16 @@ pub fn clone(
         }
         return Err(e);
     }
+    let mut made = Made::Copying(look(&path)?);
     let label = request.label.clone().unwrap_or_else(|| request.name.clone());
     let mut trusted = None;
     let result = (|| {
         let skip = skipped(&skip_list);
         clone_tree(&source, &path, &skip, Folder::Checkout, &mut |_| {})?;
+        made = match made.is_at(&path) {
+            true => Made::Whole(look(&path)?),
+            false => return Err(replaced(&path)),
+        };
         // A link made meanwhile.
         no_linked_settings(&source)?;
         link_shared(&source, &path)?;
@@ -517,11 +534,18 @@ pub fn clone(
         if let Some(mise) = mise
             && mise.trusts(&source).map_err(failed)?
         {
+            // mise may have taken a while: its trust is for the clone alone.
+            if !made.is_at(&path) {
+                return Err(replaced(&path));
+            }
             mise.trust(&path)
                 .map_err(|e| failed(format!("can't trust the mise config of {}: {e}", path.display())))?;
             trusted = Some(mise.clone());
         }
-        Ok(())
+        match made.is_at(&path) {
+            true => Ok(()),
+            false => Err(replaced(&path)),
+        }
     })();
     let cloned = Cloned {
         worker: WorkerInfo {
@@ -531,6 +555,8 @@ pub fn clone(
             item_id: request.item_id.clone(),
             base,
         },
+        from,
+        made,
         update: request.update.clone(),
         rule,
         container,
@@ -565,6 +591,9 @@ const GIT_OPERATION_STATE: [&str; 8] = [
 #[derive(Debug)]
 pub struct Cloned {
     worker: WorkerInfo,
+    /// The repository that was at the source when it began, and the clone it made.
+    from: Repository,
+    made: Made,
     update: ProtectedFilesAnswer,
     rule: crate::config::PermissionMode,
     container: PathBuf,
@@ -573,25 +602,83 @@ pub struct Cloned {
     trusted: Option<Mise>,
 }
 
+/// What a creation put at the worker's path: what tells it from what someone else put there since.
+#[derive(Debug)]
+enum Made {
+    /// Its folder, as it was before the source's tree was copied into it: its Git folder may not be there yet.
+    Copying(Repository),
+    /// The whole copy, with its own Git folder.
+    Whole(Repository),
+}
+
+impl Made {
+    /// Whether it's still what is at `path`. Asked right before anything there is changed or removed, never remembered
+    /// over a wait.
+    fn is_at(&self, path: &Path) -> bool {
+        match self {
+            Made::Copying(folder) => folder.folder_is_at(path),
+            Made::Whole(repository) => repository.is_at(path),
+        }
+    }
+
+    fn repository(&self) -> &Repository {
+        match self {
+            Made::Copying(repository) | Made::Whole(repository) => repository,
+        }
+    }
+
+    fn into_repository(self) -> Repository {
+        match self {
+            Made::Copying(repository) | Made::Whole(repository) => repository,
+        }
+    }
+}
+
+/// A worker that's ready, and which clone it is.
+#[derive(Debug)]
+pub struct MadeWorker {
+    pub worker: WorkerInfo,
+    pub repository: Repository,
+}
+
+fn replaced(path: &Path) -> WorkerRefusal {
+    failed(format!(
+        "another folder was put at {} while the worker was made: try again",
+        path.display()
+    ))
+}
+
 impl Cloned {
     pub fn worker(&self) -> &WorkerInfo {
         &self.worker
     }
 
+    /// The repository it's a clone of.
+    pub fn from(&self) -> &Repository {
+        &self.from
+    }
+
     /// Brings the clone to its base branch at the remote's commit (`remote::branch_tip`, `update::reset_worker`), telling
-    /// `phase` what it does; a refusal or failure discards it.
-    pub fn reset(self, git: &dyn GitRunner, depot: &Depot, phase: &dyn Fn(WorkerPhase)) -> Result<WorkerInfo> {
+    /// `phase` what it does; a refusal or failure discards it. Refused too when it, or its source, was replaced meanwhile.
+    pub fn reset(self, git: &dyn GitRunner, depot: &Depot, phase: &dyn Fn(WorkerPhase)) -> Result<MadeWorker> {
         let worker = &self.worker;
         let branch = worker.base.branch();
+        let site = Site::new(git, self.made.repository()).beside(&self.from);
         phase(WorkerPhase::Remote { retry: None });
         let retrying = |retry| phase(WorkerPhase::Remote { retry: Some(retry) });
-        let tip = remote::branch_tip(git, depot, &worker.path, branch, &retrying).and_then(|tip| {
-            remote::prepare_checkout(git, depot, &worker.path, &tip, &retrying)?;
+        let tip = remote::branch_tip(&site, depot, &worker.path, branch, &retrying).and_then(|tip| {
+            remote::prepare_checkout(&site, depot, &worker.path, &tip, &retrying)?;
             Ok(tip)
         });
         phase(WorkerPhase::Local);
-        let reset = tip.and_then(|tip| {
-            update::reset_worker(git, &worker.source, &worker.path, branch, &tip, &self.update, self.rule)
+        let still = || match (self.made.is_at(&worker.path), self.from.is_at(&worker.source)) {
+            (true, true) => Ok(()),
+            (false, _) => Err(replaced(&worker.path)),
+            (true, false) => Err(replaced(&worker.source)),
+        };
+        let reset = tip.map_err(WorkerRefusal::from).and_then(|tip| {
+            update::reset_worker(&site, &worker.source, branch, &tip, &self.update, self.rule)?;
+            still()
         });
         match reset {
             Ok(()) => {
@@ -601,23 +688,31 @@ impl Cloned {
                     worker.source.display(),
                     worker.base.describe()
                 );
-                Ok(self.worker)
+                Ok(MadeWorker {
+                    worker: self.worker,
+                    repository: self.made.into_repository(),
+                })
             }
             Err(e) => {
                 self.discard();
-                Err(e.into())
+                Err(e)
             }
         }
     }
 
     /// Removes the clone, the mise trust this creation gave it, and the `<repo>.workers` folder when this creation made
-    /// it and it's empty again.
+    /// it and it's empty again. Another repository at its path, or in its folder, isn't its to remove.
     pub fn discard(self) {
         let path = &self.worker.path;
         if let Some(mise) = &self.trusted
             && let Err(e) = mise.untrust(path)
         {
             crate::log!("warning: can't drop mise trust for {}: {e}", path.display());
+        }
+        // mise may have taken a while.
+        if !self.made.is_at(path) {
+            crate::log!("worker {}: something else is there now, so it stays", path.display());
+            return;
         }
         let _ = std::fs::remove_dir_all(path);
         match self.container_state {
@@ -638,9 +733,10 @@ pub fn create(
     filter: &crate::config::KeptGrants,
     git: &dyn GitRunner,
 ) -> Result<WorkerInfo> {
-    let cloned = clone(request, found, mise, paths, filter)?;
+    let of = Repository::at(&checked_source(&request.source)?).map_err(|e| failed(e.to_string()))?;
+    let cloned = clone(request, &of, found, mise, paths, filter)?;
     let depot = project::depot::tests::of(&cloned.worker.source);
-    cloned.reset(git, &depot, &|_| {})
+    cloned.reset(git, &depot, &|_| {}).map(|made| made.worker)
 }
 
 /// Where a worker of `source` named `slug` lives: `<parent>/<repo>.workers/<slug>`. A source with no parent (the file
@@ -1095,11 +1191,43 @@ mod tests {
         // One that's given up halfway.
         let two = parent.join("repo.workers/two");
         let request = request(&source, "two", ProtectedFilesAnswer::Ask);
-        let cloned = clone(&request, None, None, &p, &crate::config::KeptGrants::none()).unwrap();
+        let of = Repository::at(&source).unwrap();
+        let cloned = clone(&request, &of, None, None, &p, &crate::config::KeptGrants::none()).unwrap();
         assert!(two.exists());
         cloned.discard();
         let after = everything(parent, &one);
         assert_eq!(after, before);
+    }
+
+    /// What's decided for one repository isn't done to another one that's at its path by then.
+    #[test]
+    fn a_worker_is_made_only_from_the_repository_its_for() {
+        let (_dir, source) = fixture();
+        let root = source.parent().unwrap();
+        let of = Repository::at(&source).unwrap();
+        std::fs::rename(&source, root.join("away")).unwrap();
+        git(
+            root,
+            &[
+                "clone",
+                "-q",
+                "origin.git",
+                source.file_name().unwrap().to_str().unwrap(),
+            ],
+        );
+        let request = request(&source, "one", ProtectedFilesAnswer::Ask);
+        let Err(refused) = clone(
+            &request,
+            &of,
+            None,
+            None,
+            &paths(root),
+            &crate::config::KeptGrants::none(),
+        ) else {
+            panic!("it was made")
+        };
+        assert!(refused.to_string().contains("another repository"), "{refused}");
+        assert!(!project::workers_dir(&source).unwrap().exists());
     }
 
     /// Settings saved for the first time while the clone is being made aren't in it either.
@@ -1415,6 +1543,36 @@ mod tests {
             container.join("kept").is_dir(),
             "a container that was there stays as it was"
         );
+    }
+
+    /// Another process puts a repository of its own there while mise runs: first as the clone is set up, then as a failed
+    /// one is cleaned up. It stays, whether it took the clone's folder or only what's in it.
+    #[test]
+    fn a_failed_creation_leaves_what_took_its_clones_place() {
+        let inside = "rm -rf \"$at\"/* \"$at\"/.[!.]*; git init -q \"$at\"; echo x > \"$at/theirs\"";
+        let folder = "mv \"$at\" \"$at-moved\"; git init -q \"$at\"; echo x > \"$at/theirs\"";
+        for replace in [inside, folder] {
+            for during in ["trust", "untrust"] {
+                let (_dir, source) = fixture();
+                let p = paths(source.parent().unwrap());
+                // The source is trusted. `trust` fails, or works, so the protected files refuse the clone later.
+                let script = format!(
+                    "for at; do :; done; case \"$*\" in *--show*) echo \"$at: trusted\";; \
+                     *--untrust*) [ {during} = untrust ] && {{ {replace}; }};; \
+                     *) [ {during} = trust ] && {{ {replace}; exit 1; }};; esac; exit 0"
+                );
+                let mise = Mise {
+                    program: "/bin/sh".into(),
+                    args: vec!["-c".into(), script, "mise".into()],
+                    env: [("PATH".to_string(), std::env::var("PATH").unwrap())].into(),
+                };
+                push_upstream(&source, ".pi/settings.json");
+                let one = request(&source, "one", ProtectedFilesAnswer::Ask);
+                create_with_host(&one, Some(&mise), &p).unwrap_err();
+                let theirs = source.parent().unwrap().join("repo.workers/one/theirs");
+                assert!(theirs.exists(), "{during}: {replace}");
+            }
+        }
     }
 
     /// An upstream commit to the source's origin, made from a clone of it.

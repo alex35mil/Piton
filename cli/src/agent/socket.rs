@@ -528,6 +528,11 @@ fn launched(
     let Some(handle) = daemon.session(session) else {
         return LaunchedResponse::Ended;
     };
+    // fnox read its secrets meanwhile. Why it didn't start is said as it ends.
+    if let Err(e) = handle.basis.may_start() {
+        crate::log!("session {session}: not started: {e}");
+        return LaunchedResponse::Ended;
+    }
     if let Some(pid) = pid {
         daemon.agent_tokens().pi_started(session, pid);
     }

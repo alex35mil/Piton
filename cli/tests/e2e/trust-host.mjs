@@ -6,7 +6,7 @@
 // Usage (in cli/): cargo build && node tests/e2e/trust-host.mjs, or `mise run cli:test:host`. Sandboxes don't nest, so
 // in a sandbox (`piton sandbox inside`) it fails at once, naming the group.
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
@@ -64,6 +64,23 @@ async function asks(session) {
     if (question) await session.deny(question, "not in this test");
     const out = await done;
     assert.ok(question, `no question: ${out}`);
+}
+
+/// A bare `origin` for the project, which workers are made from.
+function withOrigin(ctx) {
+    const origin = join(ctx.dir, "origin.git");
+    execFileSync("git", ["clone", "-q", "--bare", ctx.ws, origin]);
+    git(ctx.ws, "remote", "add", "origin", origin);
+    git(ctx.ws, "fetch", "-q");
+    git(ctx.ws, "remote", "set-head", "origin", "-a");
+    return origin;
+}
+
+/// A worker Piton makes of the project: its path.
+function madeWorker(ctx, name) {
+    const made = run(ctx, "worker", "create", name, "--json");
+    assert.equal(made.code, 0, made.text);
+    return JSON.parse(made.text.slice(made.text.indexOf("{"))).worker.path;
 }
 
 /// Moves the project into `<a folder below home>/above/project`: `above` holds settings for the projects below it.
@@ -180,7 +197,7 @@ const tests = {
         assert.equal(asked.state, "trust_needed", JSON.stringify(asked));
         const { needed } = asked;
         assert.deepEqual([needed.about, needed.source], ["folder", ctx.above]);
-        const answer = { workspace: ctx.ws, about: needed.about, source: needed.source, decision: "declined", grants: needed.grants };
+        const answer = { workspace: ctx.ws, about: needed.about, source: needed.source, decision: "declined", repository: needed.repository, grants: needed.grants };
         const other = await c.reqRaw("trust.decide", { ...answer, source: ctx.home });
         assert.equal(other.ok, false, "not what it asked about");
         assert.match(other.error, /isn't what .* asks about/);
@@ -204,6 +221,28 @@ const tests = {
         await a.close();
         assert.equal(run(ctx, "stop", "--session", String(a.key)).code, 0);
 
+        // Trusted, it's for the very repository the link leads to.
+        assert.equal(run(ctx, "trust", "allow", "--folder", ctx.above).code, 0);
+        const grants = () => run(ctx, "config", "get", "sandbox").text.includes(folder);
+        assert.ok(grants(), "trusted");
+        renameSync(dotfiles, join(ctx.home, "first"));
+        write(join(dotfiles, "piton/config.toml"), grant(folder));
+        git(dotfiles, "init", "-q");
+        assert.ok(!grants(), "another one at its path");
+        assert.match(refused(ctx).text, /isn't the repository you answered for before/);
+        rmSync(join(dotfiles, ".git"), { recursive: true });
+        writeFileSync(join(dotfiles, ".git"), "gitdir: nowhere\n");
+        assert.ok(!grants(), "one nobody can tell");
+        assert.match(run(ctx, "trust", "status", "--folder", ctx.above).text, /nobody can tell which repository/);
+        assert.equal(run(ctx, "trust", "allow", "--folder", ctx.above).code, 1);
+        const b = await attach(ctx);
+        assert.ok(!(await writes(b, folder)));
+        await b.close();
+        assert.equal(run(ctx, "stop", "--session", String(b.key)).code, 0);
+        rmSync(dotfiles, { recursive: true });
+        renameSync(join(ctx.home, "first"), dotfiles);
+        assert.ok(grants(), "the first one is back");
+
         rmSync(join(ctx.above, ".piton"));
         assert.equal(run(ctx, "trust", "reset", "--folder", ctx.above).code, 1, "nothing in a repository is left");
         write(join(ctx.above, ".agents/skills/one/SKILL.md"), "---\nname: one\ndescription: d\n---\n");
@@ -211,6 +250,35 @@ const tests = {
         assert.ok(skills(), "the user's own");
         git(join(ctx.above, ".agents/skills"), "init", "-q");
         assert.ok(!skills());
+        const status = () => JSON.parse(run(ctx, "trust", "status", "--folder", ctx.above, "--json").text).trust.state;
+        assert.equal(status(), "needed");
+        for (const [decision, state] of [["allow", "trusted"], ["deny", "declined"], ["reset", "needed"]]) {
+            assert.equal(run(ctx, "trust", decision, "--folder", ctx.above).code, 0);
+            assert.deepEqual([status(), skills()], [state, state === "trusted"], decision);
+        }
+    },
+
+    async "a command the project allows on the host runs there from a worker Piton made, not from another"(ctx) {
+        const folder = closed();
+        const command = (name) => `touch '${folder}/${name}'`;
+        const granted = ["made", "other"].map((name) => `[[sandbox.commands]]\nmatch = "bash(${command(name)})"\nruntime = "host"\n`);
+        write(join(ctx.ws, ".piton/config.toml"), granted.join("\n"));
+        commit(ctx.ws);
+        const origin = withOrigin(ctx);
+        assert.equal(run(ctx, "trust", "allow").code, 0);
+        const source = ctx.ws;
+        const made = madeWorker(ctx, "made");
+        const other = join(`${source}.workers`, "other");
+        execFileSync("git", ["clone", "-q", origin, other]);
+        git(other, "config", "agent.source", source);
+        for (const [path, name, allowed] of [[made, "made", true], [other, "other", false]]) {
+            ctx.ws = path;
+            let asked = 0;
+            const session = await attach(ctx, { worker: true, onRecord: (rec, c) => (asked += decline(rec, c)) });
+            const out = await session.bash(`bash ${command(name)}`);
+            assert.deepEqual([existsSync(join(folder, name)), asked > 0], [allowed, !allowed], `${name}: ${out}`);
+            await session.close();
+        }
     },
 
     async "the network gate stops trusting a local file once Git has it"(ctx) {
@@ -261,14 +329,8 @@ const tests = {
     async "the network gate asks in a worker about a host only its .agents names"(ctx) {
         appendFileSync(join(configHome(ctx.dir), "config.toml"), '\n[sandbox]\nprofile = "strict"\n');
         git(ctx.ws, "commit", "-q", "--allow-empty", "-m", "x");
-        const origin = join(ctx.dir, "origin.git");
-        execFileSync("git", ["clone", "-q", "--bare", ctx.ws, origin]);
-        git(ctx.ws, "remote", "add", "origin", origin);
-        git(ctx.ws, "fetch", "-q");
-        git(ctx.ws, "remote", "set-head", "origin", "-a");
-        const made = run(ctx, "worker", "create", "one", "--json");
-        assert.equal(made.code, 0, made.text);
-        ctx.ws = JSON.parse(made.text.slice(made.text.indexOf("{"))).worker.path;
+        withOrigin(ctx);
+        ctx.ws = madeWorker(ctx, "one");
         write(join(ctx.ws, ".agents/mcp.local.json"), mcp(HOST));
         const a = await attach(ctx, { worker: true });
         await asks(a);

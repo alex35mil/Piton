@@ -210,7 +210,7 @@ const tests = {
         const needed = await asked();
         assert.deepEqual([needed.about, needed.source], ["fnox", ctx.ws]);
         assert.ok(needed.grants.includes("GITHUB_TOKEN goes to api.github.com"), JSON.stringify(needed));
-        const answer = { workspace: ctx.ws, about: "fnox", source: ctx.ws, decision: "trusted", grants: needed.grants };
+        const answer = { workspace: ctx.ws, about: "fnox", source: ctx.ws, decision: "trusted", repository: needed.repository, grants: needed.grants };
         // The project's own question has the same source, and there's none.
         const { trust } = await c.req("trust.decide", { ...answer, about: "repository", grants: [] });
         assert.equal(trust.state, "nothing_to_trust");

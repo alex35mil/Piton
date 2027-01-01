@@ -138,6 +138,7 @@ let sessionScreens: [Screen] = [
     list("stages", "Every stage, running and stopped, and what keeps its own word", data: Fixtures.stages),
     list("epics", "Epics' chats with their stage, over their groups", data: Fixtures.epics),
     list("epics-compact", "Epics' chats with compact cards", data: Fixtures.compactEpics),
+    list("shared-path", "A project's threads whose path another has by now", data: Fixtures.sharedPath, selected: 62),
     list("shipped", "An Epic's shipped Tasks in piles", data: Fixtures.shippedTasks, selected: 63),
     list("shipped-open", "A covered Task's session is open", data: Fixtures.shippedTasks, selected: 61),
     list(

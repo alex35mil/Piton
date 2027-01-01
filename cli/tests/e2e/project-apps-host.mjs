@@ -10,7 +10,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { piton, requireHost } from "./config.mjs";
-import { agentRequest, cli, piSession, runTests, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
 
 requireHost(piton, "project-apps-host.mjs", "it runs commands in the real sandbox, and sandboxes don't nest");
 
@@ -104,6 +104,25 @@ await runTests({
         const again = await start(here, { on_host: true });
         assert.deepEqual([again.run?.state.kind, again.run?.host], ["ready", true], "not asked: " + JSON.stringify(again));
         await stop(here);
+        c.close();
+    },
+
+    async "an always allowed run stays in once the user takes that back while the one before it stops"(ctx) {
+        const [stopping, held] = ["stopping", "held"].map((name) => join(ctx.source, name));
+        const slow = runs().replace("stop = '", `stop = 'touch ${stopping}; while [ -e ${held} ]; do sleep 0.1; done; `);
+        const c = await prepare(ctx, slow);
+        const session = await piSession(c, ctx.source, "source", "sandbox");
+        const allowed = start(session, { on_host: true });
+        await c.answer(session.key, await c.question("piton:project_app:"), "always");
+        assert.equal((await allowed).run.host, true);
+        writeFileSync(held, "");
+        const again = start(session, { on_host: true, replace: true });
+        for (let i = 0; i < 200 && !existsSync(stopping); i++) await sleep(50);
+        assert.ok(existsSync(stopping), "the one before it doesn't stop");
+        assert.equal((await cli(ctx, ["trust", "reset"])).code, 0);
+        rmSync(held);
+        assert.match(JSON.stringify(await again), /isn't allowed on the host any more/);
+        assert.deepEqual(ran(ctx, "start"), ["out"], "only the first ran");
         c.close();
     },
 

@@ -7,6 +7,7 @@
 //! ([`GitNotRun`]): that passes, so nobody is asked to decide about the file because of it.
 
 use std::{
+    collections::BTreeSet,
     ffi::{OsStr, OsString},
     fs::Metadata,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -17,6 +18,7 @@ use std::{
 use crate::{
     config::model::paths::{AGENTS_DIR, PITON_DIR},
     processes::open_files::explain,
+    project::repository::SettingsSource,
 };
 
 /// A project's local files that can grant something, by their names in `.piton/`.
@@ -134,10 +136,18 @@ pub fn git_state(checkout: &Path, home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Whether what `folder`, above a project, sets is in a Git repository: its `.piton/`, `.agents/`, or `.agents/skills/`,
-/// or what one of them, or a settings file, links to. The home folder's own repository doesn't count: the global files
-/// are in it too.
-pub fn folder_in_repository(folder: &Path, home: &Path) -> bool {
+/// Why nobody can tell where a folder's settings come from: a place that can't be looked at.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{}: {reason}", path.display())]
+pub struct SettingsUnclear {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// Where what `folder`, above a project, sets comes from when it's in a Git repository: its `.piton/`, `.agents/`, or
+/// `.agents/skills/`, or what one of them, or a settings file, links to. None when it's in none. The home folder's own
+/// repository doesn't count: the global files are in it too.
+pub fn settings_source(folder: &Path, home: &Path) -> Option<Result<SettingsSource, SettingsUnclear>> {
     let piton = folder.join(PITON_DIR);
     let agents = folder.join(AGENTS_DIR);
     let files = ["config.toml", "mcp.json"].into_iter().chain(LOCAL_FILES);
@@ -145,26 +155,53 @@ pub fn folder_in_repository(folder: &Path, home: &Path) -> bool {
         .map(|name| piton.join(name))
         .chain([agents.join("skills"), agents, piton.clone()])
         .collect();
-    in_repository(folder, home)
-        || looked_at.iter().any(|path| match std::fs::canonicalize(path) {
-            Ok(real) => has_git(path) || in_repository(&real, home),
-            Err(e) => !absent(&e),
-        })
+    let mut repositories: BTreeSet<PathBuf> = around(folder, home).map(Path::to_path_buf).collect();
+    for path in looked_at {
+        match std::fs::canonicalize(&path) {
+            Ok(real) => {
+                repositories.extend(around(&real, home).map(Path::to_path_buf));
+                if has_git(&real) {
+                    repositories.insert(real);
+                }
+            }
+            Err(e) if absent(&e) => {}
+            Err(e) => {
+                let reason = e.to_string();
+                return Some(Err(SettingsUnclear { path, reason }));
+            }
+        }
+    }
+    if repositories.is_empty() {
+        return None;
+    }
+    Some(
+        SettingsSource::at(folder, &repositories).map_err(|(path, e)| SettingsUnclear {
+            path,
+            reason: e.to_string(),
+        }),
+    )
 }
 
-/// Whether `path` or a folder above it, below the home folder, holds a `.git`.
+/// Every folder of a repository `path` is in, nearest first.
+pub fn repositories_around(path: &Path, home: &Path) -> Vec<PathBuf> {
+    around(path, home).map(Path::to_path_buf).collect()
+}
+
+/// `path` and the folders above it, below the home folder, that hold a `.git`.
+fn around<'a>(path: &'a Path, home: &'a Path) -> impl Iterator<Item = &'a Path> {
+    path.ancestors()
+        .take_while(move |dir| *dir != home)
+        .filter(|dir| has_git(dir))
+}
+
 pub fn in_repository(path: &Path, home: &Path) -> bool {
-    outermost_repository(path, home).is_some()
+    around(path, home).next().is_some()
 }
 
 /// The farthest of `path` and the folders above it, below the home folder, that holds a `.git`. No folder above that
 /// one is in a repository, and every folder below is.
 pub fn outermost_repository(path: &Path, home: &Path) -> Option<PathBuf> {
-    let repositories = path
-        .ancestors()
-        .take_while(|dir| *dir != home)
-        .filter(|dir| has_git(dir));
-    repositories.last().map(Path::to_path_buf)
+    around(path, home).last().map(Path::to_path_buf)
 }
 
 /// Whether `dir` holds a `.git` of any kind (a folder, a worktree's or submodule's file, a link), or can't say.
@@ -184,7 +221,7 @@ fn absent(e: &std::io::Error) -> bool {
 
 /// Git in `repository`: a broken one never answers for the one around it. Fails with why when it can't be started.
 fn git(repository: &Path, args: &[&str]) -> Result<Output, String> {
-    prepared(repository, args)?.output().map_err(|e| explain(&e))
+    crate::processes::output::output(&mut prepared(repository, args)?).map_err(|e| explain(&e))
 }
 
 /// The daemon's own Git (`project::git`), without any `GIT_*` variable this process inherited: none may change the answer.
@@ -584,7 +621,7 @@ mod tests {
             let work = r.home.join("work");
             std::fs::create_dir_all(work.join(".piton")).unwrap();
             arrange(&r.home, &work);
-            folder_in_repository(&work, &r.home)
+            settings_source(&work, &r.home).is_some()
         };
         let mark = |dir: PathBuf| {
             std::fs::create_dir_all(&dir).unwrap();

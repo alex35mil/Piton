@@ -14,14 +14,19 @@ use super::{
     params,
 };
 use crate::{
+    config::Known,
     project::{
         identity::ProjectId,
-        place::CheckoutPlace,
+        place::{CheckoutPlace, tests::Disk},
+        repository::Repository,
         shipped::{Compared, ReadyContent, ShippedContent},
     },
     relations::{Lifecycle, TrackerItem, TrackerItemStatus},
     // As its callers name them, outside this module.
-    state::{Choice, Finishing, OpenQuestion, QuestionId, Settling, State, Unfinished, UnfinishedKind, export, import},
+    state::{
+        Choice, Decision, Finishing, OpenQuestion, QuestionId, Settling, State, TrustAnswer, TrustKey, TrustRecord,
+        TrustRow, Unfinished, UnfinishedKind, export, import,
+    },
     sync::{AnsweredText, Change, ChangedBy, Random, Status, StatusRead, TrackerText},
     tracker::connection::{Exchange, Proposal, TrackerPlace, Yes},
     work::{
@@ -1665,6 +1670,17 @@ fn what_isnt_finished_moves_to_another_mac() {
     let (left, asked_then): (&[Unfinished], Vec<QuestionId>) =
         (&before.0, before.1.iter().map(|asked| asked.id).collect());
     assert_eq!((left.len(), asked_then.len()), (2, 1));
+    // What's trusted goes along, and whose a local file is.
+    let app = Repository::at(db.rules.source()).unwrap();
+    let file = app.path().join(".piton/config.local.toml");
+    let trusted = TrustRecord {
+        decision: Decision::Trusted,
+        grants: Default::default(),
+        decided_at: 1,
+    };
+    let row = TrustRow::Source(db.state.source_found(&app).unwrap());
+    db.state.set_trust(row, &trusted).unwrap();
+    db.state.claim_local_files(&[(file.clone(), true)], &app).unwrap();
     let Db { dir, sync } = db;
     drop(sync);
     let (exported, other) = (dir.path().join("export.db"), dir.path().join("other.db"));
@@ -1673,6 +1689,54 @@ fn what_isnt_finished_moves_to_another_mac() {
     let state = State::open(&other).unwrap();
     assert_eq!(state.unfinished_copies(before.2).unwrap(), before.0);
     assert_eq!(state.open_questions(asked).unwrap(), before.1);
+    let key = TrustKey::Repository {
+        source: &app,
+        clone: None,
+    };
+    assert_eq!(state.trust(key).unwrap(), TrustAnswer::Given(trusted));
+    assert_eq!(state.local_file(&file, &app).unwrap(), Known::Claimed);
+}
+
+/// The rules are found by their path, where another project may be by now: its rules settle nothing here.
+#[test]
+fn another_project_at_the_path_answers_no_question() {
+    let mut db = db(GITHUB);
+    let source = db.rules.source().to_path_buf();
+    let commit = |message: &str| {
+        Disk::git_init(&source);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        Disk::git(
+            &source,
+            &[&who[..], &["commit", "-q", "--allow-empty", "-m", message]].concat(),
+        );
+    };
+    let came = |db: &Db| {
+        let found = db.state.source_found(&Repository::at(&source).unwrap()).unwrap();
+        found.project.unwrap()
+    };
+    commit("mine");
+    assert_eq!(came(&db), db.project);
+    let item = db.shared(ItemState::Todo);
+    db.retitle(item, "Ours");
+    db.someone(item, |issue| issue.title = "Theirs".into());
+    db.sync(item);
+    let asked = db.questions(item);
+    assert_eq!(asked.len(), 1);
+    let away = source.with_file_name("away");
+    std::fs::rename(&source, &away).unwrap();
+    std::fs::create_dir(&source).unwrap();
+    commit("theirs");
+    assert_ne!(came(&db), db.project);
+    let refused = db.answer(item, Choice::Ours);
+    assert!(matches!(
+        refused,
+        Err(ItemError::Refused(ItemRefusal::AnotherProjectsRules { .. }))
+    ));
+    assert_eq!(db.questions(item), asked);
+    std::fs::remove_dir_all(&source).unwrap();
+    std::fs::rename(&away, &source).unwrap();
+    assert_eq!(came(&db), db.project);
+    db.answer(item, Choice::Ours).unwrap();
 }
 
 /// Nothing of what's to be sent can be read or printed before it's checked.

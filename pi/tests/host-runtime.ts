@@ -43,9 +43,24 @@ export const TEST_STATE = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 
 export const TEST_HOST_FILE = `[development]\nsocket = ${JSON.stringify(path.join(TEST_STATE, "piton.sock"))}\n`
 fs.writeFileSync(path.join(TEST_CONFIG_HOME, "config.host.toml"), TEST_HOST_FILE)
 
+/** Which repository is at `dir`, as piton keeps it (`cli/src/project/repository.rs`): its folder and its Git folder. */
+function repositoryId(dir: string): string {
+    const stamp = (at: string) => {
+        const stat = fs.statSync(at, { bigint: true })
+        return `${stat.ino}@${stat.birthtimeNs}`
+    }
+    const git = path.join(dir, ".git")
+    if (!fs.existsSync(git)) return `${stamp(dir)} -`
+    // A linked worktree's `.git` is a file that names its Git folder.
+    const folder = fs.statSync(git).isDirectory()
+        ? git
+        : path.resolve(dir, fs.readFileSync(git, "utf-8").replace("gitdir:", "").trim())
+    return `${stamp(dir)} ${stamp(folder)}`
+}
+
 /**
  * Records the repository at `dir` (its source checkout) as trusted, as `piton trust allow` does, so its committed grants
- * apply, as in a session of a trusted repository.
+ * apply, as in a session of a trusted repository. It's for the repository that's there now: one made later isn't trusted.
  */
 export function trustRepository(dir: string): void {
     const file = path.join(TEST_STATE, "piton.db")
@@ -56,11 +71,27 @@ export function trustRepository(dir: string): void {
             const schema = path.resolve(import.meta.dirname, "../../cli/src/state/schema.sql")
             db.exec(`BEGIN; ${fs.readFileSync(schema, "utf-8")}
                 INSERT INTO host VALUES (1, 'a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0');
+                INSERT INTO machines (role, name, system, added_at) VALUES ('host', 'host', 'macos', 0);
+                INSERT OR IGNORE INTO scopes (key) VALUES ('default');
                 PRAGMA user_version = 1; COMMIT;`)
         }
-        db.prepare("INSERT OR REPLACE INTO trust VALUES (?, 'trusted', '[]', '2026-01-01T00:00:00Z')").run(
-            fs.realpathSync(dir),
-        )
+        const source = fs.realpathSync(dir)
+        const id = repositoryId(source)
+        const known = db
+            .prepare("SELECT 1 FROM project_folders WHERE path = ? AND repository = ? AND state = 'present'")
+            .get(source, id)
+        if (known) return
+        db.prepare("UPDATE project_folders SET state = 'deleted', deleted_at = 0 WHERE path = ?").run(source)
+        const project = db.prepare("INSERT INTO projects (scope, name) SELECT id, 'test' FROM scopes").run()
+        const folder = db
+            .prepare(
+                `INSERT INTO project_folders (project, machine, kind, name, path, repository, state, created_at)
+                 SELECT ?, id, 'source', 'test', ?, ?, 'present', 0 FROM machines`,
+            )
+            .run(project.lastInsertRowid, source, id)
+        db.prepare(
+            "INSERT INTO trust (folder, project, decision, grants, decided_at) VALUES (?, ?, 'trusted', '[]', 0)",
+        ).run(folder.lastInsertRowid, project.lastInsertRowid)
     } finally {
         db.close()
     }

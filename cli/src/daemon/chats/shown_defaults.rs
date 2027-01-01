@@ -1,5 +1,5 @@
 //! What the chats' list shows of each scope's configuration: the default models and gates its chats follow. Working them out
-//! starts Git and fnox (`Daemon::trust_state`), and a list is built for every change of any session, so the list shows the
+//! starts Git and fnox (`Daemon::place_trust`), and a list is built for every change of any session, so the list shows the
 //! last ones worked out. They're worked out again in the background when something they come from changed, and the list is
 //! sent again when they did.
 //!

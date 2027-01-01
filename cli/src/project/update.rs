@@ -19,7 +19,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -28,7 +28,9 @@ use serde::{Deserialize, Serialize};
 use super::{
     depot::{CloneEnd, Depot},
     git,
+    place::PlaceRefusal,
     remote::{self, CommandFailure},
+    repository::Repository,
     submodules,
 };
 use crate::agent::{FileMode, ProtectedRoots, Removable, Removed, read_bytes, remove_entry, write_file};
@@ -157,12 +159,10 @@ impl Fed {
         Self { input, output: None }
     }
 
-    /// `command` with them.
+    /// `command` with them: what it prints is the caller's to read when it has no file.
     pub fn to(self, command: &mut Command) {
         command.stdin(self.input);
-        if let Some(output) = self.output {
-            command.stdout(output);
-        }
+        command.stdout(self.output.map_or_else(Stdio::piped, Stdio::from));
     }
 }
 
@@ -179,6 +179,127 @@ pub trait GitRunner {
 
     /// Runs a depot's command that talks to the remote, ended once it printed nothing for `silence`.
     fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure>;
+
+    /// Runs a depot's command that moves commits to or from the checkout, whose end is [`GitRunner::clone_end`].
+    fn transfer(&self, command: Command) -> Result<String, String> {
+        super::depot::output(command)
+    }
+
+    /// Whether the user's answers it was made under still stand: they decided its sandbox, and which files may be written.
+    fn stands(&self) -> Result<(), String>;
+}
+
+/// A checkout an update works in: Git for it, and the repositories that have to stay where they are for it. Git may take
+/// long, the user's hooks included, so it's looked again after each command, and right before the daemon changes
+/// something itself: what took the checkout's place meanwhile is left alone. Every change goes through here
+/// ([`Site::change`], [`Site::files`]), so none is made without that look. Putting back what an update changed
+/// ([`Site::undo`], [`Site::undo_files`]) needs the repositories alone: an answer the user took back ends the update, and
+/// must not leave half of it.
+pub struct Site<'a> {
+    git: &'a dyn GitRunner,
+    checkout: &'a Path,
+    stay: Vec<&'a Repository>,
+}
+
+impl<'a> Site<'a> {
+    /// The checkout of `repository`.
+    pub fn new(git: &'a dyn GitRunner, repository: &'a Repository) -> Self {
+        Self {
+            git,
+            checkout: repository.path(),
+            stay: vec![repository],
+        }
+    }
+
+    /// With `repository`, another one that has to stay: a new worker's source.
+    pub fn beside(mut self, repository: &'a Repository) -> Self {
+        self.stay.push(repository);
+        self
+    }
+
+    /// The repositories first: another one in the place has other answers too, and its being there is what the user is told.
+    fn still(&self) -> Result<(), String> {
+        self.in_place()?;
+        self.git.stands()
+    }
+
+    /// Without the user's answers: what's done was done under them, and undoing it needs none.
+    fn in_place(&self) -> Result<(), String> {
+        match self.stay.iter().find(|repository| !repository.is_at(repository.path())) {
+            None => Ok(()),
+            Some(repository) => Err(PlaceRefusal::Replaced {
+                path: repository.path().into(),
+            }
+            .to_string()),
+        }
+    }
+
+    /// The daemon's own Git on the host, for a command that changes something there.
+    fn change(&self, args: &[&str]) -> Result<(), String> {
+        self.still()?;
+        git::text(self.checkout, args).map(drop)
+    }
+
+    /// The same, with `input` on its stdin.
+    fn feed(&self, args: &[&str], input: &[u8]) -> Result<(), String> {
+        self.still()?;
+        git::feed(self.checkout, args, input).map(drop)
+    }
+
+    /// The same, to put back what an update changed.
+    fn undo(&self, args: &[&str]) -> Result<(), String> {
+        self.in_place()?;
+        git::text(self.checkout, args).map(drop)
+    }
+
+    /// [`Site::files`], to put back what an update changed.
+    fn undo_files<T>(&self, root: &Path, change: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<T, String> {
+        self.in_place()?;
+        change(root).map_err(|e| e.to_string())
+    }
+
+    /// Writes or removes files under `root`, the checkout's real path.
+    fn files<T>(&self, root: &Path, change: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<T, String> {
+        self.still()?;
+        change(root).map_err(|e| e.to_string())
+    }
+}
+
+impl GitRunner for Site<'_> {
+    fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+        self.still()?;
+        let done = self.git.sandboxed(checkout, args);
+        // Whatever the user answered meanwhile, it's done: the next step asks.
+        self.in_place().and(done)
+    }
+
+    fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+        self.still()?;
+        let done = self.git.fed(checkout, args, fed);
+        self.in_place().and(done)
+    }
+
+    fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+        self.still()?;
+        self.git.clone_end(service)
+    }
+
+    fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+        let still = || self.still().map_err(|stderr| CommandFailure::Failed { stderr });
+        still()?;
+        let done = self.git.remote(command, silence);
+        still().and(done)
+    }
+
+    fn transfer(&self, command: Command) -> Result<String, String> {
+        self.still()?;
+        let done = self.git.transfer(command);
+        self.in_place().and(done)
+    }
+
+    fn stands(&self) -> Result<(), String> {
+        self.still()
+    }
 }
 
 /// Why a checkout couldn't be fetched, checked out, or fast-forwarded.
@@ -280,14 +401,14 @@ fn decide(
 /// Fetches `branch` (what a shipped pull request merged into) through the project's `depot` and decides how the source's branch gets to the
 /// remote's commit, whatever the source has checked out. Changes nothing but the fetched objects and refs.
 pub fn plan_source(
-    runner: &dyn GitRunner,
+    site: &Site<'_>,
     depot: &Depot,
-    checkout: &Path,
     branch: &str,
     requested: &SourceAnswer,
     // `[workers.permissions] update_protected_files`.
     rule: PermissionMode,
 ) -> Result<SourcePlan, UpdateError> {
+    let (runner, checkout) = (site, site.checkout);
     let approved = match requested {
         SourceAnswer::Ask => Approved::Nothing,
         SourceAnswer::Approve { target, files } => Approved::Files(target, files),
@@ -413,14 +534,14 @@ fn checked_out_elsewhere(checkout: &Path, local_ref: &str) -> bool {
 /// Ignored files and the shared `.piton/.local` link stay. The source isn't touched. On an error the worker is left as
 /// it is, for the caller to remove.
 pub fn reset_worker(
-    runner: &dyn GitRunner,
+    site: &Site<'_>,
     source: &Path,
-    worker: &Path,
     branch: &str,
     target: &Sha,
     requested: &ProtectedFilesAnswer,
     rule: PermissionMode,
 ) -> Result<(), UpdateError> {
+    let (runner, worker) = (site, site.checkout);
     let failed = |stderr: String| UpdateError::Checkout {
         checkout: worker.to_path_buf(),
         stderr,
@@ -459,10 +580,10 @@ pub fn reset_worker(
     };
     let root = std::fs::canonicalize(worker).map_err(|e| apply_failed(e.to_string()))?;
     let to = entries(worker, target.as_str(), &approved).map_err(apply_failed)?;
-    set_entries(worker, &root, &to).map_err(apply_failed)?;
+    set_entries(site, &root, &to).map_err(apply_failed)?;
     // Files the daemon just wrote have new stat data: refreshed, the checkout sees them match and leaves them alone.
     // It exits 1 when other files still differ (edits, a conflict), which the checkout then replaces: not a failure.
-    let _ = git::text(worker, &["update-index", "-q", "--refresh"]);
+    let _ = site.change(&["update-index", "-q", "--refresh"]);
     runner
         .sandboxed(worker, &["checkout", "--force", "-B", branch, target.as_str()])
         .map_err(failed)?;
@@ -475,10 +596,12 @@ pub fn reset_worker(
         .map(|name| format!("delete {name}\n"))
         .collect();
     if !deletes.is_empty() {
-        git::feed(worker, &["update-ref", "--stdin"], deletes.as_bytes()).map_err(failed)?;
+        site.feed(&["update-ref", "--stdin"], deletes.as_bytes())
+            .map_err(failed)?;
     }
     for (key, value) in [("remote", "origin".to_string()), ("merge", own.clone())] {
-        read(&["config", "--local", &format!("branch.{branch}.{key}"), &value])?;
+        site.change(&["config", "--local", &format!("branch.{branch}.{key}"), &value])
+            .map_err(failed)?;
     }
     let keep = format!("/{}", super::SHARED_PATH);
     runner
@@ -491,17 +614,18 @@ pub fn reset_worker(
 /// commit, then merges in the sandbox; when either fails, the approved files are put back as they were. Moving or creating
 /// a branch that isn't checked out changes only its ref, on the host with hooks off, compare-and-swap against what
 /// the plan saw; no file changes, so nothing runs in the sandbox.
-pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Result<(), UpdateError> {
+pub fn apply(site: &Site<'_>, plan: &SourcePlan) -> Result<(), UpdateError> {
+    let (runner, checkout) = (site, site.checkout);
     let (target, approved) = match plan {
         SourcePlan::Current | SourcePlan::Gone { .. } | SourcePlan::Stale { .. } => {
             return Ok(());
         }
         SourcePlan::MoveRef { branch, from, target } => {
-            return set_ref(checkout, branch, target, from.as_str());
+            return set_ref(site, branch, target, from.as_str());
         }
         SourcePlan::Create { branch, target } => {
             // The empty old value creates the ref only when it doesn't exist yet.
-            set_ref(checkout, branch, target, "")?;
+            set_ref(site, branch, target, "")?;
             let ref_failed = |stderr: String| UpdateError::Ref {
                 checkout: checkout.to_path_buf(),
                 branch: branch.clone(),
@@ -511,11 +635,8 @@ pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Resu
                 ("remote", "origin".to_string()),
                 ("merge", format!("refs/heads/{branch}")),
             ] {
-                git::text(
-                    checkout,
-                    &["config", "--local", &format!("branch.{branch}.{key}"), &value],
-                )
-                .map_err(ref_failed)?;
+                site.change(&["config", "--local", &format!("branch.{branch}.{key}"), &value])
+                    .map_err(ref_failed)?;
             }
             return Ok(());
         }
@@ -533,14 +654,14 @@ pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Resu
         .map(|path| Kept::read(checkout, &root, path))
         .collect::<Result<Vec<_>, _>>()
         .map_err(apply_failed)?;
-    if let Err(reason) = set_entries(checkout, &root, &to) {
-        return Err(apply_failed(reason + &put_back(checkout, &root, &kept)));
+    if let Err(reason) = set_entries(site, &root, &to) {
+        return Err(apply_failed(reason + &put_back(site, &root, &kept)));
     }
     match runner.sandboxed(checkout, &["merge", "--ff-only", target.as_str()]) {
         Ok(_) => Ok(()),
         Err(stderr) => Err(UpdateError::Merge {
             checkout: checkout.to_path_buf(),
-            stderr: stderr + &put_back(checkout, &root, &kept),
+            stderr: stderr + &put_back(site, &root, &kept),
         }),
     }
 }
@@ -643,31 +764,32 @@ impl Kept {
         })
     }
 
-    fn restore_file(&self, root: &Path) -> std::io::Result<()> {
-        let path = root.join(&self.path);
-        match &self.file {
-            Some((content, mode)) => write_file(root, &path, content, FileMode::Set(*mode)),
-            None => remove_entry(root, &path, Removable::File).map(|(Removed::Removed | Removed::Missing)| ()),
-        }
+    fn restore_file(&self, site: &Site<'_>, root: &Path) -> Result<(), String> {
+        site.undo_files(root, |root| {
+            let path = root.join(&self.path);
+            match &self.file {
+                Some((content, mode)) => write_file(root, &path, content, FileMode::Set(*mode)),
+                None => remove_entry(root, &path, Removable::File).map(|(Removed::Removed | Removed::Missing)| ()),
+            }
+        })
     }
 
-    fn restore_staged(&self, checkout: &Path) -> Result<(), String> {
+    fn restore_staged(&self, site: &Site<'_>) -> Result<(), String> {
         match &self.staged {
-            Some(entry) => git::text(checkout, &["update-index", "--add", "--cacheinfo", entry]),
-            None => git::text(checkout, &["update-index", "--force-remove", "--", &self.path]),
+            Some(entry) => site.undo(&["update-index", "--add", "--cacheinfo", entry]),
+            None => site.undo(&["update-index", "--force-remove", "--", &self.path]),
         }
-        .map(drop)
     }
 }
 
 /// Puts every file back, going on after one that fails: what to add to the update's error, empty when all are back.
-fn put_back(checkout: &Path, root: &Path, kept: &[Kept]) -> String {
+fn put_back(site: &Site<'_>, root: &Path, kept: &[Kept]) -> String {
     let failed: Vec<String> = kept
         .iter()
         .flat_map(|kept| {
             let path = &kept.path;
-            let file = kept.restore_file(root).err().map(|e| format!("{path}: {e}"));
-            let staged = kept.restore_staged(checkout).err();
+            let file = kept.restore_file(site, root).err().map(|e| format!("{path}: {e}"));
+            let staged = kept.restore_staged(site).err();
             [file, staged.map(|e| format!("{path} in the index: {e}"))]
         })
         .flatten()
@@ -679,16 +801,12 @@ fn put_back(checkout: &Path, root: &Path, kept: &[Kept]) -> String {
 }
 
 /// Points `refs/heads/<branch>` at `target` when it's still at `old` (empty: when it doesn't exist).
-fn set_ref(checkout: &Path, branch: &str, target: &Sha, old: &str) -> Result<(), UpdateError> {
+fn set_ref(site: &Site<'_>, branch: &str, target: &Sha, old: &str) -> Result<(), UpdateError> {
     let message = "piton: update to origin after shipping";
     let local_ref = format!("refs/heads/{branch}");
-    git::text(
-        checkout,
-        &["update-ref", "-m", message, &local_ref, target.as_str(), old],
-    )
-    .map(drop)
-    .map_err(|stderr| UpdateError::Ref {
-        checkout: checkout.to_path_buf(),
+    let set = ["update-ref", "-m", message, &local_ref, target.as_str(), old];
+    site.change(&set).map_err(|stderr| UpdateError::Ref {
+        checkout: site.checkout.to_path_buf(),
         branch: branch.to_string(),
         stderr,
     })
@@ -809,30 +927,38 @@ fn entries(checkout: &Path, commit: &str, paths: &[String]) -> Result<Vec<Entry>
 }
 
 /// Writes or removes each entry in the working tree without following a symlink, and stages it, with no hook run.
-fn set_entries(checkout: &Path, root: &Path, entries: &[Entry]) -> Result<(), String> {
+fn set_entries(site: &Site<'_>, root: &Path, entries: &[Entry]) -> Result<(), String> {
     for entry in entries {
-        match entry {
-            Entry::File {
-                path,
-                blob,
-                content,
-                mode,
-            } => {
-                write_file(root, &root.join(path), content, FileMode::Set(*mode))
-                    .map_err(|e| format!("{path}: {e}"))?;
-                let cacheinfo = format!("{mode:o},{blob},{path}");
-                git::text(checkout, &["update-index", "--add", "--cacheinfo", &cacheinfo])?;
-            }
-            Entry::Missing { path } => {
-                // A symlink there refuses, as for a write: Git's blobs say what's written, and a link is changed by hand.
-                match remove_entry(root, &root.join(path), Removable::File).map_err(|e| format!("{path}: {e}"))? {
-                    Removed::Removed | Removed::Missing => {}
-                }
-                git::text(checkout, &["update-index", "--force-remove", "--", path])?;
-            }
-        }
+        entry.write(site, root)?;
+        entry.stage(site)?;
     }
     Ok(())
+}
+
+impl Entry {
+    fn write(&self, site: &Site<'_>, root: &Path) -> Result<(), String> {
+        let (Entry::File { path, .. } | Entry::Missing { path }) = self;
+        let written = site.files(root, |root| match self {
+            Entry::File {
+                path, content, mode, ..
+            } => write_file(root, &root.join(path), content, FileMode::Set(*mode)),
+            // A symlink there refuses, as for a write: Git's blobs say what's written, and a link is changed by hand.
+            Entry::Missing { path } => {
+                remove_entry(root, &root.join(path), Removable::File).map(|(Removed::Removed | Removed::Missing)| ())
+            }
+        });
+        written.map_err(|e| format!("{path}: {e}"))
+    }
+
+    fn stage(&self, site: &Site<'_>) -> Result<(), String> {
+        match self {
+            Entry::File { path, blob, mode, .. } => {
+                let cacheinfo = format!("{mode:o},{blob},{path}");
+                site.change(&["update-index", "--add", "--cacheinfo", &cacheinfo])
+            }
+            Entry::Missing { path } => site.change(&["update-index", "--force-remove", "--", path]),
+        }
+    }
 }
 
 /// The protected roots of a launch in `checkout`, a worker of `source` or the source itself: the same definition the
@@ -889,7 +1015,7 @@ pub mod tests {
             let mut command = Command::new("git");
             command.arg("-C").arg(checkout).args(args);
             fed.to(&mut command);
-            crate::project::depot::output(command)
+            crate::project::depot::given(command)
         }
 
         fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
@@ -928,6 +1054,10 @@ pub mod tests {
                 false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
             }
         }
+
+        fn stands(&self) -> Result<(), String> {
+            Ok(())
+        }
     }
 
     /// [`super::plan_source`] with the project's depot.
@@ -938,7 +1068,9 @@ pub mod tests {
         requested: &SourceAnswer,
         rule: PermissionMode,
     ) -> Result<SourcePlan, UpdateError> {
-        super::plan_source(runner, &depot_of(checkout), checkout, branch, requested, rule)
+        let repository = Repository::at(checkout).unwrap();
+        let site = Site::new(runner, &repository);
+        super::plan_source(&site, &depot_of(checkout), branch, requested, rule)
     }
 
     /// Brings `worker` to the remote's `branch`, as `Cloned::reset` does.
@@ -950,10 +1082,441 @@ pub mod tests {
         requested: &ProtectedFilesAnswer,
         rule: PermissionMode,
     ) -> Result<(), UpdateError> {
+        let made = Repository::at(worker).unwrap();
+        let site = Site::new(runner, &made);
         let depot = depot_of(source);
-        let tip = remote::branch_tip(runner, &depot, worker, branch, &|_| {})?;
-        remote::prepare_checkout(runner, &depot, worker, &tip, &|_| {})?;
-        super::reset_worker(runner, source, worker, branch, &tip, requested, rule)
+        let tip = remote::branch_tip(&site, &depot, worker, branch, &|_| {})?;
+        remote::prepare_checkout(&site, &depot, worker, &tip, &|_| {})?;
+        super::reset_worker(&site, source, branch, &tip, requested, rule)
+    }
+
+    fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Result<(), UpdateError> {
+        super::apply(&Site::new(runner, &Repository::at(checkout).unwrap()), plan)
+    }
+
+    /// Runs `during` as `command` ends, before anyone hears of it: one in the checkout or of a transfer, or `remote` for
+    /// any to the remote.
+    struct Meanwhile<F: Fn()> {
+        git: Recorder,
+        command: &'static str,
+        during: F,
+    }
+    impl<F: Fn()> GitRunner for Meanwhile<F> {
+        fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+            let done = self.git.sandboxed(checkout, args);
+            if args[0] == self.command {
+                (self.during)();
+            }
+            done
+        }
+
+        fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+            self.git.fed(checkout, args, fed)
+        }
+
+        fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+            self.git.clone_end(service)
+        }
+
+        fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+            let done = self.git.remote(command, silence);
+            if self.command == "remote" {
+                (self.during)();
+            }
+            done
+        }
+
+        fn transfer(&self, command: Command) -> Result<String, String> {
+            let now = command.get_args().any(|arg| arg == self.command);
+            let done = self.git.transfer(command);
+            if now {
+                (self.during)();
+            }
+            done
+        }
+
+        fn stands(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// Git whose sandbox, and the files it may write, were decided by an answer the user takes back as `command` ends.
+    struct TakenBack {
+        git: Recorder,
+        command: &'static str,
+        taken_back: std::sync::atomic::AtomicBool,
+    }
+    impl TakenBack {
+        fn after(&self, args: &[&str]) {
+            if args.contains(&self.command) {
+                self.taken_back.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+    impl GitRunner for TakenBack {
+        fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+            let done = self.git.sandboxed(checkout, args);
+            self.after(args);
+            done
+        }
+
+        fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+            self.git.fed(checkout, args, fed)
+        }
+
+        fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+            self.git.clone_end(service)
+        }
+
+        fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+            let fetches = command.get_args().any(|arg| arg == "fetch");
+            let done = self.git.remote(command, silence);
+            self.after(if fetches { &["fetch"] } else { &[] });
+            done
+        }
+
+        fn stands(&self) -> Result<(), String> {
+            match self.taken_back.load(std::sync::atomic::Ordering::Relaxed) {
+                true => Err("taken back".into()),
+                false => Ok(()),
+            }
+        }
+    }
+
+    #[test]
+    fn an_update_ends_when_the_answer_it_goes_by_is_taken_back() {
+        let (_dir, source, upstream) = repos();
+        push(
+            &upstream,
+            &[(".piton/config.toml", Some("")), ("src/lib.rs", Some("x"))],
+        );
+        let before = (head(&source), status(&source));
+        let runner = |command| TakenBack {
+            git: Recorder::default(),
+            command,
+            taken_back: false.into(),
+        };
+        let fetching = runner("fetch");
+        let refused = plan_source(&fetching, &source, "main", &SourceAnswer::Ask, PermissionMode::Allow);
+        assert!(refused.unwrap_err().to_string().contains("taken back"));
+        let plan = plan_source(
+            &Recorder::default(),
+            &source,
+            "main",
+            &SourceAnswer::Ask,
+            PermissionMode::Allow,
+        )
+        .unwrap();
+        let taken_back = runner("never");
+        taken_back.taken_back.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(apply(&taken_back, &source, &plan).is_err());
+        assert_eq!(
+            (head(&source), status(&source)),
+            before,
+            "no file, reference, or index changed"
+        );
+        let worker = clone_of(&source);
+        let checkout = runner("checkout");
+        let refused = reset_worker(
+            &checkout,
+            &source,
+            &worker,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Allow,
+        );
+        assert!(refused.unwrap_err().to_string().contains("taken back"));
+        assert_eq!(checkout.git.ran("clean"), 0);
+    }
+
+    /// Git held to what the user trusts in the checkout, read as the daemon reads it.
+    struct Trusting {
+        git: Recorder,
+        trust: crate::trust::WorkspaceTrust,
+    }
+    impl GitRunner for Trusting {
+        fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+            self.git.sandboxed(checkout, args)
+        }
+
+        fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+            self.git.fed(checkout, args, fed)
+        }
+
+        fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+            self.git.clone_end(service)
+        }
+
+        fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+            self.git.remote(command, silence)
+        }
+
+        fn stands(&self) -> Result<(), String> {
+            match self.trust.stands() {
+                Ok(true) => Ok(()),
+                other => Err(format!("the answer changed: {other:?}")),
+            }
+        }
+    }
+
+    /// What the update itself adds or removes isn't another answer of the user's.
+    #[test]
+    fn an_update_may_bring_the_first_of_pis_project_folders_and_remove_the_last() {
+        use crate::{
+            state::{Decision, TrustAnswer, TrustRecord},
+            trust::tests::OneAnswer,
+        };
+        let (_dir, source, upstream) = repos();
+        let answers = std::sync::Arc::new(OneAnswer::default());
+        answers.set(TrustAnswer::Given(TrustRecord {
+            decision: Decision::Trusted,
+            grants: Default::default(),
+            decided_at: 1,
+        }));
+        let update = |changes: &[(&str, Option<&str>)], files: &[&str]| {
+            let target = push(&upstream, changes);
+            let runner = Trusting {
+                git: Recorder::default(),
+                trust: answers.trust(&source),
+            };
+            let answer = approve(&target, files);
+            let plan = plan_source(&runner, &source, "main", &answer, PermissionMode::Ask).unwrap();
+            let updated = apply(&runner, &source, &plan);
+            assert_eq!((updated, status(&source)), (Ok(()), String::new()), "{changes:?}");
+            assert_eq!(head(&source), target.as_str());
+        };
+        let (extension, skill) = (".pi/extensions/x.ts", ".agents/skills/one/SKILL.md");
+        update(&[(extension, Some("x"))], &[extension]);
+        update(&[(extension, None)], &[extension]);
+        update(&[(skill, Some("s"))], &[]);
+        update(&[(skill, None)], &[]);
+    }
+
+    /// The user takes their answer back once a file is written: it's put back, so the checkout is as it was.
+    #[test]
+    fn an_update_that_ends_halfway_puts_its_files_back() {
+        struct UntilWritten(Recorder, PathBuf);
+        impl GitRunner for UntilWritten {
+            fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+                self.0.sandboxed(checkout, args)
+            }
+
+            fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+                self.0.fed(checkout, args, fed)
+            }
+
+            fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+                self.0.clone_end(service)
+            }
+
+            fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+                self.0.remote(command, silence)
+            }
+
+            fn stands(&self) -> Result<(), String> {
+                match self.1.exists() {
+                    true => Err("taken back".into()),
+                    false => Ok(()),
+                }
+            }
+        }
+        let (_dir, source, upstream) = repos();
+        let before = head(&source);
+        let files = [".pi/old/gone.ts", ".pi/z"];
+        let target = push(
+            &upstream,
+            &[(files[0], Some("newer")), (files[1], Some("z")), ("README", Some("2"))],
+        );
+        let plan = |runner: &dyn GitRunner| {
+            plan_source(runner, &source, "main", &approve(&target, &files), PermissionMode::Ask).unwrap()
+        };
+        let runner = UntilWritten(Recorder::default(), source.join(files[1]));
+        let refused = apply(&runner, &source, &plan(&runner)).unwrap_err().to_string();
+        assert!(refused.ends_with("taken back"), "{refused}");
+        assert_eq!((head(&source), status(&source)), (before, String::new()));
+        // Once it's merged, the update is done: nothing is put back over the new commit.
+        let runner = UntilWritten(Recorder::default(), source.join("merged"));
+        std::fs::write(source.join(".git/hooks/post-merge"), "#!/bin/sh\ntouch merged\n").unwrap();
+        let hook = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(source.join(".git/hooks/post-merge"), hook).unwrap();
+        assert_eq!(apply(&runner, &source, &plan(&runner)), Ok(()));
+        assert_eq!(
+            (head(&source).as_str(), status(&source).as_str()),
+            (target.as_str(), "?? merged")
+        );
+    }
+
+    /// Writing a file takes a moment: what has the checkout's place by then keeps its index, also when files are put back.
+    #[test]
+    fn nothing_is_staged_in_what_came_while_a_file_was_written() {
+        let (_dir, source, _upstream) = repos();
+        let root = source.parent().unwrap();
+        let other = root.join("other");
+        git(
+            root,
+            &[
+                "clone",
+                "-q",
+                root.join("origin.git").to_str().unwrap(),
+                other.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(other.join(".pi/old/gone.ts"), "theirs").unwrap();
+        git(&other, &["add", "."]);
+        let index = || git(&source, &["ls-files", "--stage"]);
+        let (path, blob) = (
+            ".pi/old/gone.ts".to_string(),
+            git(&source, &["rev-parse", "HEAD:README"]),
+        );
+        let entries = [
+            Entry::File {
+                path: path.clone(),
+                blob: blob.clone(),
+                content: b"1".to_vec(),
+                mode: 0o644,
+            },
+            Entry::Missing { path: path.clone() },
+        ];
+        let kept = [Some(format!("100644,{blob},{path}")), None].map(|staged| Kept {
+            path: path.clone(),
+            file: None,
+            staged,
+        });
+        let repository = Repository::at(&source).unwrap();
+        let runner = Recorder::default();
+        let site = Site::new(&runner, &repository);
+        for entry in &entries {
+            entry.write(&site, &source).unwrap();
+        }
+        std::fs::rename(&source, root.join("away")).unwrap();
+        std::fs::rename(&other, &source).unwrap();
+        let before = index();
+        for entry in &entries {
+            assert!(entry.stage(&site).is_err());
+        }
+        for kept in &kept {
+            assert!(kept.restore_staged(&site).is_err());
+        }
+        assert!(put_back(&site, &source, &kept).contains("another repository"));
+        assert_eq!(index(), before);
+        assert_eq!(std::fs::read_to_string(source.join(&path)).unwrap(), "theirs");
+    }
+
+    /// Nothing starts in another repository, or under an answer that was taken back, whichever way Git runs.
+    #[test]
+    fn whatever_git_runs_is_looked_at_first() {
+        let (_dir, source, _upstream) = repos();
+        let root = source.parent().unwrap();
+        let repository = Repository::at(&source).unwrap();
+        let ran = root.join("ran");
+        let refused = |git: &dyn GitRunner, says: &str| {
+            let site = Site::new(git, &repository);
+            let touch = || {
+                let mut command = Command::new("touch");
+                command.arg(&ran);
+                command
+            };
+            let fed = Fed::input(std::fs::File::open("/dev/null").unwrap());
+            let done = [
+                site.sandboxed(&source, &["status"]),
+                site.fed(&source, &["status"], fed),
+                site.clone_end("upload-pack").map(|end| end.command),
+                site.transfer(touch()),
+                site.remote(touch(), Duration::from_secs(5))
+                    .map_err(|e| format!("{e:?}")),
+            ];
+            for (n, done) in done.into_iter().enumerate() {
+                assert!(done.as_ref().is_err_and(|e| e.contains(says)), "{n}: {done:?}");
+            }
+            assert!(!ran.exists());
+        };
+        let taken_back = TakenBack {
+            git: Recorder::default(),
+            command: "never",
+            taken_back: true.into(),
+        };
+        refused(&taken_back, "taken back");
+        std::fs::rename(&source, root.join("away")).unwrap();
+        git(root, &["clone", "-q", "origin.git", source.to_str().unwrap()]);
+        let other = Recorder::default();
+        refused(&other, "another repository");
+        for git in [&taken_back.git, &other] {
+            assert!(git.calls.lock().unwrap().is_empty());
+        }
+    }
+
+    /// Another checkout, with a branch and a file that are nowhere else, is moved to the path while Git runs: a clean, a
+    /// branch's removal, or an update would lose them. Whether it has the remote's commit makes no difference.
+    #[test]
+    fn what_takes_a_checkouts_place_while_git_runs_is_left_alone() {
+        let commands = [
+            ("fetch", true),
+            ("fetch", false),
+            ("remote", true),
+            ("remote", false),
+            ("push", true),
+            ("push", false),
+            ("checkout", false),
+            ("merge", true),
+        ];
+        for ((command, source_too), has_it) in commands.into_iter().flat_map(|c| [(c, false), (c, true)]) {
+            let (_dir, source, upstream) = repos();
+            let root = source.parent().unwrap().to_path_buf();
+            let other = root.join("other");
+            let come = || {
+                git(&root, &["clone", "-q", "origin.git", "other"]);
+                git(&other, &["branch", "theirs"]);
+            };
+            if !has_it {
+                come();
+            }
+            let target = push(
+                &upstream,
+                &[(".pi/old/gone.ts", Some("newer")), ("src/lib.rs", Some("x"))],
+            );
+            if has_it {
+                come();
+                git(&other, &["reset", "-q", "--hard", "HEAD~1"]);
+            }
+            let has = |dir: &Path| super::git::text(dir, &["cat-file", "-e", target.as_str()]).is_ok();
+            assert_eq!(has(&other), has_it);
+            std::fs::write(other.join("work"), "x").unwrap();
+            let before = (head(&other), git(&other, &["branch"]), status(&other));
+            let at = if source_too { source.clone() } else { clone_of(&source) };
+            let runner = Meanwhile {
+                git: Recorder::default(),
+                command,
+                during: || {
+                    if other.exists() {
+                        std::fs::rename(&at, root.join("away")).unwrap();
+                        std::fs::rename(&other, &at).unwrap();
+                    }
+                },
+            };
+            let refused = match source_too {
+                true => {
+                    let repository = Repository::at(&at).unwrap();
+                    let site = Site::new(&runner, &repository);
+                    super::plan_source(&site, &depot_of(&at), "main", &SourceAnswer::Ask, PermissionMode::Allow)
+                        .and_then(|plan| super::apply(&site, &plan))
+                }
+                false => reset_worker(
+                    &runner,
+                    &source,
+                    &at,
+                    "main",
+                    &ProtectedFilesAnswer::Ask,
+                    PermissionMode::Allow,
+                ),
+            };
+            assert!(
+                refused.unwrap_err().to_string().contains("another repository"),
+                "{command}, {has_it}"
+            );
+            assert!(!other.exists(), "{command} ran");
+            assert_eq!((head(&at), git(&at, &["branch"]), status(&at)), before, "{command}");
+            assert_eq!(has(&at), has_it, "{command}");
+        }
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -1181,6 +1744,10 @@ pub mod tests {
             fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
                 self.0.remote(command, silence)
             }
+
+            fn stands(&self) -> Result<(), String> {
+                Ok(())
+            }
         }
         let (_dir, source, upstream) = repos();
         let target = push(&upstream, &[(".piton/config.toml", Some("new"))]);
@@ -1370,6 +1937,10 @@ pub mod tests {
             fn remote(&self, _command: Command, silence: Duration) -> Result<String, CommandFailure> {
                 Err(CommandFailure::Silent { after: silence })
             }
+
+            fn stands(&self) -> Result<(), String> {
+                Ok(())
+            }
         }
         let (_dir, source, _upstream) = repos();
         let failed = plan_source(&Silent, &source, "main", &SourceAnswer::Ask, PermissionMode::Ask).unwrap_err();
@@ -1499,6 +2070,10 @@ pub mod tests {
                 self.git.remote(command, silence).unwrap_err();
                 std::fs::rename(&away, &self.library).unwrap();
                 Err(CommandFailure::Silent { after: silence })
+            }
+
+            fn stands(&self) -> Result<(), String> {
+                Ok(())
             }
         }
         let (_dir, source, upstream, newer) = submodule_repos();
@@ -1847,6 +2422,10 @@ pub mod tests {
 
         fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
             self.0.remote(command, silence)
+        }
+
+        fn stands(&self) -> Result<(), String> {
+            Ok(())
         }
     }
 

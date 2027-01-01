@@ -17,7 +17,7 @@ use super::{
 use crate::{
     config::Paths,
     launch::Env,
-    project::place::{CheckoutPlace, tests::Disk},
+    project::place::{CheckoutPlace, PlaceRefusal, tests::Disk},
 };
 
 const LOGIN: &str = "the login";
@@ -266,32 +266,45 @@ fn a_source_that_was_replaced_is_refused() {
 
 #[test]
 fn a_source_replaced_while_it_s_opened_is_refused() {
-    let f = Fixture::new();
-    let other = f.disk.repository("other");
-    fs::create_dir_all(other.join(".piton/.local/work/P-1")).unwrap();
-    let refused = WorkFolder::open_watched(
-        &f.place(),
-        &name("work/P-1"),
-        &f.paths(),
-        &Env::default(),
-        limits(),
-        &mut |moment| {
-            if moment == Moment::SourceOpened {
-                fs::rename(&f.source, f.disk.root.join("moved")).unwrap();
-                fs::rename(&other, &f.source).unwrap();
-            }
-        },
-    );
-    assert!(
-        matches!(
-            refused,
-            Err(FolderRefusal::Refused {
-                why: Refusal::Changing,
-                ..
-            })
-        ),
-        "{refused:?}"
-    );
+    // Another one comes once the source is open, or is what was opened, and the source is back by the time it's confirmed.
+    for comes_back in [false, true] {
+        let f = Fixture::new();
+        let (other, moved) = (f.disk.repository("other"), f.disk.root.join("moved"));
+        fs::create_dir_all(other.join(".piton/.local/work/P-1")).unwrap();
+        let place = f.place();
+        let replace = || {
+            fs::rename(&f.source, &moved).unwrap();
+            fs::rename(&other, &f.source).unwrap();
+        };
+        if comes_back {
+            replace();
+        }
+        let refused = WorkFolder::open_watched(
+            &place,
+            &name("work/P-1"),
+            &f.paths(),
+            &Env::default(),
+            limits(),
+            &mut |moment| match (moment == Moment::SourceOpened, comes_back) {
+                (true, true) => {
+                    fs::rename(&f.source, &other).unwrap();
+                    fs::rename(&moved, &f.source).unwrap();
+                }
+                (true, false) => replace(),
+                (false, _) => {}
+            },
+        );
+        match (&refused, comes_back) {
+            (Err(FolderRefusal::Place(PlaceRefusal::Replaced { .. })), false)
+            | (
+                Err(FolderRefusal::Refused {
+                    why: Refusal::Changing, ..
+                }),
+                true,
+            ) => {}
+            _ => panic!("{comes_back}: {refused:?}"),
+        }
+    }
 }
 
 #[test]

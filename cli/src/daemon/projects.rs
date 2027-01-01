@@ -121,7 +121,8 @@ pub struct OpenedProject {
     pub workflows: WorkflowsState,
     pub tracker: TrackerState,
     /// Piton has never worked in it: no session was ever created there and its chat never had a message (a favorite's
-    /// chat is saved before it's used). The apps open its chat instead of a new session's prompt.
+    /// chat is saved before it's used). The apps open its chat instead of a new session's prompt. False too where two
+    /// projects' repositories were at its path: no session starts for the chat there.
     pub first_open: bool,
 }
 
@@ -165,15 +166,42 @@ impl Daemon {
         })
     }
 
+    /// Each session's own project ([`Daemon::listed_project`]), read once for a whole list.
+    pub(super) fn session_projects(&self) -> std::collections::BTreeMap<session::SessionKey, ProjectRef> {
+        lock(&self.state).session_projects().unwrap_or_else(|e| {
+            crate::log!("projects: can't read the sessions': {e}");
+            Default::default()
+        })
+    }
+
+    /// The project `record`'s session is listed under, as the apps get it: its own, also once another one's repository is at
+    /// its path.
+    pub(super) fn listed_project(&self, record: &session::Record) -> Option<ProjectRef> {
+        let its = {
+            let state = lock(&self.state);
+            state
+                .session_project(record.key)
+                .and_then(|project| project.map(|project| state.project(project)).transpose())
+        };
+        match its {
+            Ok(Some(Some(project))) => Some(project),
+            Ok(Some(None) | None) => self.project_ref(&record.project),
+            Err(e) => {
+                crate::log!("projects: can't read session {}'s: {e}", record.key);
+                None
+            }
+        }
+    }
+
     /// A project chosen for a new session (under the roots): its trust question, or its workflows and tracker.
     pub async fn open_project(&self, project: &Path) -> Result<ProjectOpen, RouteError> {
         let found = self.found_place(project, super::Caller::Apps)?;
         let place = CheckoutPlace::kept_source(found.source())?;
         let (source, workspace) = (place.source().to_path_buf(), place.workspace());
         let trust = self
-            .trust_state(&workspace)
+            .place_trust(&place)
             .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        if let Some(needed) = trust.needed() {
+        if let Some(needed) = self.trust_question_of(&trust)? {
             return Ok(ProjectOpen::TrustNeeded { needed });
         }
         let resolved = crate::config::resolve(
@@ -204,17 +232,25 @@ impl Daemon {
             }
         };
         let (project, first_open) = {
+            let found = self.project_of(&place)?;
             let state = lock(&self.state);
-            let project = state.project_here(&source)?.ok_or_else(|| RouteError::Project {
+            let project = found
+                .project
+                .map(|project| state.project(project))
+                .transpose()?
+                .flatten();
+            let project = project.ok_or_else(|| RouteError::Project {
                 message: format!("{} is the Assistant's folder, not a project", source.display()),
             })?;
-            let first_open = !state.project_used(&source)?
+            // Not at a chat that can't start: it's the path's, and two projects had that.
+            let first_open = !state.project_used(project.id)?
+                && !state.path_shared(&source)?
                 && !state.chat_used(&crate::chat::ChatScope::Project {
                     project: source.clone(),
                 })?;
             (project, first_open)
         };
-        self.remember_address(&source);
+        self.remember_address(&place);
         Ok(ProjectOpen::Ready {
             project: OpenedProject {
                 defaults,
@@ -347,16 +383,15 @@ impl Daemon {
         before: Option<u64>,
         limit: usize,
     ) -> Result<ProjectHistory, RouteError> {
-        let (source, workspace) = (project.source().to_path_buf(), project.workspace());
+        let source = project.source().to_path_buf();
         // A chat's sessions and every file of its chain are the chat's, never the project's History.
-        let records: Vec<session::Record> = self
+        let records = self.sessions_of(&source, self.project_of(project)?.project);
+        let mut recorded: std::collections::HashSet<PathBuf> = self
             .records
             .standalone()
-            .into_iter()
-            .filter(|r| r.project == source)
+            .iter()
+            .filter_map(|r| r.placement.file().cloned())
             .collect();
-        let mut recorded: std::collections::HashSet<PathBuf> =
-            records.iter().filter_map(|r| r.placement.file().cloned()).collect();
         recorded.extend(self.chat_files());
         let live: std::collections::HashSet<String> = lock(&self.sessions)
             .values()
@@ -403,7 +438,7 @@ impl Daemon {
             })
             .collect();
         // pi's files: read in the project's sandbox-free view (the daemon's own environment, as the user's pi sees it).
-        let trusted = self.trust_state(&workspace).map(|t| t.pi_trusts()).unwrap_or(false);
+        let trusted = self.place_trust(project).map(|t| t.pi_trusts()).unwrap_or(false);
         let env = self.base_env.clone();
         let home = self.config().paths.home.clone();
         let checkouts = self.checkouts_of(&source);

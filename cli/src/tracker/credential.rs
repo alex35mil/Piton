@@ -17,12 +17,16 @@ use std::path::PathBuf;
 
 use crate::{
     agreements::Agreed,
-    config::{Approval, KeptGrants, ResolvedMcp},
+    config::{Approval, ResolvedMcp},
     integrations::{self, Integration},
     launch::{
         self, Prepared, SessionRuntime,
+        basis::Basis,
         fnox::{FnoxError, ProxyRule, RuleSource},
+        folder_check::FolderCheck,
     },
+    project::place::CheckoutPlace,
+    trust::WorkspaceTrust,
 };
 
 /// A credential's value. Never printed: `Debug` shows only its length.
@@ -196,19 +200,19 @@ fn source<'a>(rules: &'a [ProxyRule], variable: &str, host: &str) -> Source<'a> 
     }
 }
 
-/// The value of `access`'s variable: a session's in `workspace` for github.com and Linear, else the user's own.
+/// The value of `access`'s variable: a session's in `place` for github.com and Linear, else the user's own.
 pub async fn resolve(
     context: &super::Context<'_>,
-    workspace: &crate::project::Workspace,
+    place: &CheckoutPlace,
     lookups: &Lookups,
     access: &Access,
 ) -> Result<Secret, CredentialError> {
     match access {
-        Access::Linear { variable } => sessions(context, workspace, lookups, variable, super::linear::HOST).await,
+        Access::Linear { variable } => sessions(context, place, lookups, variable, super::linear::HOST).await,
         Access::GitHub(agreed) => match agreed.host().is_github_com() {
             true => {
                 let host = agreed.host().api_host();
-                sessions(context, workspace, lookups, agreed.variable(), &host).await
+                sessions(context, place, lookups, agreed.variable(), &host).await
             }
             false => own(context, lookups, agreed).await,
         },
@@ -218,15 +222,15 @@ pub async fn resolve(
 /// What a request's two roles look up once between them, when one first needs it: each starts programs.
 pub struct Lookups {
     /// The trust in the workspace's settings files, as the request read it.
-    files: crate::trust::WorkspaceTrust,
+    files: WorkspaceTrust,
     /// What a launch there follows, which fnox is asked for.
-    launch: std::sync::OnceLock<KeptGrants>,
+    launch: std::sync::OnceLock<WorkspaceTrust>,
     /// The environment of the user's own login shell, whose files can take a second.
     shell: tokio::sync::OnceCell<Option<launch::Env>>,
 }
 
 impl Lookups {
-    pub fn of(files: crate::trust::WorkspaceTrust) -> Self {
+    pub fn of(files: WorkspaceTrust) -> Self {
         Self {
             files,
             launch: std::sync::OnceLock::new(),
@@ -237,12 +241,12 @@ impl Lookups {
     fn launch(
         &self,
         context: &super::Context<'_>,
-        workspace: &crate::project::Workspace,
-    ) -> Result<&KeptGrants, launch::LaunchError> {
+        place: &CheckoutPlace,
+    ) -> Result<&WorkspaceTrust, launch::LaunchError> {
         if let Some(known) = self.launch.get() {
             return Ok(known);
         }
-        let follows = (context.launch_trust)(workspace, self.files.clone())?.filter();
+        let follows = (context.launch_trust)(place, self.files.clone())?;
         Ok(self.launch.get_or_init(|| follows))
     }
 
@@ -288,7 +292,11 @@ async fn own(context: &super::Context<'_>, lookups: &Lookups, agreed: &Agreed) -
     };
     let rules = proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
     match (source(rules, &variable, &host), &proxy) {
-        (Source::Fnox { secret }, Some(proxy)) => Ok(Secret(proxy.get(secret).await?)),
+        (Source::Fnox { secret }, Some(proxy)) => match proxy.get_own(secret).await {
+            Ok(value) => Ok(Secret(value)),
+            Err(FnoxError::NotAlone { file, .. }) => Err(CredentialError::NotOwnFile { file, host }),
+            Err(e) => Err(e.into()),
+        },
         (Source::PlaceholderOnly, _) => Err(CredentialError::NoRuleForHost { variable, host }),
         (Source::Environment, _) | (Source::Fnox { .. }, None) => shell
             .and_then(|env| env.get(&variable))
@@ -298,17 +306,20 @@ async fn own(context: &super::Context<'_>, lookups: &Lookups, agreed: &Agreed) -
     }
 }
 
-/// The value a session in `workspace` would send to `host`.
+/// The value a session in `place` would send to `host`, under the trust read for it. Refused once another repository is
+/// there: its files would decide it.
 async fn sessions(
     context: &super::Context<'_>,
-    workspace: &crate::project::Workspace,
+    place: &CheckoutPlace,
     lookups: &Lookups,
     variable: &str,
     host: &str,
 ) -> Result<Secret, CredentialError> {
-    let variable = variable.to_string();
+    let (variable, workspace) = (variable.to_string(), &place.workspace());
     launch::check_workspace_links(&workspace.path)?;
-    let filter = lookups.launch(context, workspace)?;
+    let trust = lookups.launch(context, place)?;
+    let filter = &trust.filter();
+    let folder = FolderCheck::of(place, trust, &context.config.paths.home).map_err(launch::LaunchError::from)?;
     // fnox's rules first (milliseconds): a rule that supplies the variable needs no environment preparation.
     let proxy = match context.integrations.fnox.optional()? {
         Some(program) => {
@@ -331,7 +342,10 @@ async fn sessions(
     };
     let rules = proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
     match (source(rules, &variable, host), &proxy) {
-        (Source::Fnox { secret }, Some(proxy)) => Ok(Secret(proxy.get(secret).await?)),
+        (Source::Fnox { secret }, Some(proxy)) => {
+            let basis = Basis::of(place, trust, folder, Some(proxy.clone()));
+            Ok(Secret(proxy.get(secret, &basis).await?))
+        }
         (Source::PlaceholderOnly, _) => Err(CredentialError::NoRuleForHost {
             variable,
             host: host.into(),
@@ -345,8 +359,10 @@ async fn sessions(
                 context.base_env,
                 &workspace.path,
                 SessionRuntime::Sandbox,
+                &Basis::before_fnox(place, trust, &context.config.paths.home)?,
             )
             .await?;
+            Basis::of(place, trust, folder, proxy).stands()?;
             let env = match prepared {
                 Prepared::Sandbox(sandboxed) => sandboxed.env,
                 Prepared::Host { env, .. } => env,

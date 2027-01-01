@@ -47,7 +47,8 @@ const LOCAL: &str = ".local";
 const GIT_IGNORE: &str = ".gitignore";
 
 /// A private file, by its name in its project and where it really is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct PrivateFile {
     kind: Kind,
     /// The folder its `.piton` is in (canonical).
@@ -58,13 +59,14 @@ pub struct PrivateFile {
     target: PathBuf,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 enum Kind {
     /// In `.piton/.local/`.
     WorkFile {
         /// The checkout it's written for: the project's source, or a worker, whose link has to lead here. None for a
         /// project that isn't the one asked for.
-        place: Option<CheckoutPlace>,
+        place: Option<Box<CheckoutPlace>>,
     },
     /// `.piton/*.local.*`.
     LocalSettings {
@@ -275,7 +277,7 @@ impl PrivateFile {
         }
         Ok(Self {
             kind: Kind::WorkFile {
-                place: Some(place.clone()),
+                place: Some(Box::new(place.clone())),
             },
             base: place.source().to_path_buf(),
             target: named.clone(),
@@ -381,7 +383,7 @@ impl PrivateFile {
                     }
                     return Ok(Some(Self {
                         kind: Kind::WorkFile {
-                            place: own.then(|| project.place()).transpose()?,
+                            place: own.then(|| project.place()).transpose()?.map(Box::new),
                         },
                         base: if own { project.source.to_path_buf() } else { base },
                         named,

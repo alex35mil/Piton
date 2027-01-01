@@ -34,7 +34,6 @@ use crate::{
         models::{ChatModels, ChatModelsView},
         rotation::{self, Decision, Moment},
     },
-    daemon::places::checkout_place,
     pi::models::{MainModel, ModelChoice},
     project::{identity::ProjectRef, place::CheckoutPlace},
     relations::ParentKind,
@@ -154,12 +153,15 @@ impl Daemon {
         let (scope, parent_kind) = match scope {
             ChatScope::App => (ChatScope::App, None),
             ChatScope::Project { project: source } => {
-                let source = self.chat_source(&source, caller)?;
+                let source = self.chosen_source(&source, caller)?.source().to_path_buf();
                 (ChatScope::Project { project: source }, None)
             }
             ChatScope::Parent { project: source, item } => {
-                let source = self.chat_source(&source, caller)?;
-                let kind = match self.item_start(&source, &item).await? {
+                let place = self.chosen_source(&source, caller)?;
+                let start = self.item_start(&place, &item).await;
+                place.confirm().map_err(RouteError::from)?;
+                let source = place.source().to_path_buf();
+                let kind = match start? {
                     ItemStart::ParentChat { kind } => kind,
                     ItemStart::Session => {
                         return Err(ChatError::NotAParent {
@@ -217,11 +219,6 @@ impl Daemon {
             }
         }
         Ok(chat)
-    }
-
-    /// A project's source checkout, as a chat names it: the checkout the path is in, held to the roots for the apps.
-    fn chat_source(&self, path: &Path, caller: Caller) -> Result<PathBuf> {
-        Ok(self.chosen_source(path, caller)?.source().to_path_buf())
     }
 
     pub(super) fn chat(&self, id: ChatId) -> Result<Chat> {
@@ -449,7 +446,7 @@ impl Daemon {
             state: "chat",
             message: e.to_string(),
         })?;
-        Ok((checkout_place(&project, &checkout)?, runtime))
+        Ok((self.checkout_place(&project, &checkout)?, runtime))
     }
 
     /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
@@ -489,7 +486,7 @@ impl Daemon {
                 .map_err(|e| e.to_string())
                 .and_then(|place| {
                     let workspace = place.workspace();
-                    let trust = self.trust_state(&workspace).map_err(|e| e.to_string())?;
+                    let trust = self.place_trust(&place).map_err(|e| e.to_string())?;
                     crate::config::resolve(
                         &workspace,
                         &paths,
@@ -514,12 +511,13 @@ impl Daemon {
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
-        self.chat_send_first(id, message_id, text, mode, draft, None, session::StartedBy::User)
+        self.chat_send_first(id, message_id, text, mode, draft, None, session::StartedBy::User, None)
             .await
     }
 
     /// [`Daemon::chat_send`], with the models a session this message creates launches with (an agent's start of a
-    /// parent; `None` is the project's defaults), and who sends it (`by`). A chat that has a session keeps its own.
+    /// parent; `None` is the project's defaults), who sends it (`by`), and the source it was asked for earlier, if it was. A
+    /// chat that has a session keeps its own.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn chat_send_first(
         self: &Arc<Self>,
@@ -530,10 +528,11 @@ impl Daemon {
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
+        asked: Option<&CheckoutPlace>,
     ) -> Result<Value> {
         let Some((key, handle)) = self.chat_session_ready(id, by, mode).await? else {
             let chat = self.in_use(self.chat(id)?)?;
-            return self.start_chat_session(&chat, text, draft, first, by).await;
+            return self.start_chat_session(&chat, text, draft, first, by, asked).await;
         };
         let images = match draft.as_ref().map(|key| self.images_for_pi(key)).transpose() {
             Ok(images) => images.unwrap_or_default(),
@@ -637,6 +636,7 @@ impl Daemon {
         draft: Option<session::DraftKey>,
         choice: Option<crate::pi::models::ModelChoice>,
         started_by: session::StartedBy,
+        asked: Option<&CheckoutPlace>,
     ) -> Result<Value> {
         let (project, checkout, runtime, item) = self.chat_placement(&chat.scope).await?;
         let choice = choice.unwrap_or_else(|| self.chat_models(chat));
@@ -676,7 +676,7 @@ impl Daemon {
             },
         };
         // The chat's own session is the parent's chat: the route doesn't ask what its item starts.
-        match self.create_own_session(request, caller).await? {
+        match self.create_own_session(request, caller, asked).await? {
             OwnSession::Created(entry) => {
                 // Only the session: its pi's reports may have changed the chain already (`chat_identity`), and the old
                 // chain stays, so a new session after a deleted worker continues the conversation.
@@ -730,7 +730,7 @@ impl Daemon {
             }
             ChatScope::Project { project: source } => {
                 let source = self
-                    .project_source(source)
+                    .unshared_source(source)
                     .map_err(RouteError::from)?
                     .source()
                     .to_path_buf();
@@ -738,7 +738,7 @@ impl Daemon {
             }
             ChatScope::Parent { project: source, item } => {
                 let source = &self
-                    .project_source(source)
+                    .unshared_source(source)
                     .map_err(RouteError::from)?
                     .source()
                     .to_path_buf();

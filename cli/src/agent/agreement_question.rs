@@ -190,6 +190,15 @@ pub fn read_answer(answer: &Checked) -> Result<Option<Decided>, Unfit> {
     }
 }
 
+/// Whether `answer` lets anything happen: a no, which is sent as a choice too, and "not now" don't. One that doesn't fit is
+/// refused, and does nothing.
+pub fn says_yes(answer: &Checked) -> bool {
+    match read_answer(answer) {
+        Ok(Some(Decided::Answer(Answer::Allowed) | Decided::Connect(_))) => true,
+        Ok(Some(Decided::Answer(Answer::Denied)) | None) | Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -283,6 +292,23 @@ mod tests {
                 panic!("a choice")
             };
             assert_eq!(new.chosen, Some(Picked::Option(PRIVATE.into())), "{}", option.id);
+        }
+    }
+
+    /// A no counts also when the folder it was asked about was replaced, so it mustn't be taken for a yes.
+    #[test]
+    fn a_no_is_no_yes() {
+        let yes = |question: &Question, answer: serde_json::Value| {
+            says_yes(&question.check(serde_json::from_value(answer).unwrap()).unwrap())
+        };
+        let save = |fields: serde_json::Value| json!({"answer": "send", "fields": fields});
+        let (allowing, connecting) = (question(), connecting());
+        assert!(yes(&allowing, save(json!({DECISION: {"option": ALLOW}}))));
+        let connects = json!({DECISION: {"option": "picked"}, new_items("picked"): {"option": PRIVATE}});
+        assert!(yes(&connecting, save(connects)));
+        for question in [&allowing, &connecting] {
+            assert!(!yes(question, save(json!({DECISION: {"option": DENY}}))));
+            assert!(!yes(question, json!({"answer": "dismiss"})));
         }
     }
 

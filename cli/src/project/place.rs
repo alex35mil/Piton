@@ -9,13 +9,21 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{ProjectError, Relation, Workspace, resolve, workers_dir};
+use super::{
+    ProjectError, Relation, Workspace,
+    repository::{Mark, Repository},
+    resolve, workers_dir,
+};
 
-/// A checkout, looked at: its canonical path and what it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A checkout, looked at: its canonical path, what it is, and which repository is there.
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct CheckoutPlace {
     checkout: PathBuf,
     relation: Relation,
+    repository: Repository,
+    /// The one at a worker's source. None when nothing that can be looked at is there: the worker can still be named.
+    source_repository: Option<Repository>,
 }
 
 /// Why a path isn't the project folder it's taken for.
@@ -42,42 +50,24 @@ pub enum PlaceRefusal {
     NoWorkers { source_checkout: PathBuf },
     #[error("{message}")]
     Misplaced { message: String },
+    /// The right path, where another repository was put since it was looked at.
+    #[error("another repository was put at {} meanwhile: try again", path.display())]
+    Replaced { path: PathBuf },
+    /// The right path, where another project's repository is than the one this belongs to.
+    #[error("another project's repository is at {} now: put its own back to go on", path.display())]
+    AnotherProject { path: PathBuf },
+    /// The right path and the right source, but not the clone Piton made there.
+    #[error("what is at {} isn't the worker Piton made there: delete it and make the worker again", path.display())]
+    NotItsClone { path: PathBuf },
+    /// A path that two projects' repositories had, for what's kept by nothing else.
+    #[error("two projects' repositories have been at {}, and nothing says which one this belongs to", path.display())]
+    Shared { path: PathBuf },
 }
 
 impl From<ProjectError> for PlaceRefusal {
     fn from(e: ProjectError) -> Self {
         PlaceRefusal::Misplaced { message: e.to_string() }
     }
-}
-
-/// One entry of a repository's `HEAD` log, hashed: who, when, and from which commit to which. It goes with the repository
-/// wherever it's moved. Another has it only when it's a copy of this one, or a worktree of it made from the same commit in
-/// the same second and not used since.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mark(pub String);
-
-impl Mark {
-    fn of(entry: &str) -> Self {
-        use sha2::{Digest, Sha256};
-        Mark(
-            Sha256::digest(entry.as_bytes())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-        )
-    }
-}
-
-/// The log of the checkout's own `HEAD`. In a linked worktree or a submodule `.git` is a file that names its Git folder,
-/// which has its own log.
-fn head_log(source: &Path) -> Option<String> {
-    let git = source.join(".git");
-    let folder = match git.is_dir() {
-        true => git,
-        false => source.join(std::fs::read_to_string(git).ok()?.strip_prefix("gitdir:")?.trim()),
-    };
-    let log = std::fs::read(folder.join("logs/HEAD")).ok()?;
-    Some(String::from_utf8_lossy(&log).into_owned())
 }
 
 type Result<T> = std::result::Result<T, PlaceRefusal>;
@@ -99,19 +89,61 @@ fn canonical(path: &Path) -> Result<PathBuf> {
     }
 }
 
+/// The repository at `path` itself, a path without links. One put there while it's read, on the way to another
+/// repository, would give that one this path.
+pub fn look(path: &Path) -> Result<Repository> {
+    let repository = Repository::at(path).map_err(|e| PlaceRefusal::Unreadable {
+        path: path.into(),
+        message: e.to_string(),
+    })?;
+    let real = canonical(path)?;
+    if real != path {
+        return Err(PlaceRefusal::Another {
+            path: path.into(),
+            found: real,
+        });
+    }
+    match repository.is_at(path) {
+        true => Ok(repository),
+        false => Err(PlaceRefusal::Replaced { path: path.into() }),
+    }
+}
+
 impl CheckoutPlace {
+    /// `checkout`, which was found to be `relation`, with the repositories there.
+    fn seen(checkout: PathBuf, relation: Relation) -> Result<CheckoutPlace> {
+        let repository = look(&checkout)?;
+        let source_repository = match &relation {
+            Relation::Source => Some(repository.clone()),
+            Relation::Worker { source, .. } => look(source).ok(),
+        };
+        Ok(CheckoutPlace {
+            checkout,
+            relation,
+            repository,
+            source_repository,
+        })
+    }
+
     /// The checkout `path` is in now, however the path is written.
     pub fn containing(path: &Path) -> Result<CheckoutPlace> {
         let Workspace { checkout, relation, .. } = resolve(&canonical(path)?)?;
-        Ok(CheckoutPlace { checkout, relation })
+        CheckoutPlace::seen(checkout, relation)
     }
 
     /// The checkout at `path` now, however the path is written: never a folder inside one.
     pub fn at(path: &Path) -> Result<CheckoutPlace> {
+        let (checkout, relation) = CheckoutPlace::layout_at(path)?;
+        CheckoutPlace::seen(checkout, relation)
+    }
+
+    /// The same by its layout and Git settings alone, without saying which repository it is: for a worker's deletion, which is
+    /// for the folder that was shown and has to work for a clone whose Git folder is broken.
+    pub fn layout_at(path: &Path) -> Result<(PathBuf, Relation)> {
         let path = canonical(path)?;
         let Workspace { checkout, relation, .. } = resolve(&path)?;
         match checkout == path {
-            true => Ok(CheckoutPlace { checkout, relation }),
+            true => Ok((checkout, relation)),
             false => Err(PlaceRefusal::Inside { path }),
         }
     }
@@ -128,10 +160,7 @@ impl CheckoutPlace {
         let real = canonical(source)?;
         let found = resolve(&real)?;
         match (&found.relation, real == source && found.checkout == source) {
-            (Relation::Source, true) => Ok(CheckoutPlace {
-                checkout: found.checkout,
-                relation: found.relation,
-            }),
+            (Relation::Source, true) => CheckoutPlace::seen(found.checkout, found.relation),
             (Relation::Source | Relation::Worker { .. }, _) => Err(PlaceRefusal::Another {
                 path: source.into(),
                 found: found.source().into(),
@@ -158,10 +187,7 @@ impl CheckoutPlace {
         })?;
         let worker = match &found.relation {
             Relation::Worker { source: its, .. } if its == source && real == path && found.checkout == path => {
-                CheckoutPlace {
-                    checkout: found.checkout,
-                    relation: found.relation,
-                }
+                CheckoutPlace::seen(found.checkout, found.relation)?
             }
             Relation::Worker { .. } | Relation::Source => return Err(not_its()),
         };
@@ -179,7 +205,7 @@ impl CheckoutPlace {
     pub fn moved_source(source: &Path, mark: &Mark) -> Result<CheckoutPlace> {
         let real = canonical(source)?;
         let found = CheckoutPlace::kept_source(&real)?;
-        match real != source && head_log(&real).is_some_and(|log| log.lines().any(|entry| Mark::of(entry) == *mark)) {
+        match real != source && found.repository.has(mark) {
             true => Ok(found),
             false => Err(PlaceRefusal::Another {
                 path: source.into(),
@@ -188,16 +214,44 @@ impl CheckoutPlace {
         }
     }
 
-    /// What tells this project's source from every other repository, as it is now. None without a log of its `HEAD`.
-    pub fn mark(&self) -> Option<Mark> {
-        head_log(self.source())?.lines().last().map(Mark::of)
+    /// The repository in the checkout, as it was when this looked.
+    pub fn repository(&self) -> &Repository {
+        &self.repository
     }
 
-    /// Looks again: what was checked is still there. For the last moment before it's used.
+    /// The repository at its source, whose trust and settings it has.
+    pub fn source_repository(&self) -> Result<&Repository> {
+        self.source_repository.as_ref().ok_or_else(|| PlaceRefusal::SourceGone {
+            source_checkout: self.source().into(),
+        })
+    }
+
+    /// This place, if its source's repository is `source`, which was looked at before.
+    pub fn still(self, source: &Repository) -> Result<CheckoutPlace> {
+        match self.source_repository()?.continues(source) {
+            true => Ok(self),
+            false => Err(PlaceRefusal::Replaced {
+                path: self.source().into(),
+            }),
+        }
+    }
+
+    /// Looks again: what was checked is still there, the very repositories. For the last moment before it's used.
     pub fn confirm(&self) -> Result<()> {
-        match &self.relation {
-            Relation::Source => CheckoutPlace::kept_source(&self.checkout).map(drop),
-            Relation::Worker { source, name } => CheckoutPlace::kept_worker(source, name).map(drop),
+        let now = match &self.relation {
+            Relation::Source => CheckoutPlace::kept_source(&self.checkout),
+            Relation::Worker { source, name } => CheckoutPlace::kept_worker(source, name),
+        }?;
+        let replaced = |path: &Path| Err(PlaceRefusal::Replaced { path: path.into() });
+        let source = match (&now.source_repository, &self.source_repository) {
+            (Some(now), Some(then)) => now.continues(then),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        match (now.repository.continues(&self.repository), source) {
+            (true, true) => Ok(()),
+            (false, _) => replaced(&self.checkout),
+            (true, false) => replaced(self.source()),
         }
     }
 
@@ -235,7 +289,7 @@ impl CheckoutPlace {
     /// be in this checkout.
     pub fn workspace_at(&self, folder: &Path) -> Result<Workspace> {
         let path = canonical(folder)?;
-        let CheckoutPlace { checkout, relation } = CheckoutPlace::containing(&path)?;
+        let CheckoutPlace { checkout, relation, .. } = CheckoutPlace::containing(&path)?;
         match checkout == self.checkout {
             true => Ok(Workspace {
                 path,
@@ -253,6 +307,17 @@ pub mod tests {
 
     use super::*;
 
+    /// The user moves a project and leaves a link while it's looked at: what the link leads to isn't the project's.
+    #[test]
+    fn a_link_put_there_during_a_look_is_not_the_checkout() {
+        let disk = Disk::new();
+        let (app, other) = (disk.repository("team/app"), disk.repository("clones/app"));
+        let found = resolve(&canonical(&app).unwrap()).unwrap();
+        std::fs::rename(disk.root.join("team"), disk.root.join("disk")).unwrap();
+        std::os::unix::fs::symlink(other.parent().unwrap(), disk.root.join("team")).unwrap();
+        assert!(CheckoutPlace::seen(found.checkout, found.relation).is_err());
+    }
+
     /// A canonical folder with repositories, and workers as Piton makes them.
     pub struct Disk {
         _dir: tempfile::TempDir,
@@ -266,13 +331,13 @@ pub mod tests {
             Self { _dir: dir, root }
         }
 
-        fn git(path: &Path, args: &[&str]) {
+        pub fn git(path: &Path, args: &[&str]) {
             let done = crate::project::git::command(path, args).unwrap().status();
             assert!(done.unwrap().success());
         }
 
         pub fn git_init(path: &Path) {
-            Self::git(path, &["init", "-q"]);
+            Self::git(path, &["init", "-q", "-b", "main"]);
         }
 
         pub fn repository(&self, name: &str) -> PathBuf {
@@ -282,10 +347,16 @@ pub mod tests {
             path
         }
 
+        pub fn commit(&self, path: &Path, message: &str) {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let what = ["commit", "-q", "--allow-empty", "-m", message];
+            Self::git(path, &[&who[..], &what].concat());
+        }
+
         pub fn worker(&self, source: &Path, name: &str) -> PathBuf {
             let path = workers_dir(source).unwrap().join(name);
             std::fs::create_dir_all(&path).unwrap();
-            Self::git(&path, &["init", "-q"]);
+            Self::git_init(&path);
             Self::git(&path, &["config", "agent.source", &source.to_string_lossy()]);
             path
         }
@@ -319,6 +390,24 @@ pub mod tests {
         );
         disk.worker(&app, "fix");
         assert!(CheckoutPlace::kept_worker(&app, "fix").is_ok());
+    }
+
+    /// A worker is found to be deleted also when nobody can tell which repository it is.
+    #[test]
+    fn a_layout_is_read_without_the_repository() {
+        use std::os::unix::fs::PermissionsExt;
+        let disk = Disk::new();
+        let app = disk.repository("app");
+        let fix = disk.worker(&app, "fix");
+        disk.commit(&fix, "one");
+        let log = fix.join(".git/logs/HEAD");
+        let mode = |mode| std::fs::set_permissions(&log, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o000);
+        let (place, layout) = (CheckoutPlace::at(&fix), CheckoutPlace::layout_at(&fix));
+        mode(0o644);
+        assert!(matches!(place, Err(PlaceRefusal::Unreadable { .. })), "{place:?}");
+        let name = "fix".to_string();
+        assert_eq!(layout.unwrap(), (fix, Relation::Worker { source: app, name }));
     }
 
     #[test]
@@ -465,9 +554,9 @@ pub mod tests {
             );
         };
         let app = disk.repository("team/app");
-        assert_eq!(CheckoutPlace::at(&app).unwrap().mark(), None, "no log yet");
+        assert_eq!(CheckoutPlace::at(&app).unwrap().repository().mark(), None, "no log yet");
         commit(&app);
-        let mark = CheckoutPlace::at(&app).unwrap().mark().unwrap();
+        let mark = CheckoutPlace::at(&app).unwrap().repository().mark().unwrap();
         assert!(CheckoutPlace::moved_source(&app, &mark).is_err(), "it's at home");
         // A clone of it: the same commits, another log.
         std::fs::create_dir(disk.root.join("clones")).unwrap();
@@ -530,7 +619,7 @@ pub mod tests {
             );
         }
         let app = disk.root.join("work/app");
-        let mark = CheckoutPlace::kept_source(&app).unwrap().mark().unwrap();
+        let mark = CheckoutPlace::kept_source(&app).unwrap().repository().mark().unwrap();
         std::fs::rename(disk.root.join("work"), disk.root.join("disk")).unwrap();
         symlink(disk.root.join("others"), disk.root.join("work")).unwrap();
         assert!(

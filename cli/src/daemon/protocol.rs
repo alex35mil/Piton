@@ -106,12 +106,14 @@ pub enum ControlRequest {
         /// What the path stands for: its repository, or the settings of that folder for the projects below it.
         about: crate::config::TrustSubject,
     },
-    /// Records the user's decision for a workspace's repository or a folder's settings, for the grants they were shown (`piton trust
+    /// Records the user's decision for a workspace's repository or a folder's settings, for what they were shown (`piton trust
     /// allow|deny`).
     TrustDecide {
         workspace: PathBuf,
         about: crate::config::TrustSubject,
         decision: crate::apps::TrustDecisionWire,
+        /// The number of the repository they were shown.
+        repository: u64,
         grants: crate::config::Grants,
     },
     /// Forgets the decision (`piton trust reset`): the next launch asks again.
@@ -204,14 +206,17 @@ pub enum ControlResponse {
     TrustNeeded {
         needed: crate::trust::TrustNeeded,
     },
-    /// A repository's trust state, and its source checkout.
+    /// A repository's trust state, its source checkout, and its number, which an answer names: none when no answer can be
+    /// kept.
     Trust {
         source: PathBuf,
+        repository: Option<u64>,
         trust: crate::trust::TrustState,
     },
-    /// A decision refused because the repository's grants changed since they were shown: ask again with `trust`.
+    /// A decision refused because the repository or its grants changed since they were shown: ask again with `trust`.
     TrustChanged {
         source: PathBuf,
+        repository: u64,
         trust: crate::trust::TrustState,
     },
     Agreements {

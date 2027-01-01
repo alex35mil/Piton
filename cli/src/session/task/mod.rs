@@ -51,7 +51,13 @@ fn start_gate(spec: NetworkSpec, tx: &mpsc::UnboundedSender<SessionCmd>) -> Resu
     Ok(network::Network::new(gate, spec.catalog, spec.ssh))
 }
 
-pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> Result<SessionHandle, LaunchError> {
+pub fn spawn(
+    config: Arc<DaemonConfig>,
+    mut spec: LaunchSpec,
+    hooks: Hooks,
+    fresh: launch::basis::Fresh,
+) -> Result<SessionHandle, LaunchError> {
+    let basis = fresh.basis().clone();
     let helper = launch::helper()?;
     let mut argv = launch::command_line(&config, &spec.session, spec.project_trusted, &spec.package);
     // The session's title names pi's session from its start, so naming can't half-fail apart from the launch.
@@ -90,10 +96,10 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         spec.runtime,
         argv,
         &spec.env,
-        &spec.workspace.path,
         spec.proxy.as_ref().map(|proxy| (proxy, spec.reading)),
         extra,
         &helper,
+        basis.folder(),
     )?;
     // Argument values can contain provider credentials; only structural metadata belongs in persistent logs.
     crate::debug!(
@@ -106,19 +112,13 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
     let mut command = Command::from(crate::processes::command(program));
     command
         .args(&args)
-        .current_dir(&folder)
         .env_clear()
         .envs(&env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = crate::processes::own_session(&mut command)
-        .spawn()
-        .map_err(|source| LaunchError::Spawn {
-            program: program.clone(),
-            source,
-        })?;
+    let mut child = fresh.start(crate::processes::own_session(&mut command), &folder)?;
 
     if let Some(pid) = child.id() {
         let leader = match &spec.proxy {
@@ -152,6 +152,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         tag: spec.policy.as_ref().map(|p| p.tag.clone()).filter(|t| !t.is_empty()),
         limits: spec.policy.as_ref().map(launch::sandbox::Limits::of).map(Arc::new),
         facts: Arc::new(spec.facts.clone()),
+        basis: basis.clone(),
         proxy: spec.proxy.clone().map(Arc::new),
         started: Arc::new(tokio::sync::watch::Sender::new(spec.proxy.is_none())),
     };
@@ -204,6 +205,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         worker_deletes_allowed: false,
         approved: std::collections::HashSet::new(),
         source: spec.source,
+        basis,
         shell,
         env: spec.env,
         project_app_logs: HashMap::new(),
@@ -344,6 +346,8 @@ struct SessionTask {
     approved: std::collections::HashSet<String>,
     /// The project's source checkout: where "this project" saves.
     source: PathBuf,
+    /// What it was launched for.
+    basis: Arc<launch::basis::Basis>,
     /// pi's shell and the launch environment, which the session's project apps get too.
     shell: crate::agent::PiShell,
     env: launch::Env,

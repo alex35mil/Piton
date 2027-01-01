@@ -5,7 +5,7 @@
 //
 // The push has no caller in the daemon yet: an ignored unit test (`project/depot/tests.rs`) runs it as the daemon would.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -203,6 +203,33 @@ const tests = {
             assert.match(refused.err, /can be changed by agents in this project/);
             assert.ok(!existsSync(ran), "it ran");
             assert.deepEqual(ctx.server.requests(), []);
+        });
+    },
+
+    async "a committed grant counts only in the repository it's trusted in"() {
+        const ctx = await setup();
+        mkdirSync(join(ctx.upstream, ".piton"));
+        ctx.commit(".piton/config.toml", `[sandbox.filesystem]\n${JSON.stringify(ctx.home)} = "write"\n`);
+        const again = () => {
+            ctx.git(ctx.dir, "clone", "-q", join(ctx.root, "app.git"), "repo");
+            ctx.git(ctx.source, "remote", "set-url", "origin", ctx.url("app.git"));
+        };
+        renameSync(ctx.source, join(ctx.dir, "before"));
+        again();
+        await withDaemon(ctx, async () => {
+            const allowed = await cli(ctx, ["trust", "allow"], ctx.source);
+            assert.equal(allowed.code, 0, allowed.err);
+            const refused = await create(ctx, "one");
+            assert.notEqual(refused.code, 0);
+            assert.match(refused.err, /can be changed by agents in this project/);
+            assert.deepEqual(ctx.server.requests(), []);
+            renameSync(ctx.source, join(ctx.dir, "trusted"));
+            again();
+            const [wrote, tried] = [join(ctx.home, "wrote"), join(ctx.dir, "tried")];
+            writeFileSync(join(ctx.source, ".git/hooks/post-checkout"), `#!/bin/sh\ntouch ${tried}\ntouch ${wrote} 2>/dev/null\nexit 0\n`, { mode: 0o755 });
+            const created = await create(ctx, "two");
+            assert.equal(created.code, 0, created.err);
+            assert.deepEqual([existsSync(tried), existsSync(wrote)], [true, false]);
         });
     },
 

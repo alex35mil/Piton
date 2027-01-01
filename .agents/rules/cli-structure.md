@@ -29,7 +29,7 @@ every new file.
   `state/merge_queue.rs` the table), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
-  agent's stop, `state/processes.rs` the table; `open_files.rs` is the daemon's own limit of open files, and `processes::command`,
+  agent's stop, `state/processes.rs` the table; `output.rs` reads what a short command printed, `open_files.rs` is the daemon's own limit of open files, and `processes::command`,
   which every program the daemon starts begins with: a test fails for another `Command::new`; `without_programs` around work that must start none, as the session list), `project_apps` (a project's app running from one checkout: its state machine, the
   task that drives it, its output, and who holds a place; the definition is `config/model/tables/project_apps.rs`,
   `daemon/project_apps.rs` the operations, `agent/project_apps.rs` the agent's requests and the question, `session/task/project_apps.rs`
@@ -77,9 +77,11 @@ every new file.
   `state/conversations.rs` (the pi files it's on or left, and whose each is). Who else has a pi file, and the only removal of one: `daemon/pi_files.rs`. Whose checkout is at a path: `project/place.rs` (`CheckoutPlace`, made only by looking) and
   `daemon/places.rs` (how each caller's path is read), the only places in the daemon that resolve one: anything that launches,
   reads trust or settings, or records a folder takes a `CheckoutPlace`, and no caller compares or canonicalizes a path to
-  find a project. What Git must never pick up (work files in `.piton/.local/`, local settings): `project/private_files.rs`, the
-  only way to write one. The source's branch after shipping:
-  `project/update.rs` (the rules, which new workers share), `daemon/source_updates.rs`, `agent/source_updates.rs`
+  find a project. Which repository is in a folder, what trust and a project are kept for: `project/repository.rs`; the user's answers and
+  whose local files are: `state/trust.rs`; what a start compares right before it goes on: `launch/folder_check.rs`, and how
+  those are started there: `launch/basis.rs`. What Git must never pick up (work files in `.piton/.local/`, local settings):
+  `project/private_files.rs`, the only way to write one. The source's branch after shipping:
+  `project/update.rs` (the rules, which new workers share, and `Site`, the checkout they hold for), `daemon/source_updates.rs`, `agent/source_updates.rs`
   (the request and its question). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
   `parents.rs` parents starting in their chat, `shown_defaults.rs` what the list shows of the settings, kept for showing only), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)

@@ -186,6 +186,21 @@ await runTests({
         c.close();
     },
 
+    async "a yes to an app is for the commands that were shown"(ctx) {
+        const c = await prepare(ctx);
+        const fix = await worker(ctx, "Fix X");
+        const [one, two] = [await piSession(c, ctx.source), await piSession(c, ctx.source, { worker: basename(fix) })];
+        assert.equal((await start(one, "dev")).run.state.kind, "ready");
+        const replacing = start(two, "dev", { replace: true });
+        const question = await c.question("piton:project_app:");
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), WEB.replace("touch launched", "touch launched other"));
+        await c.answer(two.key, question, "once");
+        const refused = await replacing;
+        assert.match(JSON.stringify(refused), /definition changed meanwhile/);
+        assert.ok(!existsSync(join(fix, "launched")) && !existsSync(join(fix, "other")), "nothing runs");
+        c.close();
+    },
+
     async "what a killed daemon leaves is ended at the next start, with what the run had"(ctx) {
         const c = await prepare(ctx);
         const session = await piSession(c, ctx.source);
@@ -222,7 +237,7 @@ await runTests({
 
     async "what's left of a run is stopped where its project moved, when that place is trusted"(ctx) {
         const { team, path, moved, move } = await movable(ctx);
-        // Trust is a path's until #1106: the new place is trusted before the project comes there to stay.
+        // Trust never moves by itself: the new place is trusted before the project comes there to stay.
         move();
         await trust(ctx, moved);
         rmSync(team);

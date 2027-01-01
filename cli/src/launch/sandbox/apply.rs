@@ -21,6 +21,8 @@ pub enum ApplyError {
     Invalid(String),
     #[error("can't apply the sandbox: {0}")]
     Sandbox(String),
+    #[error("{0}")]
+    Folder(String),
     #[error(transparent)]
     Unreported(#[from] Unreported),
     #[error("no command to run")]
@@ -169,6 +171,8 @@ pub fn exec(command: &[std::ffi::OsString]) -> ApplyError {
         // Behind fnox: this process becomes pi, so it tells the daemon, with fnox's proxy for a filtered network's gate.
         // Before the sandbox, though `agent.sock` stays open: the token is spent once either way.
         report_launched("sandbox-exec", handoff.as_ref(), policy.network.proxy().is_some())?;
+        // The last look before the sandbox and the program, whose rules and trust are for that folder.
+        crate::launch::folder_check::check_told().map_err(ApplyError::Folder)?;
         nono::Sandbox::apply_auto(&caps).map_err(|e| ApplyError::Sandbox(e.to_string()))?;
         use std::os::unix::process::CommandExt;
         let mut cmd = std::process::Command::new(program);
@@ -179,6 +183,7 @@ pub fn exec(command: &[std::ffi::OsString]) -> ApplyError {
             None => std::env::vars().collect(),
         };
         env.remove(POLICY_ENV);
+        crate::launch::folder_check::forget(&mut env);
         env.remove(crate::agent::LAUNCH_TOKEN_ENV);
         // A filtered network's processes reach hosts only through their gate, whatever the environment said.
         if let Some((url, ssh)) = policy.network.proxy() {

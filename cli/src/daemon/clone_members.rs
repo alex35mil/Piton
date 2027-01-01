@@ -305,7 +305,11 @@ mod tests {
     fn no_flag_is_set_in_the_middle_of_a_question() {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&dir.path().join("piton.db")).unwrap();
-        state.create_session(&stopped(7), None).unwrap();
+        let record = stopped(7);
+        let from = state
+            .source_found(&crate::project::repository::Repository::imagined(&record.project, 7))
+            .unwrap();
+        state.create_session(&record, None, from).unwrap();
         let state = Mutex::new(state);
         let records = Records::default();
         let (looked, flag_it) = mpsc::channel::<()>();

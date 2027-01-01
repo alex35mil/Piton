@@ -17,7 +17,7 @@ requireHost(piton, "worker-host.mjs", "it launches pi in the real sandbox, and s
 /// Trusts the source, so its committed grants apply.
 async function trust(ctx) {
     const status = await cli(ctx, ["trust", "status", "--json"]);
-    const allowed = await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants)]);
+    const allowed = await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants), "--repository", String(status.json.repository)]);
     assert.equal(allowed.code, 0, allowed.err);
 }
 

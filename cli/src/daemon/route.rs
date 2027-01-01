@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Daemon,
     pi_files::{Deleting, Holder},
-    places::{self, kept_checkout},
+    places,
 };
 use crate::{
     launch::{
@@ -43,12 +43,52 @@ use crate::{
 
 /// How long each step may take; the title's own timeout (`pi::title::TIMEOUT`) is shorter. The worker step's counts only
 /// its work on this Mac: reading the remote has limits of its own (`project::remote`). Nor does the launch step's count
-/// fnox reading secrets, nor the title's (`Integrations::fnox_waits`).
+/// fnox reading secrets, nor the title's (`Integrations::fnox_waits`), nor pi loading on a file it has (`loading_limit`).
 const WORKER_TIMEOUT: Duration = Duration::from_secs(300);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long the launch step waits for pi to name its session file.
+/// How long the launch step waits for pi to load: a first run without a file, and a resume.
 const FILE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a resume takes at most from its pi's start until it's live: what whoever waits for it adds.
+pub(super) const RESUME_LOADS: Duration = FILE_TIMEOUT;
+
+/// What a launch is doing, for its step's limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchPhase {
+    /// Everything until pi's process runs, and, when it has no file yet, until it names one.
+    Starting,
+    /// pi runs and loads on the file it has.
+    Loading,
+}
+
+/// How long `run`'s pi may load. One tried again on the file its pi had saved gets as long as its first prompt, which would
+/// have waited for it.
+fn loading_limit(run: &Run) -> Duration {
+    match run {
+        Run::First { file: Some(_), .. } => PROMPT_TIMEOUT,
+        Run::First { file: None, .. } | Run::Resume { .. } => FILE_TIMEOUT,
+    }
+}
+
+/// How long whoever waits for a session in `lifecycle` to be live does.
+fn live_within(lifecycle: Option<&Lifecycle>) -> Duration {
+    let started = LAUNCH_TIMEOUT + FILE_TIMEOUT;
+    match lifecycle {
+        Some(Lifecycle::Creating {
+            run: Run::Resume { .. },
+            ..
+        }) => started + RESUME_LOADS,
+        Some(
+            Lifecycle::Creating {
+                run: Run::First { .. }, ..
+            }
+            | Lifecycle::Live { .. }
+            | Lifecycle::Failed { .. }
+            | Lifecycle::Stopped { .. },
+        )
+        | None => started,
+    }
+}
 /// How close before the daemon's shutdown pi may exit by itself and still count as ending with it: at a restart or
 /// logout macOS signals every process, pi often a moment before the daemon.
 const SHUTDOWN_WINDOW: Duration = Duration::from_secs(10);
@@ -339,7 +379,10 @@ impl FirstPrompt {
 /// A session to create, checked, with nothing saved for it yet.
 #[derive(Debug)]
 struct NewSession {
-    project: PathBuf,
+    /// The project's source, as it was found when the session was asked for, and whose it is: what it's created for, however
+    /// long its item takes to look up.
+    place: CheckoutPlace,
+    found: crate::state::FoundSource,
     checkout: CheckedCheckout,
     runtime: SessionRuntime,
     item: Option<TrackerItem>,
@@ -579,13 +622,13 @@ impl Daemon {
     /// group from its first list. A session of the user's saves its project's chat too, so the list has it.
     ///
     /// The drafts and the records are never locked together here: a draft's save reads a record under the drafts' lock.
-    fn insert(&self, record: &Record, draft: Option<Draft>) -> Result<()> {
+    fn insert(&self, record: &Record, draft: Option<Draft>, from: crate::state::FoundSource) -> Result<()> {
         let draft = draft.map(|draft| Draft {
             target: DraftTarget::Session { session: record.key },
             ..draft
         });
         lock(&self.state)
-            .create_session(record, draft.as_ref())
+            .create_session(record, draft.as_ref(), from)
             .map_err(|e| RouteError::State { message: e.to_string() })?;
         if let Some(draft) = draft {
             self.keep_saved(draft);
@@ -700,7 +743,9 @@ impl Daemon {
         let unread = self.unread_sessions();
         let mut flags = self.shown_flags();
         let previews = self.preview_marks();
-        let mut projects = BTreeMap::new();
+        let mut projects = self.session_projects();
+        // One that isn't saved, or has none, is listed under what's at its path.
+        let mut at_path = BTreeMap::new();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -723,10 +768,12 @@ impl Daemon {
                     session::Owner::Standalone => crate::messages::Recipient::Session { session: r.key },
                 };
                 let waiting = self.messages_waiting(recipient);
-                entry.project = projects
-                    .entry(r.project.clone())
-                    .or_insert_with(|| self.project_ref(&r.project))
-                    .clone();
+                entry.project = projects.remove(&r.key).or_else(|| {
+                    at_path
+                        .entry(r.project.clone())
+                        .or_insert_with(|| self.project_ref(&r.project))
+                        .clone()
+                });
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
                 entry.flag = flags.remove(&r.key);
@@ -818,19 +865,21 @@ impl Daemon {
     /// parent Task's item starts in the parent's chat, never a session of its own. What the item starts is decided before
     /// anything is saved: reading it can take seconds, or fail.
     pub async fn create_session(self: &Arc<Self>, request: CreateRequest, caller: Caller) -> Result<Created> {
-        let new = match self.check_request(request, caller)? {
+        let new = match self.check_request(request, caller, None)? {
             Checked::Ready(new) => new,
             Checked::TrustNeeded(needed) => return Ok(Created::TrustNeeded(needed)),
         };
         if let Some(item) = &new.item {
-            match self.item_start(&new.project, item).await? {
+            let start = self.item_start(&new.place, item).await;
+            new.place.confirm()?;
+            match start? {
                 super::chats::ItemStart::Session => {}
                 super::chats::ItemStart::ParentChat { kind } => {
                     let parent = super::chats::ParentItem {
                         item: item.clone(),
                         kind,
                     };
-                    let chat = self.send_to_parent(&new.project, parent, &new.prompt).await?;
+                    let chat = self.send_to_parent(&new.place, parent, &new.prompt).await?;
                     return Ok(Created::Chat(chat));
                 }
             }
@@ -839,13 +888,14 @@ impl Daemon {
     }
 
     /// Creates a session known to be its own, without asking what its item starts: a chat's session (it is the parent's
-    /// chat), or an agent's start, whose planning has decided it.
+    /// chat), or an agent's start, whose planning has decided it. `asked` is the source it was asked for earlier, if it was.
     pub(super) async fn create_own_session(
         self: &Arc<Self>,
         request: CreateRequest,
         caller: Caller,
+        asked: Option<&CheckoutPlace>,
     ) -> Result<OwnSession> {
-        match self.check_request(request, caller)? {
+        match self.check_request(request, caller, asked)? {
             Checked::Ready(new) => Ok(OwnSession::Created(self.save_new_session(*new, caller).await?)),
             Checked::TrustNeeded(needed) => Ok(OwnSession::TrustNeeded(needed)),
         }
@@ -855,14 +905,16 @@ impl Daemon {
     /// too): a new chat session is created from it, an existing one sends them. One left as a new session's is done.
     async fn send_to_parent(
         self: &Arc<Self>,
-        project: &Path,
+        asked: &CheckoutPlace,
         parent: super::chats::ParentItem,
         prompt: &FirstPrompt,
     ) -> Result<crate::chat::ChatId> {
+        let project = asked.source();
         match prompt {
             FirstPrompt::Given(draft) => {
                 self.start_in_parent_chat(
                     project,
+                    asked,
                     parent,
                     draft.text.clone(),
                     None,
@@ -875,6 +927,7 @@ impl Daemon {
                 let chat = self
                     .start_in_parent_chat(
                         project,
+                        asked,
                         parent,
                         draft.text.clone(),
                         Some(draft.key.clone()),
@@ -892,8 +945,8 @@ impl Daemon {
     }
 
     /// Checks a creation request: the draft or target, the project, its trust, and that there's a first prompt. Saves
-    /// nothing.
-    fn check_request(&self, request: CreateRequest, caller: Caller) -> Result<Checked> {
+    /// nothing. Refused when the project isn't the one `asked` was found as, before a wait.
+    fn check_request(&self, request: CreateRequest, caller: Caller, asked: Option<&CheckoutPlace>) -> Result<Checked> {
         let (prompt, title) = match request {
             CreateRequest::Draft { draft, expected } => {
                 let draft = self.drafts.get(&draft).ok_or(RouteError::NoDraft { key: draft })?;
@@ -961,7 +1014,14 @@ impl Daemon {
             });
         };
         // A project that was moved since the draft was made: the session is its new place's from the start.
-        let project = self.project_source(&project)?.source().to_path_buf();
+        let place = self.project_source(&project)?;
+        let place = match asked {
+            Some(asked) => place.still(asked.source_repository()?)?,
+            None => place,
+        };
+        // Whose the session is, from its first save on.
+        let found = self.project_of(&place)?;
+        let project = place.source().to_path_buf();
         let request = super::drafts::TargetRequest::NewSession {
             project: project.clone(),
             checkout: Some(checkout.clone()),
@@ -976,8 +1036,8 @@ impl Daemon {
         let checkout = match checkout {
             NewCheckout::Worker { name } => {
                 self.enter_worker(&project, &name)?;
-                let worker = CheckoutPlace::kept_worker(&project, &name)?;
-                let folder = lock(&self.state).clone_folder(worker.source(), worker.checkout())?;
+                let worker = self.checkout_place(&project, &NewCheckout::Worker { name: name.clone() })?;
+                let folder = lock(&self.state).checkout_folder(&worker, found)?;
                 let path = worker.checkout().to_path_buf();
                 let clone = FolderOnDisk::of(&path).map_err(|e| RouteError::Project {
                     message: format!("can't read {}: {e}", path.display()),
@@ -993,7 +1053,8 @@ impl Daemon {
             NewCheckout::NewWorker => CheckedCheckout::NewWorker,
         };
         Ok(Checked::Ready(Box::new(NewSession {
-            project,
+            place,
+            found,
             checkout,
             runtime,
             item,
@@ -1007,7 +1068,8 @@ impl Daemon {
     /// Saves a checked session at its first step with its prompt as its draft, and runs the steps in the background.
     async fn save_new_session(self: &Arc<Self>, new: NewSession, caller: Caller) -> Result<Box<SessionEntry>> {
         let NewSession {
-            project,
+            place,
+            found,
             checkout,
             runtime,
             item,
@@ -1016,6 +1078,7 @@ impl Daemon {
             title,
             prompt,
         } = new;
+        let project = place.source().to_path_buf();
         let draft = match prompt {
             FirstPrompt::Saved(draft) | FirstPrompt::Given(draft) => draft,
         };
@@ -1051,6 +1114,7 @@ impl Daemon {
             model: None,
         };
         let held = self.records.lock_of(key).lock_owned().await;
+        place.confirm()?;
         match &checkout {
             // Asked again, and saved before a deletion of the worker can be accepted: looking the item up may have taken a
             // while, and the worker may be in deletion, gone, or another one by now. On disk too, where it may have been
@@ -1071,17 +1135,21 @@ impl Daemon {
                 self.join_worker(&project, name, || {
                     let present = lock(&self.state).folder_present(*folder)?;
                     match present {
-                        true => self.insert(&record, Some(draft)),
+                        true => self.insert(&record, Some(draft), found),
                         false => Err(gone()),
                     }
                 })?
             }
-            CheckedCheckout::Source | CheckedCheckout::NewWorker => self.insert(&record, Some(draft))?,
+            CheckedCheckout::Source | CheckedCheckout::NewWorker => self.insert(&record, Some(draft), found)?,
         }
         // A project the user started a session in; a chat's own session is no such start.
         match record.owner {
             session::Owner::Standalone => {
-                if let Err(e) = lock(&self.state).use_project(&project, now) {
+                let used = |state: &crate::state::State| match state.session_project(key)? {
+                    Some(project) => state.use_project(project, now),
+                    None => Ok(()),
+                };
+                if let Err(e) = used(&lock(&self.state)) {
                     crate::log!("sessions: can't record {} as recent: {e}", project.display());
                 }
             }
@@ -1112,11 +1180,11 @@ impl Daemon {
         let super::drafts::TargetRequest::NewSession { project, .. } = target else {
             return Ok(None);
         };
-        let workspace = self.chosen_source(project, caller)?.workspace();
+        let place = self.chosen_source(project, caller)?;
         let trust = self
-            .trust_state(&workspace)
+            .place_trust(&place)
             .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        Ok(trust.needed())
+        Ok(self.trust_question_of(&trust)?)
     }
 
     /// The user retries a failed run from its failed step.
@@ -1375,7 +1443,7 @@ impl Daemon {
             Ok(place) => self.under_roots(place, caller)?,
             // The launch finds a worker that's gone, and archives its session.
             Err(PlaceRefusal::Gone { .. }) if record.placement.worker_name().is_some() => {
-                self.under_roots(self.project_source(&record.project)?, caller)?
+                self.under_roots(self.record_source(&record)?, caller)?
             }
             Err(refusal) => return Err(refusal.into()),
         };
@@ -1398,6 +1466,7 @@ impl Daemon {
         runtime: SessionRuntime,
         caller: Caller,
     ) -> Result<SessionKey> {
+        let found = self.project_of(project)?;
         let project = project.source().to_path_buf();
         self.refuse_chat_file(file)?;
         if let Some(record) = self.records.with_file(file) {
@@ -1414,11 +1483,8 @@ impl Daemon {
             file: file.to_path_buf(),
         };
         // The file only says where its pi ran: the worker may be gone, and something else in its place.
-        let placement = match kept_checkout(&project, &summary.cwd)?.relation() {
-            Relation::Source => {
-                lock(&self.state).project_here(&project)?;
-                Placement::Source { lifecycle: stopped }
-            }
+        let placement = match self.file_checkout(&project, &summary.cwd)?.relation() {
+            Relation::Source => Placement::Source { lifecycle: stopped },
             Relation::Worker { name, .. } => {
                 self.existing_worker(&project, name)?;
                 Placement::Worker {
@@ -1449,8 +1515,8 @@ impl Daemon {
         };
         let key = record.key;
         match record.placement.worker_name().map(str::to_string) {
-            Some(name) => self.join_worker(&record.project, &name, || self.insert(&record, None))?,
-            None => self.insert(&record, None)?,
+            Some(name) => self.join_worker(&record.project, &name, || self.insert(&record, None, found))?,
+            None => self.insert(&record, None, found)?,
         }
         self.resume_session(key, caller).await?;
         Ok(key)
@@ -1517,9 +1583,10 @@ impl Daemon {
     /// Waits until session `key` is live (its pi's handle) or its run fails.
     pub async fn await_live(&self, key: SessionKey) -> std::result::Result<SessionHandle, JoinError> {
         let mut changed = self.list_changed.subscribe();
-        let deadline = tokio::time::Instant::now() + LAUNCH_TIMEOUT + FILE_TIMEOUT;
+        let since = tokio::time::Instant::now();
         loop {
             let record = self.record(key)?;
+            let deadline = since + live_within(record.placement.lifecycle());
             match record.placement.lifecycle() {
                 Some(Lifecycle::Live { .. }) => {
                     if let Some(handle) = self.session(key) {
@@ -1795,7 +1862,7 @@ impl Daemon {
             (_, Some(Lifecycle::Failed { .. } | Lifecycle::Stopped { .. }) | None) => return,
             (PiEnd::Stopped(StopReason::Restart), Some(Lifecycle::Live { .. })) => AfterEnd::Resume,
             // Its launch step starts it again: the run goes on.
-            (PiEnd::Stopped(StopReason::Stalled), Some(Lifecycle::Creating { .. })) => return,
+            (PiEnd::Stopped(StopReason::GivenUp), Some(Lifecycle::Creating { .. })) => return,
             // It ended with the daemon: interrupted, as the next start finds it.
             (PiEnd::Exited, Some(Lifecycle::Creating { .. })) if exits.shutting_down() => return,
             // A run in progress fails at its launch, whatever ended it.
@@ -1803,7 +1870,7 @@ impl Daemon {
                 PiEnd::Stopped(StopReason::Requested | StopReason::Restart) | PiEnd::Exited,
                 Some(Lifecycle::Creating { .. }),
             )
-            | (PiEnd::Stopped(StopReason::Requested | StopReason::Stalled), Some(Lifecycle::Live { .. })) => {
+            | (PiEnd::Stopped(StopReason::Requested | StopReason::GivenUp), Some(Lifecycle::Live { .. })) => {
                 AfterEnd::Stop
             }
             (PiEnd::Exited, Some(Lifecycle::Live { file })) => {
@@ -1895,6 +1962,26 @@ impl Daemon {
         self.transition(key, Event::StepFailed(error))?;
         self.start_failed(key);
         Ok(())
+    }
+
+    /// The launch session `key` is at ended because its folder isn't the one that was checked.
+    pub(super) fn launch_refused(self: &Arc<Self>, key: SessionKey, refusal: LaunchError) {
+        let launching = self
+            .records
+            .get(key)
+            .is_some_and(|record| match record.placement.lifecycle() {
+                Some(Lifecycle::Creating { step: Step::Launch, .. }) => true,
+                Some(
+                    Lifecycle::Creating { .. }
+                    | Lifecycle::Live { .. }
+                    | Lifecycle::Failed { .. }
+                    | Lifecycle::Stopped { .. },
+                )
+                | None => false,
+            });
+        if launching && let Err(e) = self.step_failed(key, refusal.into()) {
+            crate::log!("session {key}: can't record why its launch failed: {e}");
+        }
     }
 
     /// Runs the session's steps from its current one until it's live or a step fails.
@@ -1998,10 +2085,14 @@ impl Daemon {
             Step::Title => self.title_step(record).await.map(|()| Done::Step),
             Step::Worker => {
                 let (phase, phases) = tokio::sync::watch::channel(WorkerPhase::Waiting);
-                let done = within_local_time(
+                let done = within_counted_time(
                     WORKER_TIMEOUT,
                     self.worker_step(record, approve, phase),
                     phases,
+                    |phase| match phase {
+                        WorkerPhase::Local => true,
+                        WorkerPhase::Waiting | WorkerPhase::Remote { .. } => false,
+                    },
                     |phase| self.show_retry(record.key, phase),
                 )
                 .await;
@@ -2011,7 +2102,8 @@ impl Daemon {
             Step::Launch => {
                 // A model's lookup may come before pi.
                 let limit = LAUNCH_TIMEOUT + self.integrations.fnox_waits(2);
-                tokio::time::timeout(limit, self.launch_step(record))
+                let (phase, phases) = tokio::sync::watch::channel(LaunchPhase::Starting);
+                within_counted_time(limit, self.launch_step(record, phase), phases, launch_counts, |_| {})
                     .await
                     .unwrap_or(Err(timed(limit)))
             }
@@ -2067,7 +2159,7 @@ impl Daemon {
             false => self
                 .title(
                     &self
-                        .project_source(&record.project)
+                        .record_source(record)
                         .map_err(|e| StepError::title(e.to_string()))?,
                     record.runtime,
                     &prompt,
@@ -2100,7 +2192,7 @@ impl Daemon {
         };
         // The session kept its source's path: a worker made where another project's checkout is would be that one's.
         let source = self
-            .project_source_with_workers(&record.project)
+            .record_source_with_workers(record)
             .map_err(|e| failed(e.to_string()))?;
         let naming = match (&record.item, &record.title) {
             (
@@ -2147,7 +2239,11 @@ impl Daemon {
 
     /// pi in the session's checkout: new for a first run, on its file for a resume (or a first run pi saved). Done once
     /// pi names its session file.
-    async fn launch_step(self: &Arc<Self>, record: &Record) -> std::result::Result<Done, StepError> {
+    async fn launch_step(
+        self: &Arc<Self>,
+        record: &Record,
+        phase: tokio::sync::watch::Sender<LaunchPhase>,
+    ) -> std::result::Result<Done, StepError> {
         let Some(Lifecycle::Creating { run, .. }) = record.placement.lifecycle() else {
             return Err(StepError::launch("the session isn't launching"));
         };
@@ -2190,7 +2286,8 @@ impl Daemon {
                 }
             }
         }
-        self.mark_project(record, &place);
+        // Before an agent works there.
+        self.remember_address(&place);
         // By the place that was found: a project that was moved has another source than its session's record.
         if let Relation::Worker { source, name } = place.relation() {
             let kept = self.join_worker(source, name, || self.keep_folder(record, &place));
@@ -2206,22 +2303,75 @@ impl Daemon {
             .fnox_daemon
             .read(|reading| self.start_pi(record, run, &place, reading))
             .await?;
-        // pi names its file in its first `get_state`, which the session task asks for at start.
-        let deadline = tokio::time::Instant::now() + FILE_TIMEOUT;
+        // pi names itself and its file in its first `get_state`, which the session task asks for at start. A resumed one's file
+        // is known before, but only then has pi loaded.
+        if run.file().is_some() {
+            phase.send_replace(LaunchPhase::Loading);
+        }
+        let deadline = tokio::time::Instant::now() + loading_limit(run);
         loop {
-            if let Some(file) = handle.snapshot().file {
+            let named = handle.snapshot();
+            if let (Some(file), Some(_)) = (named.file, named.id) {
+                // pi loaded its project files by now. The steps' own first prompt comes after this.
+                if let Err(refusal) = Self::still_stands(record, &handle) {
+                    handle.stop(StopReason::GivenUp).await;
+                    return Err(refusal.into());
+                }
                 self.ask_agreements(record.key, &place);
                 return Ok(Done::Launched { file: file.into() });
             }
             if handle.tx.is_closed() {
-                let ended = StepError::launch("pi ended before it named its session file");
+                // The process that was to become pi ends when it finds another folder than was checked.
+                let ended = match Self::still_stands(record, &handle) {
+                    Ok(()) => StepError::launch("pi ended before it named its session file"),
+                    Err(refusal) => refusal.into(),
+                };
                 return Err(Self::unless_stopped(&handle, ended));
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(StepError::launch("pi didn't name its session file"));
+                return match (run, run.file()) {
+                    // A resumed one may take long, when the daemon starts many at once: it goes on, and is looked at as soon as
+                    // it has loaded.
+                    (Run::Resume { .. }, Some(file)) => {
+                        let (daemon, record, place) = (self.clone(), record.clone(), place.clone());
+                        tokio::spawn(async move {
+                            if Self::look_once_loaded(&record, &handle).await {
+                                daemon.ask_agreements(record.key, &place);
+                            }
+                        });
+                        Ok(Done::Launched { file: file.clone() })
+                    }
+                    (Run::Resume { .. } | Run::First { .. }, _) => {
+                        Err(StepError::launch("pi didn't name its session file"))
+                    }
+                };
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// Stops the session's pi, once it has loaded, when what its start was decided from changed. Whether it goes on.
+    async fn look_once_loaded(record: &Record, handle: &SessionHandle) -> bool {
+        while handle.snapshot().id.is_none() {
+            if handle.tx.is_closed() {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let stands = Self::still_stands(record, handle).is_ok();
+        if !stands {
+            handle.stop(StopReason::GivenUp).await;
+        }
+        stands
+    }
+
+    /// Whether what `handle` was launched for is still where pi works, trusted as it was, and nothing came that the user
+    /// wasn't asked about.
+    fn still_stands(record: &Record, handle: &SessionHandle) -> std::result::Result<(), LaunchError> {
+        handle
+            .basis
+            .may_start()
+            .inspect_err(|e| crate::log!("session {}: {e}", record.key))
     }
 
     /// Launches the session unless its pi is there already, and waits until pi's process runs. One whose fnox doesn't
@@ -2248,7 +2398,13 @@ impl Daemon {
                     .await?
             }
         };
-        let ended = || Self::unless_stopped(&handle, StepError::launch("pi ended before it started"));
+        let ended = || {
+            let ended = match Self::still_stands(record, &handle) {
+                Ok(()) => StepError::launch("pi ended before it started"),
+                Err(refusal) => refusal.into(),
+            };
+            Self::unless_stopped(&handle, ended)
+        };
         let Some(proxy) = &handle.proxy else {
             return Ok(Attempt::Done(handle));
         };
@@ -2257,11 +2413,11 @@ impl Daemon {
             Ok(false) => Err(ended()),
             Err(_) => {
                 let stall = proxy.stall();
-                handle.stop(StopReason::Stalled).await;
+                handle.stop(StopReason::GivenUp).await;
                 // Its task ends after telling the daemon, which then has no pi for this session.
                 handle.tx.closed().await;
                 match handle.snapshot().stopping {
-                    Some(StopReason::Stalled) => Ok(Attempt::Stalled(stall)),
+                    Some(StopReason::GivenUp) => Ok(Attempt::Stalled(stall)),
                     // The user, or the daemon's shutdown, ended it meanwhile; or it ended by itself.
                     Some(StopReason::Requested | StopReason::DaemonShutdown | StopReason::Restart) | None => {
                         Err(ended())
@@ -2326,7 +2482,7 @@ impl Daemon {
     fn unless_stopped(handle: &SessionHandle, error: StepError) -> StepError {
         match handle.snapshot().stopping {
             Some(StopReason::Requested) => StepError::Stopped,
-            Some(StopReason::Restart | StopReason::DaemonShutdown | StopReason::Stalled) | None => error,
+            Some(StopReason::Restart | StopReason::DaemonShutdown | StopReason::GivenUp) | None => error,
         }
     }
 
@@ -2359,7 +2515,7 @@ impl Daemon {
         let trusted = self
             .project_source(project)
             .ok()
-            .and_then(|place| self.trust_state(&place.workspace()).ok())
+            .and_then(|place| self.place_trust(&place).ok())
             .is_some_and(|t| t.pi_trusts());
         let checkouts = self.checkouts_of(project);
         let file = file.to_path_buf();
@@ -2431,28 +2587,33 @@ enum Done {
     CheckoutGone,
 }
 
-/// Runs a worker's creation until it's done, or until its work on this Mac took `limit` (`None`): waiting for its turn and
-/// reading the remote don't count. `shown` gets each phase.
-async fn within_local_time<T>(
+/// Whether a launch's `phase` counts against its step's limit: loading has one of its own.
+fn launch_counts(phase: &LaunchPhase) -> bool {
+    match phase {
+        LaunchPhase::Starting => true,
+        LaunchPhase::Loading => false,
+    }
+}
+
+/// Runs a step's `work` until it's done, or until the phases of it that count took `limit` (`None`). `shown` gets each phase.
+async fn within_counted_time<T, P: Clone>(
     limit: Duration,
     work: impl Future<Output = T>,
-    mut phases: tokio::sync::watch::Receiver<WorkerPhase>,
-    shown: impl Fn(&WorkerPhase),
+    mut phases: tokio::sync::watch::Receiver<P>,
+    counted: impl Fn(&P) -> bool,
+    shown: impl Fn(&P),
 ) -> Option<T> {
     tokio::pin!(work);
     let mut left = limit;
     loop {
         let phase = phases.borrow_and_update().clone();
         shown(&phase);
-        let counts = match phase {
-            WorkerPhase::Local => true,
-            WorkerPhase::Waiting | WorkerPhase::Remote { .. } => false,
-        };
+        let counts = counted(&phase);
         let since = tokio::time::Instant::now();
         tokio::select! {
             done = &mut work => return Some(done),
             () = tokio::time::sleep(left), if counts => return None,
-            // The creation keeps its sender until it's done; after that, only the result is left to wait for.
+            // The work keeps its sender until it's done; after that, only the result is left to wait for.
             Ok(()) = phases.changed() => {}
         }
         if counts {
@@ -2478,7 +2639,8 @@ mod tests {
                     tokio::time::sleep(Duration::from_secs(secs)).await;
                 }
             };
-            within_local_time(Duration::from_secs(300), work, receiver, |_| {}).await
+            let local = |phase: &WorkerPhase| matches!(phase, WorkerPhase::Local);
+            within_counted_time(Duration::from_secs(300), work, receiver, local, |_| {}).await
         };
         let slow = vec![
             (WorkerPhase::Waiting, 1000),
@@ -2488,6 +2650,56 @@ mod tests {
         ];
         assert_eq!(run(slow).await, Some(()));
         assert_eq!(run(vec![(local.clone(), 200), (remote, 10), (local, 200)]).await, None);
+    }
+
+    /// A slow preparation leaves pi its whole time to load on the file it has; without a file both share the limit.
+    #[tokio::test(start_paused = true)]
+    async fn loading_on_a_file_has_its_own_time() {
+        let launch = |prepares: u64, loads: u64, has_file: bool| async move {
+            let (phase, phases) = tokio::sync::watch::channel(LaunchPhase::Starting);
+            let work = async move {
+                tokio::time::sleep(Duration::from_secs(prepares)).await;
+                if has_file {
+                    phase.send_replace(LaunchPhase::Loading);
+                }
+                tokio::time::sleep(Duration::from_secs(loads)).await;
+            };
+            within_counted_time(LAUNCH_TIMEOUT, work, phases, launch_counts, |_| {}).await
+        };
+        assert_eq!(launch(55, 20, true).await, Some(()));
+        assert_eq!(launch(55, 20, false).await, None);
+        assert_eq!(
+            launch(61, 0, true).await,
+            None,
+            "what comes before the loading keeps its limit"
+        );
+    }
+
+    #[test]
+    fn who_waits_for_a_resume_waits_for_its_loading_too() {
+        let creating = |run| Lifecycle::Creating {
+            run,
+            step: Step::Launch,
+        };
+        let resume = creating(Run::Resume {
+            file: "/s.jsonl".into(),
+        });
+        let first = creating(Run::first(Default::default()));
+        assert_eq!(live_within(Some(&first)), Duration::from_secs(80));
+        assert_eq!(live_within(Some(&resume)), Duration::from_secs(100));
+        let again = Run::First {
+            file: Some("/s.jsonl".into()),
+            choice: Default::default(),
+        };
+        let limits = [
+            &Run::first(Default::default()),
+            &Run::Resume {
+                file: "/s.jsonl".into(),
+            },
+            &again,
+        ]
+        .map(loading_limit);
+        assert_eq!(limits, [20, 20, 30].map(Duration::from_secs));
     }
 
     #[test]

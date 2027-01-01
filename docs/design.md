@@ -204,14 +204,16 @@ the real secrets into the requests its rules allow. Before that:
   alone. The others are one question
   (`TrustSubject::Fnox`): their rules, their definitions without values, and a SHA-256 over them and the files they name
   by path, in a repository or, for a command or plugin, anywhere but in macOS's own folders (a command's by its shell words; what else a program uses can't be told, and the question
-  says so for each). The answer's key is that hash with the source checkout, so workers share it and a change is
-  a new question, whatever `reconfirm` says. It reaches a launch as `KeptGrants::fnox`, and the launch hashes again.
+  says so for each). The answer is for that hash in the project's repository ("Repository trust"), so the workers
+  Piton made share it, and a change, or another repository with the same files, is a new question, whatever `reconfirm`
+  says. It reaches a launch as `KeptGrants::fnox`, and the launch hashes again.
 - With that yes fnox runs in the workspace. Else, also in a repository without fnox files, it runs in the folder above the
   outermost repository: every folder below that one is in it, so what's left above is the user's, all of it. `--config`
   would take one file and skip local and profile files, and running in the workspace would pick up a file that comes while
   the session runs, since fnox reads its config again when a secret had no value. A user's file that leads into a
   repository can't be left out alone: the launch is refused (`FnoxError::NotAlone`). All of a launch's fnox commands
-  run in the same folder, and the handoff tells the launch helper where pi starts.
+  run in the same folder, and the handoff tells the launch helper where pi starts; the helper compares that folder with the
+  one that was checked before it starts pi (`launch/folder_check.rs`).
 - `fnox proxy rules` validates the config without resolving secrets; any failure other than "no `[proxy]`" refuses
   the launch with fnox's message.
 - For a sandboxed launch (`prepare_sandbox`), the proxy is prepared first, and `fnox config-files` lists what fnox
@@ -286,8 +288,8 @@ needs its cache cleared and every session behind the proxy restarted. The apps' 
   refresh.
 - A restart stops pi with `StopReason::Restart`; its end moves the live session straight to resuming on its file
   (`Event::PiRestarting`, so a client reconnecting meanwhile finds it starting, never stopped) and runs the launch,
-  so the conversation and MCP servers pi starts come back behind a new proxy. A session not live again within 2
-  minutes, or whose launch fails, is listed as failed. While it stops, a prompt sent through the daemon (`session.send`,
+  so the conversation and MCP servers pi starts come back behind a new proxy. A session not live again within 140
+  seconds, or whose launch fails, is listed as failed. While it stops, a prompt sent through the daemon (`session.send`,
   or `prompt`, `steer`, `follow_up`, `bash` from an attached client) is refused with "this session is
   restarting" instead of reaching a pi that's stopping. Attached clients end with `EndReason::Restart`, which
   `piton attach` maps to exit 1, so pi.nvim reconnects and joins the resumed session. A turn or a question that began
@@ -549,7 +551,8 @@ says "worker".
   workflow's `update_source_branch` asks the daemon (`source_update {branch}` on the channel) to bring it to the
   remote's commit. The daemon takes only the source's default branch and the bases its work relations name
   (`State::base_branches`: Tasks' targets, parents' bases and umbrella branches), since an agent names the branch; any
-  other answers `not_tracked`. It holds the source's lock. Whatever the source has checked out:
+  other answers `not_tracked`. It holds the source's lock, and works only in the repository the session's project had when
+  it asked ("What waits", under "Whose checkout is at a path"). Whatever the source has checked out:
   - on the branch, clean and behind: fast-forward in the sandbox, with the protected-files question below;
   - on another branch, with this one behind the remote: its ref moves forward (`update-ref`, compare-and-swap, on the
     host with hooks off); no file changes, so nothing is asked;
@@ -565,6 +568,12 @@ says "worker".
   talks to a remote from, outside the sandbox, with the login the user's Git has: their SSH agent and keys, or their
   credential helper. It's a cache: when it's gone or damaged, it's made again. The first time it takes the history the
   clone has, so that isn't downloaded twice.
+  - **Whose it is** goes by the repository that's in the project's folder now, never by the path, and that's looked at again
+    before an address is remembered, before a login is asked for, around each command in the clone's sandbox, each transfer,
+    and each talk with the remote, and before the daemon changes something in the clone itself (`Site`). The remembered address
+    and trust don't stand in for each other: a new clone that's trusted still needs the address confirmed when it's another one.
+    What counts as written by agents goes by the user's answer for that very repository. When that answer can't be read,
+    nothing is opened or remembered.
   - **Moving commits.** Git's own two ends do it: the daemon's Git starts `git upload-pack` or `git receive-pack` for the
     clone inside the clone's sandbox. So a clone's hooks and settings run only there, and the Git with the login never opens
     a clone as its repository. A push into the clone moves `refs/remotes/origin/<branch>` and brings the tags a fetch would.
@@ -790,7 +799,7 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
   hasn't decided its repository's trust (asked before any prompt), else `{state: "ready", project: {id, path, name,
   workflows, tracker, defaults: {checkout, runtime, choice}, first_open}}`. `workflows` is `off`, `not_set_up` (on, but the source checkout has no `.piton/`: a
   candidate for project setup), or `ready`; `tracker` is `available` when there's a tracker or a GitHub forge, and with workflows off when there's a forge.
-  `first_open` is true when Piton has never worked in it: no session was ever created there (its `last_used_at` in the state database) and its chat never had a message (a favorite's chat is saved before it's used). Computed under the trust the user gave. Where the flow goes next is its trigger's,
+  `first_open` is true when Piton has never worked in it: no session was ever created there (its `last_used_at` in the state database) and its chat never had a message (a favorite's chat is saved before it's used). Never where two projects' repositories were at its path: the chat there can't start. Computed under the trust the user gave. Where the flow goes next is its trigger's,
   never the project's, with one exception: New Session's empty prompt on a `first_open` project opens the project's
   chat instead ("Chats").
 - `workspaces.tree` lists grouping folders and projects only: workers and the `<repo>.workers` folders that hold
@@ -979,7 +988,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   reading the remote don't count (`WorkerPhase`). While the remote is tried again, the list's state carries
   `retrying {host, attempt, attempts}` next to `step: "worker"`, and the apps say "github.com isn't responding, trying
   again (2 of 3)". It's never saved.
-- **Failing:** a step that fails or times out (worker 5 min, launch 60 s, prompt 30 s; the title has its own 30 s)
+- **Failing:** a step that fails or times out (worker 5 min, launch 60 s, prompt 30 s; the title has its own 30 s; a resumed pi's loading has 20 s of its own, and that of a
+  first run tried again on its file 30 s)
   leaves the session `failed` at that step with a typed error (`title`, `worker` with the worker refusal, `trust_needed`,
   `launch`, `prompt`, `timed_out`, `stopped`, `interrupted`, `file_in_use`) and the message, keeping a first run's prompt (its
   draft) to edit; clearing it clears only the text. `session.retry` runs again from that step, with the answers the failure asks for
@@ -1340,7 +1350,8 @@ chat extension registers there:
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
   creation (`ProjectGroup.threads`, `chatLines`), drawn with a parent group's rails; a stopped thread isn't shown
   unless it's unread or flagged (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
-  title, the draft and host marks, its status dot, and when it last moved (`SessionCard`), with its flag's line under it. ⌘T tags it `Thread`.
+  title, the draft and host marks, its status dot, and when it last moved (`SessionCard`), with its flag's line under it. ⌘T tags it `Thread`. A project
+  without a chat has its threads as ordinary rows: another repository can have its path by now, and the path's chat with it.
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the Assistant is a button beside New Session (`AssistantButton`), since it's in no project: in the accent while it's open in the
 window, with a dot while it's unread and one while it works, needs the user, or failed; its tooltip says its state, when it last moved, and its
@@ -1354,7 +1365,8 @@ session, that session's screen in any state (its conversation, read-only with Re
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
 `/project-setup`) when the project's workflows are `not_set_up`; that box's message goes through `chat.send`, asking
 the project's trust question first when it needs one. ⌘T lists chats with the sessions. Choosing a project Piton has
-never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.projectChat`).
+never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.projectChat`), but not where two projects'
+repositories were at its path: no session starts for that chat (`first_open`).
 
 - **One conversation:** scrolling up pages into the chat's earlier sessions ("One conversation across sessions"
   above). A `rotation` item is a dated divider with why the new session started: "cleared" (in the accent), "long
@@ -1437,6 +1449,9 @@ threads are no one's parent.
   session by key. `agent {agent}` is any agent of the sender's project by its global address (`AgentAddress`:
   `project`, the sender's project's chat, saved when it has none; `chat {chat}`; `session {session}`, a chat's
   session meaning its chat): refused `other_project`, `to_self`, `no_such_agent`, or `recipient_gone` (archived).
+  Everyone reached is of the sender's own project, by its number: where two projects' repositories were at one path, a session
+  of the other one is no child, and a chat, kept by the path, is the project's whose session it has, else nobody's
+  (`other_project`).
   Refusals are typed: `no_parent`, `no_such_child`, `not_a_parent`, `other_project`, `to_self`, `no_such_agent`,
   `not_a_question`, `already_answered`, `recipient_gone`, `too_long` (64 KiB), `empty`.
 - **Listing agents** (`messages/agents.rs`, `Daemon::project_agents`): `{kind: "list_agents"}` on `message_send`
@@ -1940,7 +1955,7 @@ arrive out of request order.
 | `draft.detach {draft, image}` | As `draft.save`: `gone` when nothing is left (no text, no images) |
 | `draft.image {draft, image}` | `{mime_type, data}`: one image's base64 data |
 | `draft.retarget {draft, target}` | As `draft.save`; a new session's draft only |
-| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {about, source, grants, added, resources: {pi, mcp_servers}}}` when the repository, or a folder above it (`about`: `repository` or `folder`), needs the user's trust first (nothing created). `expected` is the displayed target for a saved draft; its creation also answers what became of the draft, as `draft.save`. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
+| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {about, source, repository, asked, grants, added, resources: {pi, mcp_servers}}}` when the repository, a folder above it, or its fnox files (`about`: `repository`, `folder`, or `fnox`) need the user's trust first (nothing created). `repository` is the number the answer names, and `asked` why it's asked (`first_time`, `new_grants`, `another_repository`). `expected` is the displayed target for a saved draft; its creation also answers what became of the draft, as `draft.save`. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
 | `session.retry {session, approve?}` | `{}`; runs a failed session again from its failed step; `approve` is the commit a new worker's protected-files refusal named |
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
@@ -1966,9 +1981,9 @@ arrive out of request order.
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
 | `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
 | `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's folder, sessions, or leftovers differ from `seen`, a listed file was written again with no agent shown at work, a session is busy or flagged that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
-| `trust.decide {workspace, about, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` as `about` says (`repository`, `folder`, or `fnox`; one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
+| `trust.decide {workspace, about, source, decision, repository, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` (one of the workspace's own; `about` is `repository`, `folder`, or `fnox`), and the `repository` (its number) and the `grants` the user was shown; refused when either changed since |
 | `session.stop {session}` | `{forced}` |
-| `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
+| `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 140 seconds. Live means that its pi loaded, or has been loading for 20 seconds. See "Restarting a session" |
 | `session.compact {session}` | `{}` once pi has its `compact`; the state's `compaction`, then the summary or a notice, say how it goes. Refused while the session works or asks something: pi would abort the run |
 | `session.watch {session, from?, limit?}` | `{}`; then a `snapshot` (or, with `from: {view, seq}`, a `catch_up` when it can) and every change, and for a live session its `context` lines. A session no pi runs (stopped, archived, a result's file) is read from its file: its snapshot's `state` is null and nothing follows it; `conversation.*`, `session.image`, `session.tool_output`, and `session.tool_diff` answer for it while it's watched |
 | `session.unwatch {session}` | `{}` |
@@ -4033,8 +4048,10 @@ file or placement rules involved.
     apart to tell where it leads, since Git, SSH, and curl each read one in their own way: any other spelling is asked about.
     One that may hold a password Piton can't leave out for sure, or that Git hands to another program (any scheme but its own), is refused. So is a clone
     without a configured `origin` when Git would still go somewhere for that name: a file in `.git/remotes` or `.git/branches`,
-    a rewritten name, or a folder. The addresses also tell the repository from another one put at the project's path, so a
-    tracker's and a landing's answers have them too. Without a remote it's the commit the history starts at; a repository
+    a rewritten name, or a folder. The project is the one of the very repository that's there ("Whose checkout is at a path"), so
+    another project's at the same path has none of its answers. A repository that stays the project (a fresh clone, or one whose
+    history can't be compared) keeps them for exactly the same snapshot; only the addresses tell it apart, so a tracker's and a
+    landing's answers have them too. Without a remote it's the commit the history starts at; a repository
     without either is refused.
     Its ID is a hash of it, so an answer on the command line is never for something that changed since.
   - **It can't be skipped:** `tracker::target` is the only place that connects, and a GitHub client needs an `Agreed`, which only
@@ -4044,7 +4061,7 @@ file or placement rules involved.
   - **The token for an agreed server** is found only in the user's own setup: a login shell started in their home folder with
     a bare environment, and fnox there, the program found on that shell's PATH. Nothing of a project's counts.
   - **No redirect is followed** by a request with a token.
-  - **Asking:** a session asks as it starts (`agent/agreement_question.rs`), as a notice nothing waits on; each subject in one
+  - **Asking:** a session asks once its pi has loaded (`agent/agreement_question.rs`), as a notice nothing waits on; each subject in one
     session at a time. "Not now", and Escape in pi.nvim, decide nothing. The first option is the no, where a client's
     highlight starts. The channel has no request that answers.
   - **Two servers stay apart:** item IDs and repositories carry a host other than github.com
@@ -4090,9 +4107,9 @@ file or placement rules involved.
     inode. The history is searched at a launch or an open, only the index and `HEAD` when a session reads its settings.
     When Git couldn't even be started (`GitNotRun`), there's no answer: a launch is refused with that reason instead of asking
     the user to trust the file, and a running session reads it as the repository's until the next look.
-  - What was seen in Git is kept in the `trust` table under a key of its own (`TrustKey::CameWithGit`), apart from the
-    user's answer. Only `piton trust reset --local-files` takes it
-    back.
+  - What was seen in Git is kept by the file's path (`local_file_sightings`), whatever repository is there, and stays. What the
+    user says is theirs (`piton trust reset --local-files`) is an exception to that, for the repository that was there
+    (`local_file_claims`): for another one the file counts as seen. Seeing it in Git again ends the exception.
   - `trust::WorkspaceTrust` joins these with the user's answers into `config::KeptGrants`, which every resolution takes. The
     daemon alone decides it: `facts` carries the launch's, narrowed by a new look at each request, so a file a pull brings
     grants nothing. Git's index and `HEAD` are among the files a session watches for its settings, and the network gate asks at each
@@ -4107,13 +4124,44 @@ file or placement rules involved.
   - Grants (`config::GrantEntry`, one canonical line each): `"read"`, `"write"`, `"allow"` entries, `true` switches,
     every preset, `profile`, `[[sandbox.commands]]`; tool-permission `allow`, `default_mode = "allow"`,
     `skill_grants = true`, in each of the three permission tables.
-  - The decision is the user's, in the state database's `trust` table, keyed on the canonical source checkout (workers
-    share it), on the folder above, or, for fnox's files, on the checkout and their contents ("Credential proxy"): `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
+  - The decision is the user's, in the state database: `trusted` or `declined`, with the grants shown when it was given.
+    `trust` has one per project, for one row of `project_folders`; `folder_trust` those about folders above,
+    `fnox_trust` those about fnox files, for the project's repository and their contents ("Credential proxy"). It's for the
+    very repository it was given for, never for a path ("Which repository it is", below).
+  - **Which repository it is** (`project/repository.rs`): the file system's numbers and creation times of its folder and
+    its Git folder, and a mark, the newest entry of its `HEAD` log when Piton last looked. The numbers stay through commits,
+    branches, a rewritten history, `git gc`, and a move on the same disk. A clone, a copy, and another repository have
+    others. The mark tells files that were copied into the same folders: the kept entry has to be in the log still. A copy has
+    the same log, so the mark never counts alone.
+    A log that's there and can't be read is no answer: the place is refused. Git drops old entries in time (by default after 90
+    days, or 30 for commits that no branch has any more, when something like `git gc` cleans up): when the kept one is gone, Piton asks once more.
+  - **Another repository at a path** has no answer, whatever was answered there, and the question says that it's another one
+    (`Asked::AnotherRepository`). So has the same one at another path: trust never moves by itself. When the first one is
+    back, so is its answer, unless the user answered meanwhile for another one of the same project, such as a fresh clone: a
+    project has one answer. An unrelated repository is another project, and its answer replaces nothing. A project's folder without Git is told by
+    the folder alone, and making it a repository asks again.
+  - **A folder above** is told by its own folder and by every repository its settings come from, links followed
+    (`config::settings_source`): the answer is for all of them together. When one is replaced, comes in, or
+    drops out, it asks again, also when it's a set from before the newest answer: a folder has one. A link changed between them
+    doesn't ask for that reason.
+  - **Whether an answer still holds** while something goes on (`WorkspaceTrust::stands`) compares the answers alone, with the
+    grants and pi's files as they were read: an update that brings the first of pi's files isn't another answer. A start
+    also ends when such files came to where there was nothing to ask about (`Basis::may_start`), since nobody was asked. An
+    update that ends because the user took their answer back puts its files back.
+  - **A question has a number** (`TrustNeeded.repository`): the row of the repository, of the folder's settings, or of the fnox files, made
+    when it's asked. An answer names it with the grants, and counts only when what's there now has the same row, subject, and
+    path. A failed session keeps its question; when its answer is refused, the app retries it, which asks anew.
+  - **A worker shares its source's decision** only as the clone Piton made (`project_folders.repository`), wherever the two
+    are moved together. A checkout that only calls itself the source's worker, and a folder's settings nobody can tell the
+    repository of, are `NotCovered`: as if declined, with no question, since no answer could be kept. Each session there
+    says so. Such a checkout has no say about the source either: an answer, a reset, and a claim of local files are refused
+    there.
+  - `crate::trust` decides a repository's
     state from its grants, what pi would load (the checkout's `.pi/` resources pi's trust gates, `.agents/skills`, the
     repository's `.piton/mcp.json` servers), the record, and `[trust] reconfirm`, a sum type matched where it's used:
     `NothingToTrust` (no grants, no pi resources, no record: no question; grants committed later stay out),
-    `Trusted`, `Declined`, or `Needed` (never asked; or, with `reconfirm = "on-change"`, grants the user didn't
-    trust).
+    `Trusted`, `Declined`, `NotCovered`, or `Needed` (never asked; asked about another repository; or, with
+    `reconfirm = "on-change"`, grants the user didn't trust).
   - `reconfirm = "never"` (default): trusted stays trusted, every grant applies, until `piton trust deny|reset`.
     `"on-change"`: only the trusted grants apply; a launch that finds new ones asks again, showing them. Removing a
     grant or adding a restriction never asks. Only the grant entries are compared; `.pi/` and skills are listed in
@@ -4125,7 +4173,7 @@ file or placement rules involved.
     `Needed`; the apps ask when a project is chosen (`project.open`),
     before any prompt. The client asks,
     records the answer (`trust.decide`, `piton trust allow|deny`), and creates again. A decision is recorded only for
-    the grants the user was shown. Every launch is a session's launch step, which checks again (a `trust_needed` step
+    the repository and the grants the user was shown. Every launch is a session's launch step, which checks again (a `trust_needed` step
     error a retry answers; a resume `piton attach` starts answers its `switch_session` with that message).
   - pi follows the same decision: the daemon passes `--approve` or `--no-approve` on every launch, so pi's own
     `trust.json` is never used or written. The launch's filter is a fact of the session (`facts`), so `piton config
@@ -4260,7 +4308,15 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 **Projects and folders** (`state/projects.rs`, `project/identity.rs`):
 
 - A project is recognized by its source's folder: the one whose source is at that path, made the first time it's seen. Only
-  this module turns a path into a number. A path can change without a new number, though nothing follows a moved folder yet:
+  this module turns a path into a number. **Each repository that was at a path has a source row of its own**, told by which
+  one it is ("Repository trust"), and at most one of them is present. One that's new there is the same project's when it
+  shares a first commit or its Git folder with one that was, or when they can't be compared (no commit yet, a shallow clone,
+  no Git); else it's a new project's. So a fresh clone keeps the project's sessions, and an unrelated repository starts its own.
+  That decides whose sessions, never what's trusted. The Assistant's folder has a row for each repository too, and no project.
+- **What belongs to a project** by its number, such as a session, is refused while another project's repository is at its
+  path (`Daemon::belongs`), and lists it under its own project. A chat is kept only by a path: once two projects'
+  repositories were there, no new session starts for it.
+- A path can change without a new number, though nothing follows a moved folder yet:
   the new place is a new project, and the sessions of its missing workers are archived, or removed when they never had a
   conversation.
 - A project can be known without being used: a favorite's chat needs one. The recent list has only used ones.
@@ -4301,17 +4357,40 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   source, or its worker by that name while the source is still there too. A link anywhere in it, another checkout, or a
   folder or Git configuration that can't be read is refused, and nothing is changed or deleted for it.
 - **A project the user moved, leaving a link** in its place or above it, keeps its sessions and chats: they're followed when
-  it's the same repository. Each launch keeps the newest entry of the source's `HEAD` log, hashed (`project_folders.mark`),
-  and only a repository whose log has that entry is the same one, so not another clone of it. Trust is still a path's, so
-  the new place is asked about. Without a mark (never launched there, no commit yet, or a repository that keeps no `logs/HEAD` file:
+  it's the same repository. Each look keeps the newest entry of the source's `HEAD` log, hashed (`project_folders.mark`),
+  and only a repository whose log has that entry is the same one, so not another clone of it. The new place is asked about. Without a mark (never launched there, no commit yet, or a repository that keeps no `logs/HEAD` file:
   reftable storage, or `core.logAllRefUpdates` off), or with the log expired, it's refused. What's new there is the new place's: a session started from an old draft or chat, and the project itself once it's
   opened there, which makes it a new one. A session whose worker couldn't be made yet is retried only when the folder of workers moved along.
 - **The apps** send back paths Piton gave them: one a project has is a kept path, any other comes from outside.
 - **Every launch** goes by the session's own record: resuming, retrying, starting again with the daemon, a chat's
   session, an agent's start, and one-off runs (titles, models, commands). Trust, settings, and sandbox come from the one
-  look, which is repeated right before pi, or a one-off run's program, starts. A session's pi file has to name the same
-  folder, since pi works in the one its file names. Without that a session would run with the trust and settings of whatever
-  project is in its folder. Between that last look and the process's start a swap is still possible.
+  look at the repositories there. A session's pi file has to name the same folder, since pi works in the one its file names.
+- **A start goes on only where it was decided** (`launch/folder_check.rs`): fnox can read secrets for a while in between. The
+  check has the checkout, by every path pi may take to it, a worker's source, the repositories fnox's files were read in, and
+  what the settings of each folder above come from. The daemon compares it right before it starts pi, a one-off run, or fnox for a secret, and again once a session's pi has loaded. The helpers
+  (`sandbox-exec`, `launch-exec`) compare it as their last step before they become pi, and end with the reason when it differs.
+  Without a helper, the process starts only in the folder that was checked. The user's answers it was decided by have to stand
+  too: the daemon asks the state again before a start, and when the helper reports that fnox is done. These are started only by a
+  `launch::basis::Fresh`, which only a new look makes, and which can't be held over an `await`. The one exception is fnox for the
+  token of a server the user agreed to ("Agreements"): it's for no checkout, and each try decides again that only the user's own
+  files count.
+- **What waits keeps what it looked at,** and compares it afterwards, instead of taking what's at the path by then:
+  - a worker's creation, for the source's lock, its remote, and the hooks of its checkout. Its clone is recorded, and removed
+    when it fails, only while it's the one that was made;
+  - an update of the source, for the lock, the remote, and the user's answer. Both look before and after each Git command, and
+    right before the daemon changes something itself (`update::Site`);
+  - a launch for its secrets, and a tracker read for its credential: each try of fnox looks again, also
+    at whose its files are, and at an approved file's contents;
+  - a new session, an agent's start, or a parent's chat, while its item is looked up. The session belongs to the project it was
+    asked for;
+  - a project app's start, for the user's answer: its definition and a saved "always" are read again, and each of its commands
+    runs only in the checkout it was started for;
+  - a trust question, for the user's answer;
+  - a running session's question, and a command it runs: a yes counts, and a command starts, only while the session's checkout
+    is the folder it was launched in.
+
+  Looks are compared by the repository's identity with its mark, so work in it meanwhile is no difference
+  (`Repository::continues`).
 - A draft the app couldn't save in time is still kept for its own project, since the app keeps no text the host refused.
   It can be read, not sent.
 - Search offers to resume a pi file by the same checks as the resume, the project folders included.
@@ -4319,7 +4398,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   unrecorded: no item, and no parent's work claims it.
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git
   configuration, read when it's needed. A deletion is kept under its folder's number, and still removes only the folder on disk
-  it was agreed to for. Trust, host answers for project apps, chats, drafts, and relations still
+  it was agreed to for. Host answers for project apps, chats, drafts, and relations still
   refer to a project by its path.
 
 **Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Nothing calls it yet:

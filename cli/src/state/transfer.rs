@@ -11,6 +11,7 @@ use super::{
     file::DatabaseFile,
     io, not_a_state, remains, set_owner_only, sqlite,
 };
+use crate::{config::Known, project::repository::Repository};
 
 /// Writes a consistent copy of the database at `from` to `to`, which must not exist. Opens it read-only and never
 /// migrates: a running daemon may hold it, at a version this binary would migrate. Refuses beside the last changes of a
@@ -39,15 +40,25 @@ pub fn check(path: &Path) -> Result<(), StateError> {
     open_existing(path).map(drop)
 }
 
-/// What's recorded for `key`, read-only, for `piton config` and `piton sandbox` outside the daemon: `None`
-/// when there's none, or no database yet.
-pub fn read_trust(path: &Path, key: super::TrustKey<'_>) -> Result<Option<super::TrustRecord>, StateError> {
+/// What the user answered about `key`, read-only, for `piton config` and `piton sandbox` outside the daemon: never when
+/// there's no database yet.
+pub fn read_trust(path: &Path, key: super::TrustKey<'_>) -> Result<super::TrustAnswer, StateError> {
     let conn = match open_existing(path) {
         Ok(conn) => conn,
-        Err(StateError::Missing { .. }) => return Ok(None),
+        Err(StateError::Missing { .. }) => return Ok(super::TrustAnswer::Never),
         Err(e) => return Err(e),
     };
-    super::db::read_trust(&conn, path, key)
+    super::trust::read_trust(&conn, path, key)
+}
+
+/// `State::local_file`, read-only.
+pub fn read_local_file(path: &Path, file: &Path, source: &Repository) -> Result<Known, StateError> {
+    let conn = match open_existing(path) {
+        Ok(conn) => conn,
+        Err(StateError::Missing { .. }) => return Ok(Known::Nothing),
+        Err(e) => return Err(e),
+    };
+    super::trust::read_local_file(&conn, path, file, source)
 }
 
 /// `source`'s worker rows, read-only, for `piton worker info` outside the daemon: none when there's no database yet.
@@ -249,7 +260,11 @@ mod tests {
 
         let refused =
             |result: Result<(), StateError>| assert!(matches!(result, Err(StateError::BeforeConversion { .. })));
-        let project = TrustKey::Repository(Path::new("/p"));
+        let here = Repository::at(dir.path()).unwrap();
+        let project = TrustKey::Repository {
+            source: &here,
+            clone: None,
+        };
         refused(check(&old));
         refused(export(&old, &dir.path().join("copy.db")));
         refused(read_trust(&old, project).map(drop));
@@ -274,7 +289,7 @@ mod tests {
         assert!(matches!(export(&current, &old), Err(StateError::Remains { .. })));
         assert!(matches!(import(&old, &current, true), Err(StateError::Remains { .. })));
         assert!(matches!(check(&old), Err(StateError::Missing { .. })));
-        assert_eq!(read_trust(&old, project).unwrap(), None);
+        assert_eq!(read_trust(&old, project).unwrap(), super::super::TrustAnswer::Never);
         assert_eq!(std::fs::read(&wal).unwrap(), changes);
         assert!(!old.exists());
 
@@ -304,7 +319,13 @@ mod tests {
         std::fs::write(&empty, "").unwrap();
         assert!(matches!(check(&empty), Err(StateError::NotAState { .. })));
         assert!(matches!(
-            read_trust(&empty, TrustKey::Repository(Path::new("/p"))),
+            read_trust(
+                &empty,
+                TrustKey::Repository {
+                    source: &Repository::at(dir.path()).unwrap(),
+                    clone: None
+                }
+            ),
             Err(StateError::NotAState { .. })
         ));
         for force in [false, true] {

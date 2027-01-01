@@ -111,7 +111,7 @@ impl Depot {
     pub(super) fn large_files_sign_in(&self, address: &Address) -> bool {
         let own = &self.large_files.addresses;
         own.iter()
-            .any(|(_, url)| Address::parse(url, &self.source).is_ok_and(|a| a.network().is_some()))
+            .any(|(_, url)| Address::parse(url, self.source.path()).is_ok_and(|a| a.network().is_some()))
             || (own.is_empty() && address.network().is_some())
     }
 
@@ -129,7 +129,7 @@ impl Depot {
         let named = keys
             .iter()
             .find_map(|key| self.large_files.addresses.iter().find(|(set, _)| set == key));
-        let named = named.and_then(|(_, url)| Address::parse(url, &self.source).ok());
+        let named = named.and_then(|(_, url)| Address::parse(url, self.source.path()).ok());
         named.as_ref().unwrap_or(address).server()
     }
 
@@ -348,7 +348,7 @@ impl Depot {
                 continue;
             }
             // Its text is the repository's: shown only when it's a plain address.
-            let url = match Address::parse(url, &self.source) {
+            let url = match Address::parse(url, self.source.path()) {
                 Ok(Address::Network { url, .. }) if url.chars().all(|c| c.is_ascii_graphic() && c != '\'') => url,
                 Ok(_) | Err(_) => "<address>".into(),
             };

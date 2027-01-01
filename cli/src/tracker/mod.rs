@@ -358,21 +358,24 @@ pub struct Context<'a> {
     pub integrations: &'a crate::integrations::Integrations,
     /// The daemon's base environment: what a launch's environment starts from.
     pub base_env: &'a crate::launch::Env,
-    /// The user's trust in the workspace's settings files. No program runs for it.
+    /// The user's trust in the settings files of a place, for the very repository it was found with. No program of the
+    /// project runs for it.
     pub trust: &'a (
-            dyn Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
+            dyn Fn(
+        &crate::project::place::CheckoutPlace,
+    ) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
                 + Send
                 + Sync
         ),
-    /// The workers the daemon recorded for a source checkout: which items already have one.
-    pub workers: &'a (dyn Fn(&std::path::Path) -> Vec<crate::relations::WorkerRow> + Send + Sync),
-    /// What the user said to a subject of the workspace's project.
-    pub standing: &'a (dyn Fn(&CheckoutPlace, &Subject) -> Result<Standing, crate::state::StateError> + Send + Sync),
-    /// What a launch in the workspace follows, a repository's fnox files included, from the trust in its settings files as
-    /// it was read: for a session's own credential only, since fnox runs in the workspace to tell.
+    /// The workers the daemon recorded for a place's project: which items already have one.
+    pub workers: &'a (dyn Fn(&CheckoutPlace) -> Vec<crate::relations::WorkerRow> + Send + Sync),
+    /// What the user said to a subject of a place's project.
+    pub standing: &'a (dyn Fn(&CheckoutPlace, &Subject) -> Result<Standing, TrackerError> + Send + Sync),
+    /// What a launch in a place follows, a repository's fnox files included, from the trust in its settings files as it was
+    /// read: for a session's own credential only, since fnox runs there to tell.
     pub launch_trust: &'a (
             dyn Fn(
-        &crate::project::Workspace,
+        &CheckoutPlace,
         crate::trust::WorkspaceTrust,
     ) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
                 + Send
@@ -526,8 +529,8 @@ pub fn role_servers(
     context: &Context<'_>,
     workspace: &crate::project::place::CheckoutPlace,
 ) -> Result<Vec<String>, TrackerError> {
+    let trust = (context.trust)(workspace)?;
     let workspace = workspace.workspace();
-    let trust = (context.trust)(&workspace)?;
     let resolved = crate::config::resolve(
         &workspace,
         &context.config.paths,
@@ -565,17 +568,26 @@ async fn timed<T>(slot: &mut Option<std::time::Duration>, step: impl std::future
 /// A client for `access`, its credential read now.
 async fn connect(
     context: &Context<'_>,
-    workspace: &crate::project::Workspace,
+    place: &CheckoutPlace,
     lookups: &credential::Lookups,
     access: &Access,
     timings: &mut Timings,
 ) -> Result<http::Client, TrackerError> {
+    // What `access` was decided from, the remotes and the user's answers, was read by now.
+    confirmed(place)?;
     let secret = timed(
         &mut timings.credential,
-        credential::resolve(context, workspace, lookups, access),
+        credential::resolve(context, place, lookups, access),
     )
     .await?;
+    // It may have taken long.
+    confirmed(place)?;
     Ok(http::Client::new(access, secret)?)
+}
+
+/// Refuses when another repository is at `place` by now.
+fn confirmed(place: &CheckoutPlace) -> Result<(), TrackerError> {
+    Ok(place.confirm().map_err(crate::launch::LaunchError::from)?)
 }
 
 /// The tracker's board, when the forge's pull requests can be on it: on the same server. Another's board of the same owner
@@ -659,7 +671,7 @@ pub struct Proposals {
 /// The settings of `place`'s project, and the MCP servers of them that count.
 fn settings(context: &Context<'_>, place: &CheckoutPlace) -> Result<(Resolved, bool), TrackerError> {
     let workspace = place.workspace();
-    let trust = (context.trust)(&workspace)?;
+    let trust = (context.trust)(place)?;
     let resolved = crate::config::resolve(
         &workspace,
         &context.config.paths,
@@ -741,16 +753,16 @@ pub fn connectable(context: &Context<'_>, source: &CheckoutPlace) -> Result<Conn
 }
 
 async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timings) -> Result<Target, TrackerError> {
-    let (workspace, trust, resolved) = timed(&mut timings.config, async {
+    let (trust, resolved) = timed(&mut timings.config, async {
+        let trust = (context.trust)(place)?;
         let workspace = place.workspace();
-        let trust = (context.trust)(&workspace)?;
         let resolved = crate::config::resolve(
             &workspace,
             &context.config.paths,
             crate::config::SessionRuntime::Host,
             &trust.filter(),
         )?;
-        Ok::<_, TrackerError>((workspace, trust, resolved))
+        Ok::<_, TrackerError>((trust, resolved))
     })
     .await?;
     let configured = Configured::of(&resolved);
@@ -778,9 +790,9 @@ async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timi
         false => resolved.mcp_global?,
     };
     let (remotes, lookups) = (CloneRemotes::of(place), credential::Lookups::of(trust));
-    let agree = |service: Service| service.agree(|subject| Ok::<_, TrackerError>((context.standing)(place, subject)?));
+    let agree = |service: Service| service.agree(|subject| (context.standing)(place, subject));
     let workers = timed(&mut timings.workers, async {
-        Ok::<_, TrackerError>(crate::project::worker_items(&(context.workers)(workspace.source())))
+        Ok::<_, TrackerError>(crate::project::worker_items(&(context.workers)(place)))
     })
     .await?;
     let mut active: Vec<TrackerItemId> = workers.iter().filter_map(|w| w.item_id.parse().ok()).collect();
@@ -804,7 +816,7 @@ async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timi
                         (Access::Linear { variable }, FirstPrompt::of(&workflows, true))
                     }
                 };
-                let client = connect(context, &workspace, &lookups, &access, timings).await?;
+                let client = connect(context, place, &lookups, &access, timings).await?;
                 Ok(Connection {
                     prompt,
                     tracker,
@@ -823,7 +835,7 @@ async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timi
                 let prompt = FirstPrompt::of(&workflows, agreed.host().is_github_com());
                 let repository = agreed.repository().clone();
                 let access = Access::GitHub(agreed);
-                let client = connect(context, &workspace, &lookups, &access, timings).await?;
+                let client = connect(context, place, &lookups, &access, timings).await?;
                 Ok(ForgeConnection {
                     prompt,
                     repository,

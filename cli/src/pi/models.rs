@@ -755,6 +755,7 @@ mod tests {
         };
         let launch = oneoff::Launch::new(
             &crate::project::place::CheckoutPlace::at(&repo).unwrap(),
+            &crate::trust::WorkspaceTrust::nothing(),
             &crate::config::DaemonConfig::for_tests(),
             &crate::launch::Prepared::Host {
                 env: env.clone(),
@@ -763,7 +764,8 @@ mod tests {
                 fnox_files: Vec::new(),
             },
             &Default::default(),
-        );
+        )
+        .unwrap();
         let tokens = std::sync::Arc::new(crate::agent::Tokens::default());
         let key = Key {
             package,

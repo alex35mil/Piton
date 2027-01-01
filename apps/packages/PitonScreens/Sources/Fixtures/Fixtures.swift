@@ -531,6 +531,41 @@ enum Fixtures {
         return data
     }()
 
+    /// Two projects that had one path: the earlier one's flagged and running threads, and the chat and thread of the one
+    /// that's there now.
+    static let sharedPath: FixtureData = {
+        var data = nothing
+        let of = { (id: Int64, fields: [String: JSON]) -> [String: JSON] in
+            let place: [String: JSON] = [
+                "kind": "thread", "workspace": .string(project), "checkout": ["kind": "source"],
+                "project": ["id": .integer(id), "name": "app", "path": .string(project)],
+            ]
+            return fields.merging(place) { $1 }
+        }
+        let flag: JSON = [
+            "key": "on_hold", "note": "after the review",
+            "kind": ["name": "On Hold", "color": "gray", "priority": "low"], "at": 1,
+        ]
+        data.sessions = [
+            "type": "sessions", "drafts": [], "draft_revision": 0, "groups": [],
+            "chats": [
+                [
+                    "chat": 2, "name": "app's agent", "favorite": false, "message_at": ago(minutes: 5),
+                    "scope": [
+                        "kind": "project", "project": ["id": 2, "name": "app", "path": .string(project)],
+                    ],
+                    "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
+                ]
+            ],
+            "sessions": [
+                session(60, "Talk through the release", minutes: 90, of(1, ["state": "stopped", "flag": flag])),
+                session(61, "Where the cache is kept", minutes: 60, of(1, live(.working))),
+                session(62, "First look around", minutes: 4, of(2, live(.idle))),
+            ],
+        ]
+        return data
+    }()
+
     /// Many projects, for what narrows the list: `app` with an Epic over sessions, a flagged and a blocked one, and a draft;
     /// eleven others with one or two sessions. The Assistant is unread and waits for the user.
     static let projects: FixtureData = {

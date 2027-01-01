@@ -5,7 +5,6 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Stdio,
 };
 
 use super::{
@@ -308,15 +307,10 @@ impl Ssh {
 
     /// What `ssh -G` says with `options` and `args`.
     fn said(&self, options: &[String], args: &[String], reading: &Reading<'_>) -> Result<String, String> {
-        let out = crate::processes::command(&self.program)
-            .args(options)
-            .arg("-G")
-            .args(args)
-            .env_clear()
-            .envs(reading.env)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("can't run ssh: {}", explain(&e)))?;
+        let mut command = crate::processes::command(&self.program);
+        command.args(options).arg("-G").args(args).env_clear().envs(reading.env);
+        let out =
+            crate::processes::output::output(&mut command).map_err(|e| format!("can't run ssh: {}", explain(&e)))?;
         match out.status.success() {
             true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
             // It may quote a line of the settings, which the user knows.

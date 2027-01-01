@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Daemon, places::checkout_place, route::RouteError};
+use super::{Daemon, route::RouteError};
 use crate::{
     launch::SessionRuntime,
     project::{Relation, place::CheckoutPlace},
@@ -296,7 +296,7 @@ impl Daemon {
                 checkout,
                 runtime,
                 ..
-            } => Ok((checkout_place(&project, &checkout)?, runtime)),
+            } => Ok((self.checkout_place(&project, &checkout)?, runtime)),
             DraftTarget::Session { .. } => Err(RouteError::WrongState {
                 state: "draft",
                 message: "a session's models and commands are its own: list them by session".into(),

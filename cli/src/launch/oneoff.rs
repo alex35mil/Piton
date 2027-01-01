@@ -6,13 +6,16 @@
 //! a session's gate is. Its time limit counts from the program's start: fnox reading its secrets before has limits of its
 //! own (`fnox_daemon`).
 
-use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{process::Stdio, sync::Arc, time::Duration};
 
 use tokio::{io::AsyncWriteExt, process::Command};
 
 use super::{
-    Env, LaunchError, Prepared, SessionRuntime, fnox,
+    Env, LaunchError, Prepared, SessionRuntime,
+    basis::Basis,
+    fnox,
     fnox_daemon::{Attempt, Reading},
+    folder_check::FolderCheck,
     sandbox,
 };
 use crate::{
@@ -25,11 +28,10 @@ use crate::{
 
 /// A prepared launch, ready for one-off runs in its workspace.
 pub struct Launch {
-    /// What it was prepared for, looked at again right before each program starts.
-    place: CheckoutPlace,
+    /// What it was prepared from, looked at again right before each program starts.
+    basis: Arc<Basis>,
     runtime: SessionRuntime,
     env: Env,
-    proxy: Option<fnox::Proxy>,
     /// The sandbox, for a sandboxed launch.
     policy: Option<sandbox::Policy>,
     /// pi's trusted hosts, for a filtered network's gate.
@@ -65,18 +67,19 @@ impl Launch {
     /// is.
     pub fn new(
         place: &CheckoutPlace,
+        trust: &crate::trust::WorkspaceTrust,
         config: &DaemonConfig,
         prepared: &Prepared,
         mcp: &crate::config::McpHosts,
-    ) -> Self {
+    ) -> Result<Self, LaunchError> {
         let state_dir = config.state_dir();
-        let place = place.clone();
-        match prepared {
+        let folder = FolderCheck::of(place, trust, &config.paths.home)?;
+        let basis = |proxy: Option<fnox::Proxy>| Basis::of(place, trust, folder, proxy);
+        Ok(match prepared {
             Prepared::Host { env, proxy, .. } => Self {
-                place,
+                basis: basis(proxy.as_deref().cloned()),
                 runtime: SessionRuntime::Host,
                 env: env.clone(),
-                proxy: proxy.as_deref().cloned(),
                 policy: None,
                 catalog: None,
                 state_dir,
@@ -108,16 +111,15 @@ impl Launch {
                     sandbox::Network::Open { .. } | sandbox::Network::Direct { .. } => None,
                 };
                 Self {
-                    place,
+                    basis: basis(proxy.clone()),
                     runtime: SessionRuntime::Sandbox,
                     env: env.clone(),
-                    proxy: proxy.clone(),
                     policy: Some(resolution.policy.clone()),
                     catalog,
                     state_dir,
                 }
             }
-        }
+        })
     }
 
     /// The program's environment in this launch: what a session's pi gets.
@@ -125,24 +127,19 @@ impl Launch {
         &self.env
     }
 
-    /// Runs `argv` in `cwd`, writing `stdin` to it, and waits up to `timeout` once it started. Everything it started is
+    /// Runs `argv` in its workspace, writing `stdin` to it, and waits up to `timeout` once it started. Everything it started is
     /// stopped when the wait ends.
     pub async fn run(
         &self,
         tokens: &Arc<Tokens>,
         argv: Vec<String>,
-        cwd: &Path,
         stdin: &str,
         timeout: Duration,
     ) -> Result<Output, RunError> {
         // Without fnox, nothing is read and no attempt stalls.
-        let daemon = self
-            .proxy
-            .as_ref()
-            .map(|proxy| proxy.daemon.clone())
-            .unwrap_or_default();
+        let daemon = self.basis.proxy().map(|proxy| proxy.daemon.clone()).unwrap_or_default();
         daemon
-            .read(|reading| self.attempt(tokens, argv.clone(), cwd, stdin, timeout, reading))
+            .read(|reading| self.attempt(tokens, argv.clone(), stdin, timeout, reading))
             .await
     }
 
@@ -151,7 +148,6 @@ impl Launch {
         &self,
         tokens: &Arc<Tokens>,
         argv: Vec<String>,
-        cwd: &Path,
         stdin: &str,
         timeout: Duration,
         reading: Reading,
@@ -159,12 +155,14 @@ impl Launch {
         let helper = super::helper()?;
         let mut extra = Env::new();
         // Behind fnox, the helper reports fnox's proxy with a one-time token, for the gate's route.
-        let mut token = match &self.proxy {
+        let mut token = match self.basis.proxy() {
             Some(_) => {
-                let token = tokens.issue_run().map_err(|source| LaunchError::Spawn {
-                    program: "run token".into(),
-                    source,
-                })?;
+                let token = tokens
+                    .issue_run(self.basis.clone())
+                    .map_err(|source| LaunchError::Spawn {
+                        program: "run token".into(),
+                        source,
+                    })?;
                 extra.insert(crate::agent::LAUNCH_TOKEN_ENV.into(), token.token.clone());
                 Some(token)
             }
@@ -188,12 +186,11 @@ impl Launch {
             })?;
             extra.insert(sandbox::POLICY_ENV.into(), encoded);
         }
-        let behind = self.proxy.as_ref().map(|proxy| (proxy, reading));
-        let process = super::process(self.runtime, argv, &env, cwd, behind, extra, &helper)?;
+        let behind = self.basis.proxy().map(|proxy| (proxy, reading));
+        let process = super::process(self.runtime, argv, &env, behind, extra, &helper, self.basis.folder())?;
         let mut command = Command::from(crate::processes::command(&process.program));
         command
             .args(&process.args)
-            .current_dir(&process.folder)
             .env_clear()
             .envs(&process.env)
             .stdin(Stdio::piped())
@@ -201,19 +198,14 @@ impl Launch {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         // Another run, a provider's lookup, or fnox may have taken a while since it was prepared.
-        self.place.confirm().map_err(LaunchError::from)?;
-        let mut child = crate::processes::own_session(&mut command)
-            .spawn()
-            .map_err(|source| LaunchError::Spawn {
-                program: process.program.clone(),
-                source,
-            })?;
+        let fresh = self.basis.look().await?;
+        let mut child = fresh.start(crate::processes::own_session(&mut command), &process.folder)?;
         if let (Some(token), Some(pid)) = (&token, child.id()) {
             token.started(pid as i32);
         }
         // Everything it started goes with the run, however it ends: on its timeout, or when the caller stops waiting (fnox
         // and pi under it, which `kill_on_drop` alone wouldn't reach).
-        let leader = match &self.proxy {
+        let leader = match self.basis.proxy() {
             Some(_) => Leader::Fnox,
             None => Leader::Command,
         };
@@ -230,6 +222,10 @@ impl Launch {
                 program: process.program.clone(),
                 source,
             })?;
+            // Its helper ends without starting it once what it was decided from changed.
+            if !out.status.success() {
+                self.basis.may_start()?;
+            }
             Ok(Attempt::Done(Output {
                 status: out.status,
                 stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -240,7 +236,7 @@ impl Launch {
         tokio::pin!(finished);
         // Behind fnox, the helper reports once fnox read the secrets and starts it: with fnox's proxy, which the gate
         // waits for.
-        if let (Some(token), Some(proxy)) = (&mut token, &self.proxy) {
+        if let (Some(token), Some(proxy)) = (&mut token, self.basis.proxy()) {
             let upstream = tokio::select! {
                 out = &mut finished => return output(out),
                 reported = token.reported() => reported.flatten(),
@@ -276,7 +272,7 @@ impl Launch {
             }
             Box::pin(async move { verdict })
         });
-        let route = match &self.proxy {
+        let route = match self.basis.proxy() {
             Some(_) => None,
             None => Some(gate::Route::Direct),
         };
@@ -355,11 +351,19 @@ mod tests {
             proxy: None,
             fnox_files: Vec::new(),
         };
-        let launch = Launch::new(&place, &DaemonConfig::for_tests(), &prepared, &Default::default());
+        let trust = crate::trust::WorkspaceTrust::nothing();
+        let launch = Launch::new(
+            &place,
+            &trust,
+            &DaemonConfig::for_tests(),
+            &prepared,
+            &Default::default(),
+        )
+        .unwrap();
         let tokens = Arc::new(Tokens::default());
         let run = async || {
             let argv = vec!["/usr/bin/touch".to_string(), "ran".to_string()];
-            launch.run(&tokens, argv, &app, "", Duration::from_secs(20)).await
+            launch.run(&tokens, argv, "", Duration::from_secs(20)).await
         };
         run().await.unwrap();
         assert!(app.join("ran").exists(), "a real program, in its folder");

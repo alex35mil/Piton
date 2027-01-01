@@ -3,7 +3,7 @@
 
 use std::{io::Write, path::Path, process::Stdio};
 
-use super::{Bringing, Depot, Given, Tags, output, refspec};
+use super::{Bringing, Depot, Given, Tags, given, refspec};
 use crate::{
     launch::Env,
     project::{
@@ -223,7 +223,7 @@ impl Depot {
         let list = unlinked(&self.repository.with_file_name("input"), input).map_err(|e| e.to_string())?;
         let mut command = self.command(args, env);
         command.stdin(list).stdout(stdout);
-        output(command)
+        given(command)
     }
 }
 

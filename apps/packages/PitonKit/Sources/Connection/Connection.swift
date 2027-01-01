@@ -582,13 +582,9 @@ public actor Connection {
             try await send(.projectSessions(project: project, before: before, limit: limit)), as: ProjectHistory.self)
     }
 
-    /// Records the user's answer to a question `workspace` asked, for the grants they were shown; refused when the grants
-    /// changed since.
+    /// Records the user's answer to a question `workspace` asked; refused when the repository or its grants changed since.
     public func decideTrust(workspace: String, _ needed: TrustNeeded, _ decision: TrustDecision) async throws {
-        try await send(
-            .trustDecide(
-                workspace: workspace, about: needed.about, source: needed.source, decision: decision,
-                grants: needed.grants))
+        try await send(.trustDecide(workspace: workspace, needed, decision: decision))
     }
 
     /// Watches a session from a snapshot.

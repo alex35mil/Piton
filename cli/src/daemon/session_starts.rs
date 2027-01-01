@@ -26,6 +26,7 @@ use crate::{
         tables::sessions::{CapPool, DEFAULT_MAX_WORKING, SessionPermission, WorkingCap},
     },
     pi::models::{ModelChoice, ThinkingLevel},
+    project::place::CheckoutPlace,
     relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
     session::{self, ListedState, NewCheckout, SessionEntry, SessionKey, SessionStatus, Starter, gates::Gates, lock},
     tracker::Listing,
@@ -120,11 +121,14 @@ pub struct StartRequest {
 }
 
 /// An agent that may start sessions, with what its starts need: its project.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct StartingAgent {
     pub starter: Starter,
     /// Its project's source checkout: where everything it starts runs.
     pub project: PathBuf,
+    /// That source as it was found when the agent asked: a lookup or the user's answer may take long, and what it starts is
+    /// for no other repository.
+    pub place: CheckoutPlace,
 }
 
 /// A session counted against a cap: working now, or being created.
@@ -395,6 +399,7 @@ impl Daemon {
         match record.kind() {
             session::SessionKind::Thread | session::SessionKind::Session => Ok(StartingAgent {
                 starter: Starter::Session { session },
+                place: self.record_source(&record).map_err(RouteError::from)?,
                 project: record.project,
             }),
             session::SessionKind::Chat => {
@@ -405,6 +410,7 @@ impl Daemon {
                 };
                 Ok(StartingAgent {
                     starter: Starter::Chat { chat: chat.id },
+                    place: self.unshared_source(&project).map_err(RouteError::from)?,
                     project,
                 })
             }
@@ -440,7 +446,11 @@ impl Daemon {
                 (Planned::Prompt, text, title, defaults.checkout.clone())
             }
             StartWork::Item { item } => {
-                let FoundItem { item, prompt, start } = self.find_item(&project, &item).await?;
+                let FoundItem { item, prompt, start } = {
+                    let found = self.find_item(agent, &item).await;
+                    agent.place.confirm().map_err(RouteError::from)?;
+                    found?
+                };
                 let text = match request.instructions.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
                     Some(instructions) => format!("{prompt}{instructions}"),
                     None => prompt,
@@ -547,7 +557,8 @@ impl Daemon {
     /// The item `reference` names in `project`: the relations' record first (its first prompt from the recorded kind),
     /// or for a planned Task that has none yet, what its own server says), else the tracker's search, as the apps' tracker step
     /// finds it: the only search an agent's start makes.
-    async fn find_item(&self, project: &Path, reference: &str) -> Result<FoundItem, StartRefusal> {
+    async fn find_item(&self, agent: &StartingAgent, reference: &str) -> Result<FoundItem, StartRefusal> {
+        let project = agent.project.as_path();
         let not_found = |message: String| StartRefusal::ItemNotFound {
             reference: reference.to_string(),
             message,
@@ -559,9 +570,8 @@ impl Daemon {
         let recorded = lock(&self.state).workflow_entity_item(project, wanted);
         let known = match recorded {
             Ok(Some((item, Some(kind)))) => {
-                let place = self.project_source(project).map_err(|e| not_found(e.to_string()))?;
                 // One that can't be read loads them, and the session says what's wrong.
-                let workflows = crate::config::resolve_workflows(&place.workspace(), &self.config().paths)
+                let workflows = crate::config::resolve_workflows(&agent.place.workspace(), &self.config().paths)
                     .unwrap_or(crate::config::Workflows::On { merge_queue: true });
                 return Ok(FoundItem::recorded(item, kind, &workflows));
             }
@@ -578,11 +588,10 @@ impl Daemon {
                 return Err(not_found(format!("what Piton recorded of it can't be read: {e}")));
             }
         };
-        let place = self.project_source(project).map_err(|e| not_found(e.to_string()))?;
         // A reference alone is asked of every role, and could name another server's work: a known item is asked for as itself.
         let listing = match &known {
-            Some(item) => self.tracker_item(&place, item).await,
-            None => self.tracker_search(&place, wanted).await,
+            Some(item) => self.tracker_item(&agent.place, item).await,
+            None => self.tracker_search(&agent.place, wanted).await,
         };
         match listing {
             Ok(Listing::Ready { items, .. }) => {
@@ -610,12 +619,17 @@ impl Daemon {
         }
     }
 
-    /// Creates a planned start through the creation route, as the starter's. The cap is checked again first, under the
+    /// Creates `agent`'s planned start through the creation route, as the starter's. The cap is checked again first, under the
     /// start lock held until the session or chat exists: the user's answer may have taken a while, and parallel starts
     /// must not all pass one check. So is what a Task's item starts, by the relations' record alone: the tracker isn't
     /// asked again.
-    pub async fn make_start(self: &Arc<Self>, planned: PlannedStart) -> Result<Started, StartRefusal> {
+    pub async fn make_start(
+        self: &Arc<Self>,
+        agent: &StartingAgent,
+        planned: PlannedStart,
+    ) -> Result<Started, StartRefusal> {
         let _creating = self.session_starts.creating.lock().await;
+        agent.place.confirm().map_err(RouteError::from)?;
         self.check_cap(&planned.project)?;
         let caller = Caller::Agent {
             starter: planned.starter,
@@ -628,7 +642,7 @@ impl Daemon {
                 let models = planned.settings.chat_models(&planned.choice);
                 let chat = self
                     .start_parent(
-                        &planned.project,
+                        agent,
                         parent,
                         planned.text,
                         planned.choice,
@@ -651,7 +665,7 @@ impl Daemon {
             }
             Planned::Task { item } => {
                 self.create_start(
-                    planned.project,
+                    agent,
                     planned.checkout,
                     Some(item),
                     planned.choice,
@@ -664,7 +678,7 @@ impl Daemon {
             }
             Planned::Prompt => {
                 self.create_start(
-                    planned.project,
+                    agent,
                     planned.checkout,
                     None,
                     planned.choice,
@@ -681,7 +695,7 @@ impl Daemon {
     #[allow(clippy::too_many_arguments)]
     async fn create_start(
         self: &Arc<Self>,
-        project: PathBuf,
+        agent: &StartingAgent,
         checkout: NewCheckout,
         item: Option<TrackerItem>,
         choice: ModelChoice,
@@ -690,9 +704,9 @@ impl Daemon {
         title: Option<String>,
         caller: Caller,
     ) -> Result<Started, StartRefusal> {
-        let runtime = self.session_defaults(&project)?.runtime;
+        let runtime = self.session_defaults(&agent.project)?.runtime;
         let target = TargetRequest::NewSession {
-            project,
+            project: agent.project.clone(),
             checkout: Some(checkout),
             runtime: Some(runtime),
             item,
@@ -708,6 +722,7 @@ impl Daemon {
                     title,
                 },
                 caller,
+                Some(&agent.place),
             )
             .await?;
         Ok(match created {
@@ -722,7 +737,7 @@ impl Daemon {
     #[allow(clippy::too_many_arguments)]
     async fn start_parent(
         self: &Arc<Self>,
-        project: &Path,
+        agent: &StartingAgent,
         parent: ParentItem,
         text: String,
         choice: ModelChoice,
@@ -730,6 +745,7 @@ impl Daemon {
         gates: session::gates::Gates,
         by: session::StartedBy,
     ) -> Result<ChatId, StartRefusal> {
+        let project = agent.project.as_path();
         let unused = match self.parent_chat(project, &parent.item) {
             Ok(chat) => !chat.is_some_and(|chat| chat.used()),
             Err(_) => false,
@@ -738,6 +754,7 @@ impl Daemon {
         let chat = self
             .start_in_parent_chat(
                 project,
+                &agent.place,
                 parent,
                 session::message_text::MessageText::read(&text),
                 None,
@@ -757,8 +774,9 @@ impl Daemon {
 
     /// The project's configuration under the user's trust.
     pub(super) fn project_config(&self, project: &Path) -> Result<crate::config::Resolved, String> {
-        let workspace = self.project_source(project).map_err(|e| e.to_string())?.workspace();
-        let trust = self.trust_state(&workspace).map_err(|e| e.to_string())?;
+        let place = self.project_source(project).map_err(|e| e.to_string())?;
+        let workspace = place.workspace();
+        let trust = self.place_trust(&place).map_err(|e| e.to_string())?;
         crate::config::resolve(
             &workspace,
             &self.config().paths,

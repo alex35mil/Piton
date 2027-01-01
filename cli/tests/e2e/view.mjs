@@ -884,6 +884,7 @@ const tests = {
         writeFileSync(join(repo, ".piton/config.toml"), '[sandbox]\npresets = ["rust"]\n[tools.permissions]\ndeny = ["bash(rm *)"]\n');
         const c = viewClient(ctx, "mac");
         const open = () => c.req("project.open", { project: repo });
+        const answer = ({ needed }) => ({ workspace: repo, about: needed.about, source: repo, decision: "trusted", repository: needed.repository, grants: needed.grants });
         const asked = await open();
         assert.equal(asked.state, "trust_needed", "asked before anything else");
         assert.deepEqual(asked.needed.grants, ['sandbox.presets "rust"']);
@@ -893,11 +894,11 @@ const tests = {
         assert.ok(early.trust_needed && !early.session, "no session before the decision");
         // The grants changed after they were shown: refused, so the user never trusts what they didn't see.
         writeFileSync(join(repo, ".piton/config.toml"), '[sandbox]\npresets = ["rust", "node"]\n');
-        const stale = await c.reqRaw("trust.decide", { workspace: repo, about: "repository", source: repo, decision: "trusted", grants: asked.needed.grants });
+        const stale = await c.reqRaw("trust.decide", answer(asked));
         assert.equal(stale.ok, false);
-        assert.match(stale.error, /changed since they were shown/);
+        assert.match(stale.error, /changed since you were asked/);
         const again = await open();
-        const { trust } = await c.req("trust.decide", { workspace: repo, about: "repository", source: repo, decision: "trusted", grants: again.needed.grants });
+        const { trust } = await c.req("trust.decide", answer(again));
         assert.equal(trust.state, "trusted");
         const opened = await open();
         assert.equal(opened.state, "ready", "open once decided");

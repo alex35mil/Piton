@@ -47,7 +47,9 @@ CREATE TABLE project_folders (
     path TEXT,                                               -- NULL until it's created
     base TEXT,                                               -- a clone's base branch; NULL: Piton has no record of making it
     item TEXT,                                               -- what a clone is for: a tracker item's stable ID, until items are rows
-    mark TEXT,                                               -- a source's newest `HEAD` log entry at its last launch, hashed: tells it from other repositories once it's moved
+    repository TEXT,                                         -- which one it is (`project::repository::RepositoryId`): a source's, once Piton looked, and that of a clone it made
+    mark TEXT,                                               -- the newest `HEAD` log entry of a source when Piton last looked, hashed: tells it from what's copied into it, and once it's moved
+    first_commits TEXT,                                      -- those a source's history begins with, separated by spaces: tells another project's repository from another clone of this one
     state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
     created_at INTEGER NOT NULL,
     deleted_at INTEGER,
@@ -327,13 +329,53 @@ CREATE TABLE sync_conflicts (
 ) STRICT;
 CREATE UNIQUE INDEX one_open_conflict ON sync_conflicts (remote_item, field) WHERE settled_at IS NULL;
 
--- The user's trust decisions, per source checkout: the answer, the grants it was given for (JSON), and when (RFC 3339).
+-- The user's trust decisions (`trust.rs`), one per project: the answer, the grants it was given for (JSON), and when.
 CREATE TABLE trust (
-    source TEXT PRIMARY KEY,
+    folder INTEGER PRIMARY KEY REFERENCES project_folders (id), -- the repository it was given for: it holds for no other
+    project INTEGER UNIQUE REFERENCES projects (id) ON DELETE CASCADE, -- NULL: the Assistant's own folder
     decision TEXT NOT NULL CHECK (decision IN ('trusted', 'declined')),
     grants TEXT NOT NULL,
-    decided_at TEXT NOT NULL
-);
+    decided_at INTEGER NOT NULL,
+    FOREIGN KEY (folder, project) REFERENCES project_folders (id, project)
+) STRICT;
+
+-- The settings of folders above projects the user was asked about, and the answer. A folder's come from repositories, which
+-- can change: each set of them is a row, and an answer holds for no other.
+CREATE TABLE folder_trust (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
+    settings TEXT NOT NULL,                                  -- where they came from: JSON `project::repository::KeptSettings`
+    decision TEXT CHECK (decision IN ('trusted', 'declined')), -- NULL: asked, not answered
+    grants TEXT,
+    decided_at INTEGER,
+    CHECK ((decision IS NULL) = (grants IS NULL)),
+    CHECK ((decision IS NULL) = (decided_at IS NULL))
+) STRICT;
+CREATE INDEX folder_trust_path ON folder_trust (path);
+
+-- The user's answers for fnox files in a repository: for the project's repository, and the files' contents
+-- (`launch::fnox_files::Contents`). Changed ones are another question, with a row of its own.
+CREATE TABLE fnox_trust (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder INTEGER NOT NULL REFERENCES project_folders (id) ON DELETE CASCADE,
+    contents TEXT NOT NULL,
+    decision TEXT CHECK (decision IN ('trusted', 'declined')), -- NULL: asked, not answered
+    grants TEXT,
+    decided_at INTEGER,
+    UNIQUE (folder, contents),
+    CHECK ((decision IS NULL) = (grants IS NULL)),
+    CHECK ((decision IS NULL) = (decided_at IS NULL))
+) STRICT;
+
+-- Projects' local files that were seen in Git, by path. It only restricts, so it holds whatever repository is there.
+CREATE TABLE local_file_sightings (path TEXT PRIMARY KEY, seen_at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+
+-- The exception: the user said the file is theirs, for the repository that was there.
+CREATE TABLE local_file_claims (
+    path TEXT PRIMARY KEY,
+    repository TEXT NOT NULL,                                -- JSON `project::repository::Kept`
+    claimed_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
 
 -- What the user said to what a project's files propose (`agreements.rs`): another server for its token, or another way for
 -- work to land. `subject` is everything the question showed: JSON `agreements::Subject`. No login or token is in it.

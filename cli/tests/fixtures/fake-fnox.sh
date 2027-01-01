@@ -74,6 +74,12 @@ case "$1 $2" in
     hang_while fake-fnox-stuck
     echo "clear $*" >> "$FAKE_FNOX_DIR/fake-fnox-cleared"
     ;;
+"--if-missing error")
+    echo "$reading" >> "$FAKE_FNOX_DIR/fake-fnox-gets"
+    pwd >> "$FAKE_FNOX_DIR/fake-fnox-got-in"
+    hang_while fake-fnox-get
+    echo secret
+    ;;
 "daemon serve")
     hang_while fake-fnox-starts-daemon
     ;;

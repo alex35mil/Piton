@@ -8,7 +8,12 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{StateError, db::State, projects::SessionFolder, sqlite};
+use super::{
+    StateError,
+    db::State,
+    projects::{FoundSource, SessionFolder},
+    sqlite,
+};
 use crate::{
     chat::ChatId,
     launch::SessionRuntime,
@@ -139,9 +144,14 @@ impl State {
     /// Saves `record`, replacing the one with its key. It keeps the folder it was saved with, so a session whose worker was
     /// deleted still names it.
     pub fn put_session(&self, record: &Record) -> Result<(), StateError> {
+        self.put_session_from(record, None)
+    }
+
+    /// [`State::put_session`], a new one's in the project of `from`, the source it was asked for.
+    pub(super) fn put_session_from(&self, record: &Record, from: Option<FoundSource>) -> Result<(), StateError> {
         self.whole(|| {
             let kept = self.session_folder(record.key)?;
-            let folder = self.folder_of(record, kept)?;
+            let folder = self.folder_of(record, kept, from)?;
             let (state, detail) = self.stored_state(&record.placement)?;
             let chat = match record.owner {
                 Owner::Standalone => None,
@@ -220,11 +230,14 @@ impl State {
         self.sql(keys)
     }
 
-    /// Session `key` launches in `source`'s clone just found at `path`: it's the session's folder from now on, also when the
-    /// one it had was removed without Piton and this one was made in its place.
-    pub fn session_in_clone(&self, key: SessionKey, source: &Path, path: &Path) -> Result<(), StateError> {
+    /// Session `key` launches in its project's clone just found at `path`: it's the session's folder from now on, also when the
+    /// one it had was removed without Piton and this one was made in its place. Whoever has its source's path by now.
+    pub fn session_in_clone(&self, key: SessionKey, path: &Path) -> Result<(), StateError> {
         self.whole(|| {
-            let folder = self.clone_folder(source, path)?;
+            let project = self
+                .session_project(key)?
+                .ok_or_else(|| self.corrupt(format!("session {key} has no project")))?;
+            let folder = self.clone_of(project, path)?;
             let moved = self.conn().execute(
                 "UPDATE sessions SET folder = ?2 WHERE id = ?1 AND folder <> ?2",
                 params![key as i64, folder.0 as i64],
@@ -541,7 +554,10 @@ pub fn check_draft(text: &str) -> Result<(), DraftTooLarge> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::{project::Base, relations::TrackerItem};
+    use crate::{
+        project::{Base, repository::Repository},
+        relations::TrackerItem,
+    };
 
     fn open(dir: &tempfile::TempDir) -> State {
         State::open(&dir.path().join("piton.db")).unwrap()
@@ -863,7 +879,9 @@ pub(super) mod tests {
                 item_id: Some(item.into()),
                 base: Base::Recorded { branch: "main".into() },
             };
-            let clone = state.worker_made(&worker, key).unwrap().0 as i64;
+            let project = state.project_at(&worker.source).unwrap().unwrap().id;
+            let repository = Repository::imagined(&worker.path, key);
+            let clone = state.worker_made(project, &worker, &repository, key).unwrap().0 as i64;
             state.put_session(&placed(key, active())).unwrap();
             assert_eq!((folder(&state, key), planned(&state)), (clone, vec![]));
             state.worker_deleted(path, key).unwrap();
@@ -923,7 +941,9 @@ pub(super) mod tests {
                 item_id: None,
                 base: Base::Recorded { branch: "main".into() },
             };
-            state.worker_made(&worker, at).unwrap()
+            let project = state.project_at(source).unwrap().unwrap().id;
+            let clone = Repository::imagined(path, at);
+            state.worker_made(project, &worker, &clone, at).unwrap()
         };
         let active = |key| {
             let file = PathBuf::from(format!("/s/{key}.jsonl"));
@@ -944,7 +964,7 @@ pub(super) mod tests {
             state.put_session(&active(key)).unwrap();
         }
         assert_eq!((folder(1), folder(2)), (first, first), "neither ran there");
-        state.session_in_clone(1, source, path).unwrap();
+        state.session_in_clone(1, path).unwrap();
         state.put_session(&active(1)).unwrap();
         assert_eq!((folder(1), folder(2)), (second, first));
         let archived = WorkerPlacement::Archived {
@@ -996,6 +1016,8 @@ pub(super) mod tests {
                 needed: Box::new(TrustNeeded {
                     about: crate::config::TrustSubject::Repository,
                     source: "/p/app".into(),
+                    repository: 7,
+                    asked: crate::trust::Asked::AnotherRepository,
                     grants: Default::default(),
                     resources: Resources {
                         pi: vec![".pi/extensions".into()],
@@ -1041,6 +1063,44 @@ pub(super) mod tests {
         assert_eq!(open(&dir).sessions().unwrap(), saved);
     }
 
+    /// What a session was asked for decides whose it is, not what has the path by the time it's saved.
+    #[test]
+    fn a_new_session_is_the_projects_it_was_asked_for() {
+        use crate::project::repository::Repository;
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let stopped = Placement::Source {
+            lifecycle: Lifecycle::Stopped {
+                file: "/s/a.jsonl".into(),
+            },
+        };
+        let source = record(1, stopped.clone()).project;
+        let commits = |of: &str| crate::project::repository::FirstCommits::parse(of);
+        let found = |inode, of: &str| {
+            let repository = Repository::imagined(&source, inode);
+            state.record_source(&repository, commits(of).as_ref()).unwrap()
+        };
+        let asked = found(10, "mine");
+        let by_now = found(20, "theirs");
+        assert_ne!(asked.project, by_now.project);
+        let waiting = Placement::Worker {
+            worker: WorkerPlacement::Pending {
+                status: PendingWorkerStatus::Creating { step: Step::Title },
+                choice: Default::default(),
+            },
+        };
+        for (key, placement) in [(1, stopped), (2, waiting)] {
+            state.create_session(&record(key, placement), None, asked).unwrap();
+            assert_eq!(state.session_project(key).unwrap(), asked.project, "session {key}");
+        }
+        let listed = state.session_projects().unwrap();
+        assert_eq!(listed.len(), 2);
+        for (key, project) in listed {
+            assert_eq!(Some(project.id), asked.project, "session {key} in the list");
+            assert_eq!(state.project(project.id).unwrap(), Some(project));
+        }
+    }
+
     #[test]
     fn a_deleted_sessions_number_is_never_given_again() {
         let dir = tempfile::tempdir().unwrap();
@@ -1067,7 +1127,17 @@ pub(super) mod tests {
             let lifecycle = Lifecycle::Stopped { file: file.into() };
             record(1, Placement::Source { lifecycle })
         };
-        state.create_session(&on("/s/a.jsonl"), None).unwrap();
+        let source = record(
+            1,
+            Placement::Source {
+                lifecycle: Lifecycle::Stopped { file: "/s".into() },
+            },
+        )
+        .project;
+        let from = state
+            .source_found(&crate::project::repository::Repository::imagined(&source, 7))
+            .unwrap();
+        state.create_session(&on("/s/a.jsonl"), None, from).unwrap();
         let rows = || -> Vec<i64> {
             ["sessions", "conversations", "session_tracker_items", "project_folders"]
                 .iter()

@@ -270,10 +270,13 @@ enum TrustAction {
         /// The fnox files in a Git repository that fnox loads there: where your secrets go, and what fnox runs.
         #[usage(long)]
         fnox: bool,
-        /// The grants you were shown, as a JSON list (`trust status --json`'s `grants`): refused when they changed
-        /// since. Default: the grants as they are now.
+        /// The grants you were shown, as a JSON list (`trust status --json`'s `grants`), with `--repository`: refused
+        /// when either changed since. Default: what's there now.
         #[usage(long)]
         grants: Option<String>,
+        /// The repository you were shown (`trust status --json`'s `repository`).
+        #[usage(long)]
+        repository: Option<u64>,
     },
     /// Don't trust it: its restrictions still apply, its grants don't, and pi loads none of its project files.
     Deny {
@@ -286,6 +289,8 @@ enum TrustAction {
         fnox: bool,
         #[usage(long)]
         grants: Option<String>,
+        #[usage(long)]
+        repository: Option<u64>,
     },
     /// Forget the decision: the next launch asks again.
     Reset {

@@ -124,79 +124,22 @@ impl State {
         Ok(())
     }
 
+    /// How often what's recorded about trust (`trust.rs`) was written since the database was opened, a write that failed
+    /// left out: what the session list shows of the settings is worked out again after a change.
+    pub fn trust_changes(&self) -> u64 {
+        self.trust_changes.get()
+    }
+
+    pub(super) fn trust_changed(&self) {
+        self.trust_changes.set(self.trust_changes.get() + 1);
+    }
+
     /// This host's identity: stable for the database's life, carried over by export and import, so clients see a
     /// replacement Mac as the same host.
     pub fn host_id(&self) -> Result<String, StateError> {
         self.conn
             .query_row("SELECT host_id FROM host WHERE id = 1", [], |row| row.get(0))
             .map_err(|source| sqlite(&self.path, source))
-    }
-
-    /// What's recorded for `key`; `None` when there's nothing.
-    pub fn trust(&self, key: TrustKey<'_>) -> Result<Option<TrustRecord>, StateError> {
-        read_trust(&self.conn, &self.path, key)
-    }
-
-    /// How often what's recorded about trust was written since the database was opened, a write that failed left out: what the session list shows of the
-    /// settings is worked out again after a change.
-    pub fn trust_changes(&self) -> u64 {
-        self.trust_changes.get()
-    }
-
-    fn trust_changed(&self) {
-        self.trust_changes.set(self.trust_changes.get() + 1);
-    }
-
-    /// Records what's known for `key`, replacing anything earlier.
-    pub fn set_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
-        self.write_trust(key, record)?;
-        self.trust_changed();
-        Ok(())
-    }
-
-    /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
-    pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
-        let removed = self.delete_trust(key)?;
-        self.trust_changed();
-        Ok(removed)
-    }
-
-    fn write_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
-        let grants = serde_json::to_string(&record.grants).map_err(|e| StateError::Encoding {
-            path: self.path.clone(),
-            reason: e.to_string(),
-        })?;
-        self.conn
-            .execute(
-                "INSERT INTO trust (source, decision, grants, decided_at) VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT (source) DO UPDATE SET decision = ?2, grants = ?3, decided_at = ?4",
-                params![key.source(), record.decision.name(), grants, record.decided_at],
-            )
-            .map_err(|source| sqlite(&self.path, source))?;
-        Ok(())
-    }
-
-    fn delete_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
-        self.conn
-            .execute("DELETE FROM trust WHERE source = ?1", params![key.source()])
-            .map(|n| n > 0)
-            .map_err(|source| sqlite(&self.path, source))
-    }
-
-    /// Records each of `records`, or forgets the key of one that's `None`: all of them, or none when one fails.
-    pub fn replace_trust(&self, records: &[(TrustKey<'_>, Option<TrustRecord>)]) -> Result<(), StateError> {
-        let failed = |source| sqlite(&self.path, source);
-        // Dropped without a commit, it's rolled back.
-        let tx = self.conn.unchecked_transaction().map_err(failed)?;
-        for (key, record) in records {
-            match record {
-                Some(record) => self.write_trust(*key, record)?,
-                None => self.delete_trust(*key).map(drop)?,
-            }
-        }
-        tx.commit().map_err(failed)?;
-        self.trust_changed();
-        Ok(())
     }
 
     /// The tables with rows besides this host's identity: state an import over this database would lose.
@@ -237,86 +180,6 @@ impl State {
         }
         Ok(with_rows)
     }
-}
-
-/// What a row of `trust` is about. Each kind has its own form of `source`, so no two share a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrustKey<'a> {
-    /// The user's answer for a source checkout: its path.
-    Repository(&'a Path),
-    /// The user's answer for the settings of a folder above projects.
-    Folder(&'a Path),
-    /// No answer: a project's local file was seen in its repository. Kept as declined, with no grants.
-    CameWithGit(&'a Path),
-    /// The user's answer for the fnox files of a repository in a project, while they hold these contents.
-    Fnox { project: &'a Path, contents: &'a str },
-}
-
-impl TrustKey<'_> {
-    /// A path is absolute, so a prefixed one is never a repository's.
-    fn source(self) -> String {
-        match self {
-            TrustKey::Repository(source) => source.to_string_lossy().into_owned(),
-            TrustKey::Folder(folder) => format!("folder:{}", folder.display()),
-            TrustKey::CameWithGit(file) => format!("git:{}", file.display()),
-            TrustKey::Fnox { project, contents } => format!("fnox:{contents}:{}", project.display()),
-        }
-    }
-}
-
-/// What the user decided about a repository's grants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Decision {
-    Trusted,
-    Declined,
-}
-
-impl Decision {
-    fn name(self) -> &'static str {
-        match self {
-            Decision::Trusted => "trusted",
-            Decision::Declined => "declined",
-        }
-    }
-}
-
-/// One recorded decision: the answer, the grants the user was shown when giving it, and when (RFC 3339, UTC).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrustRecord {
-    pub decision: Decision,
-    pub grants: crate::config::Grants,
-    pub decided_at: String,
-}
-
-/// What's recorded for `key` in an open database (also used read-only, outside the daemon).
-pub(super) fn read_trust(conn: &Connection, path: &Path, key: TrustKey<'_>) -> Result<Option<TrustRecord>, StateError> {
-    use rusqlite::OptionalExtension;
-    let row: Option<(String, String, String)> = conn
-        .query_row(
-            "SELECT decision, grants, decided_at FROM trust WHERE source = ?1",
-            params![key.source()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(|e| sqlite(path, e))?;
-    let Some((decision, grants, decided_at)) = row else {
-        return Ok(None);
-    };
-    let corrupt = |reason: String| StateError::Encoding {
-        path: path.to_path_buf(),
-        reason,
-    };
-    let decision = match decision.as_str() {
-        "trusted" => Decision::Trusted,
-        "declined" => Decision::Declined,
-        other => return Err(corrupt(format!("trust decision {other:?}"))),
-    };
-    let grants = serde_json::from_str(&grants).map_err(|e| corrupt(format!("trusted grants: {e}")))?;
-    Ok(Some(TrustRecord {
-        decision,
-        grants,
-        decided_at,
-    }))
 }
 
 /// The copy of schema version `version` kept before migrating past it.
@@ -370,94 +233,6 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         // A new database has nothing to back up.
         assert!(!backup_path(&path, 0).exists());
-    }
-
-    /// A write that fails changes nothing, so nothing is worked out again for it.
-    #[test]
-    fn only_writes_of_trust_that_worked_count() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = State::open(&db(&dir)).unwrap();
-        let key = TrustKey::CameWithGit(Path::new("/Users/a/repo/.piton/config.local.toml"));
-        let record = crate::trust::sighting();
-        assert_eq!(state.trust_changes(), 0);
-        state.set_trust(key, &record).unwrap();
-        assert_eq!(state.trust_changes(), 1);
-        state.conn.execute_batch("PRAGMA query_only = 1").unwrap();
-        assert!(state.set_trust(key, &record).is_err());
-        assert!(state.reset_trust(key).is_err());
-        assert_eq!(state.trust_changes(), 1);
-        state.conn.execute_batch("PRAGMA query_only = 0").unwrap();
-        state.reset_trust(key).unwrap();
-        assert_eq!(state.trust_changes(), 2);
-    }
-
-    #[test]
-    fn keeps_trust_per_source() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = State::open(&db(&dir)).unwrap();
-        let path = Path::new("/Users/a/repo");
-        let source = TrustKey::Repository(path);
-        assert_eq!(state.trust(source).unwrap(), None);
-        let record = TrustRecord {
-            decision: Decision::Trusted,
-            grants: [crate::config::GrantEntry::item("sandbox.presets", "rust")].into(),
-            decided_at: "2026-11-24T00:00:00Z".into(),
-        };
-        state.set_trust(source, &record).unwrap();
-        assert_eq!(state.trust(source).unwrap(), Some(record.clone()));
-        assert_eq!(
-            state.trust(TrustKey::Repository(Path::new("/Users/a/other"))).unwrap(),
-            None
-        );
-        assert_eq!(state.trust(TrustKey::Folder(path)).unwrap(), None);
-        assert_eq!(state.trust(TrustKey::CameWithGit(path)).unwrap(), None);
-        let declined = TrustRecord {
-            decision: Decision::Declined,
-            grants: Default::default(),
-            decided_at: "2026-11-25T00:00:00Z".into(),
-        };
-        state.set_trust(TrustKey::Folder(path), &record).unwrap();
-        state.set_trust(source, &declined).unwrap();
-        assert_eq!(state.trust(source).unwrap(), Some(declined));
-        assert_eq!(state.tables_with_state().unwrap(), ["trust"]);
-        assert!(state.reset_trust(source).unwrap());
-        assert!(!state.reset_trust(source).unwrap());
-        assert_eq!(state.trust(source).unwrap(), None);
-        assert_eq!(state.trust(TrustKey::Folder(path)).unwrap(), Some(record));
-    }
-
-    /// The second record can't be written: the first one's change goes too.
-    #[test]
-    fn trust_is_replaced_whole_or_not_at_all() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = State::open(&db(&dir)).unwrap();
-        let [first, second] = ["/r/a", "/r/b"].map(|file| TrustKey::CameWithGit(Path::new(file)));
-        let record = |decision| TrustRecord {
-            decision,
-            grants: Default::default(),
-            decided_at: "2026-12-31T00:00:00Z".into(),
-        };
-        let (before, after) = (record(Decision::Declined), record(Decision::Trusted));
-        state.set_trust(first, &before).unwrap();
-        state
-            .conn
-            .execute_batch(
-                "CREATE TEMP TRIGGER full BEFORE INSERT ON trust WHEN NEW.source = 'git:/r/b' \
-                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
-            )
-            .unwrap();
-        let claims = [(first, Some(after.clone())), (second, Some(after.clone()))];
-        let changes = state.trust_changes();
-        assert!(state.replace_trust(&claims).is_err());
-        assert_eq!(state.trust_changes(), changes, "nothing changed");
-        assert_eq!(state.trust(first).unwrap(), Some(before));
-        assert_eq!(state.trust(second).unwrap(), None);
-        state.conn.execute_batch("DROP TRIGGER full").unwrap();
-        state.replace_trust(&claims).unwrap();
-        assert_eq!(state.trust_changes(), changes + 1);
-        assert_eq!(state.trust(second).unwrap(), Some(after.clone()));
-        state.replace_trust(&[(first, None), (second, Some(after))]).unwrap();
-        assert_eq!(state.trust(first).unwrap(), None);
     }
 
     /// What this binary can't use is refused, and stays exactly as it is.

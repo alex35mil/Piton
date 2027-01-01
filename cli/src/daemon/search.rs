@@ -238,7 +238,7 @@ impl Daemon {
 
     fn found_session(&self, record: &Record) -> FoundSession {
         FoundSession {
-            project: self.project_ref(&record.project),
+            project: self.listed_project(record),
             ..FoundSession::session(record)
         }
     }
@@ -321,7 +321,7 @@ impl Daemon {
             let trusted = self
                 .project_source(&project)
                 .ok()
-                .and_then(|place| self.trust_state(&place.workspace()).ok())
+                .and_then(|place| self.place_trust(&place).ok())
                 .is_some_and(|trust| trust.pi_trusts());
             for (file, cwd) in crate::pi::sessions::checkout_files(&project, &self.base_env, &home, trusted) {
                 if !files.contains_key(&file) {

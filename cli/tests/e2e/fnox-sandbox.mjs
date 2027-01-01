@@ -5,11 +5,14 @@
 // folder stands for a daemon started from a terminal with other variables.
 //
 // Usage (in cli/): cargo build && node tests/e2e/fnox-sandbox.mjs, or `mise run cli:test:host` (sandboxes don't nest).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
+import { piton, pitonArgs } from "./config.mjs";
 import { attach, away, decline, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
 
 const fakeFnox = resolve(import.meta.dirname, "../fixtures/fake-fnox.sh");
@@ -104,6 +107,97 @@ const tests = {
             assert.doesNotMatch(named, /\bhi\b/, `a socket named like fnox's is closed anywhere:\n${named}`);
             const planted = await run(a, `python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("${join(ctx.elsewhere, "ffff-fnoxd.sock")}"); print("bound")'`);
             assert.match(planted, refusal, `creating one is refused:\n${planted}`);
+        } finally {
+            await a.close();
+        }
+    },
+
+    // The sandbox's rules and the trust are for the folder that was checked: the process that becomes pi looks again.
+    async "a sandboxed start goes on only in the folder that was checked"(ctx) {
+        const ran = (who) => join(ctx.dir, `ran-${who}`);
+        const fill = (path, who) => {
+            mkdirSync(join(path, ".pi/extensions"), { recursive: true });
+            const left = JSON.stringify(ran(who));
+            writeFileSync(join(path, ".pi/extensions/says.ts"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${left}, "x");\nexport default () => {};\n`);
+        };
+        const theirs = join(ctx.dir, "theirs");
+        mkdirSync(join(theirs, ".git"), { recursive: true });
+        fill(ctx.ws, "mine");
+        fill(theirs, "theirs");
+        await trust(ctx);
+        const start = () => execFileSync(piton, pitonArgs(ctx.dir, ["start", ctx.ws, "--source", "--title", "x", "--prompt", "hi"]), { env: ctx.env, encoding: "utf8" });
+        const until = async (check, what) => {
+            for (let i = 0; i < 400 && !check(); i++) await sleep(50);
+            assert.ok(check(), what);
+        };
+        start();
+        await until(() => existsSync(ran("mine")), "pi loads the trusted folder's files in the sandbox");
+        rmSync(ran("mine"));
+        const starts = join(ctx.dir, "fake-fnox-starts");
+        const count = () => readFileSync(starts, "utf8").trim().split("\n").length;
+        const before = count();
+        const held = join(ctx.dir, "fake-fnox-stuck");
+        writeFileSync(held, "");
+        start();
+        await until(() => count() > before, "fnox didn't start");
+        renameSync(ctx.ws, join(ctx.dir, "mine"));
+        renameSync(theirs, ctx.ws);
+        rmSync(held);
+        await until(() => /launch step failed: another repository was put at/.test(readFileSync(join(ctx.dir, "piton.log"), "utf8")), "it isn't refused");
+        assert.deepEqual([existsSync(ran("mine")), existsSync(ran("theirs"))], [false, false], "no pi started");
+        renameSync(ctx.ws, theirs);
+        renameSync(join(ctx.dir, "mine"), ctx.ws);
+    },
+
+    async "a start goes on only while its settings come from where they were read"(ctx) {
+        const home = mkdtempSync(join(userInfo().homedir, ".piton-test-"));
+        const own = ctx.ws;
+        try {
+            const [above, dotfiles] = [join(home, "above"), join(home, "dotfiles")];
+            ctx.ws = join(above, "ws");
+            mkdirSync(above);
+            cpSync(own, ctx.ws, { recursive: true });
+            const settings = (path) => {
+                mkdirSync(path, { recursive: true });
+                writeFileSync(join(path, "config.toml"), '[sandbox]\npresets = ["rust"]\n');
+                execFileSync("git", ["-C", path, "init", "-q"]);
+            };
+            settings(dotfiles);
+            settings(join(home, "other"));
+            symlinkSync(dotfiles, join(above, ".piton"));
+            const run = (...args) => execFileSync(piton, pitonArgs(ctx.dir, args), { env: ctx.env, encoding: "utf8" });
+            run("trust", "allow", "--folder", above);
+            await trust(ctx);
+            const held = join(ctx.dir, "fake-fnox-stuck");
+            writeFileSync(held, "");
+            run("start", ctx.ws, "--source", "--title", "x", "--prompt", "hi");
+            const until = async (check, what) => {
+                for (let i = 0; i < 400 && !check(); i++) await sleep(50);
+                assert.ok(check(), what);
+            };
+            await until(() => existsSync(join(ctx.dir, "fake-fnox-starts")), "fnox didn't start");
+            renameSync(dotfiles, join(home, "first"));
+            renameSync(join(home, "other"), dotfiles);
+            rmSync(held);
+            await until(() => /launch step failed: another repository was put at/.test(readFileSync(join(ctx.dir, "piton.log"), "utf8")), "it isn't refused");
+        } finally {
+            ctx.ws = own;
+            rmSync(home, { recursive: true, force: true });
+        }
+    },
+
+    async "a session's checkout, the folder above it, and its Git folder stay where they are"(ctx) {
+        // The checkout is in the temp folder, which a session may write.
+        await trust(ctx);
+        const a = await attach(ctx, { onRecord: decline });
+        try {
+            const beside = await run(a, `touch ${join(ctx.dir, "beside")} && echo written`);
+            assert.match(beside, /written/, beside);
+            for (const folder of [ctx.ws, ctx.dir, join(ctx.ws, ".git")]) {
+                const moved = await run(a, `mv ${folder} ${folder}-moved && echo moved`);
+                assert.doesNotMatch(moved, /^moved$/m, moved);
+                assert.ok(existsSync(folder) && !existsSync(`${folder}-moved`), folder);
+            }
         } finally {
             await a.close();
         }

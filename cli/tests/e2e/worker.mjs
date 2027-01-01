@@ -53,7 +53,9 @@ const saveDeletion = (ctx, path, clone, { aside, state = "deleting", ...more }) 
 };
 const trust = async (ctx) => {
     const status = await cli(ctx, ["trust", "status", "--json"]);
-    await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants)]);
+    const { trust, repository } = status.json;
+    const allowed = await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trust.grants), "--repository", String(repository)]);
+    assert.equal(allowed.code, 0, allowed.err);
 };
 const eventually = async (check, what) => {
     for (let i = 0; i < 200; i++) {
@@ -87,12 +89,12 @@ await runCases({
         const untrusted = JSON.parse((await cli(ctx, ["sandbox", "show"])).out);
         assert.ok(untrusted.untrusted.some((g) => g.includes("/source-grant")), "left out until trusted");
         // A decision for grants other than the repository's now is refused, naming the change (exit 4).
-        const stale = await cli(ctx, ["trust", "allow", "--grants", "[]"]);
+        const stale = await cli(ctx, ["trust", "allow", "--grants", "[]", "--repository", String((await cli(ctx, ["trust", "status", "--json"])).json.repository)]);
         assert.equal(stale.code, 4, stale.err);
         assert.match(stale.err, /changed since they were shown/);
         const status = await cli(ctx, ["trust", "status", "--json"]);
         assert.equal(status.json.trust.state, "needed");
-        const allowed = await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants)]);
+        const allowed = await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants), "--repository", String(status.json.repository)]);
         assert.equal(allowed.code, 0, allowed.err);
         assert.match(allowed.out, /trusted/);
         const created = await cli(ctx, ["worker", "create", "Fix X", "--item-id", "KID-5", "--json"]);
@@ -234,7 +236,7 @@ await runCases({
         // Shipping updates it, from a session: a branch no record names is left alone, and protected files are asked
         // about in that session. (Git runs in the source's sandbox: worker-host.mjs has the update itself.)
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { token, relay } = await piSession(c, ctx.source);
         const update = (branch) => agentRequest(relay, token, { type: "source_update", branch });
@@ -247,7 +249,7 @@ await runCases({
     // user, and only a client answers.
     async "a session lists and deletes workers after the user approves"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { key, token, relay } = await piSession(c, ctx.source);
         const ask = (request, onSent) => agentRequest(relay, token, request, onSent);
@@ -328,7 +330,7 @@ await runCases({
         const created = await cli(ctx, ["worker", "create", "task", "--json"]);
         const worker = created.json.worker.path;
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { key, token, relay } = await piSession(c, ctx.source, { worker: basename(worker) });
         const start = () => agentRequest(relay, token, { type: "session_start", work: { kind: "prompt", text: "env", title: "Started" } });
@@ -351,7 +353,7 @@ await runCases({
         const created = await cli(ctx, ["worker", "create", "self", "--json"]);
         const worker = created.json.worker.path;
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const draft = await cli(ctx, ["start", worker, "--draft", "--prompt", "here"]);
         assert.equal(draft.code, 0, draft.err);
@@ -373,7 +375,7 @@ await runCases({
     // The apps' deletion (#526): accepted at once, shown in the list, safe to repeat, and no network anywhere in it.
     async "the apps delete a worker in the background; a failure keeps it whole, a restart goes on"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const socket = join(ctx.dir, "state/piton.sock");
         const container = join(ctx.dir, "repo.workers");
         let c = viewClient(socket);
@@ -447,7 +449,7 @@ await runCases({
     // can't be removed is said, kept over a restart, and tried again.
     async "a deleted worker's sessions are listed until its files are gone"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const socket = join(ctx.dir, "state/piton.sock");
         const container = join(ctx.dir, "repo.workers");
         const deleted = join(container, ".deleted");
@@ -584,7 +586,7 @@ await runCases({
     // What a confirmation lists is what goes: conversations of other workers stay, also one of the same name.
     async "a deletion takes the sessions its confirmation lists"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const socket = join(ctx.dir, "state/piton.sock");
         let c = viewClient(socket);
         const until = async (check, what) => {
@@ -649,7 +651,7 @@ await runCases({
     // A deletion is for the folder the user was asked about, not for whatever is at its path later.
     async "a deletion is for the folder it was confirmed for"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const socket = join(ctx.dir, "state/piton.sock");
         let c = viewClient(socket);
         const path = join(ctx.dir, "repo.workers/fix");
@@ -1752,7 +1754,7 @@ await runCases({
     // them before the session leaves the list with its worker.
     async "a flag stays until the user clears it, and no worker goes with a flagged session unasked"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const socket = join(ctx.dir, "state/piton.sock");
         let c = viewClient(socket);
         const other = viewClient(socket);
@@ -1835,7 +1837,7 @@ await runCases({
     // The user flags a chat, not the session that runs it: its flag is in History with it and on its next session.
     async "a parent's chat keeps its flag when its worker is deleted and it runs again"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.defaults]\nruntime = "host"\n');
         let c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { token, relay } = await piSession(c, ctx.source);
@@ -1900,7 +1902,7 @@ await runCases({
     // The workflow tools record relations over the channel, from pi's process; each answer is what's stored.
     async "a session records and reads work relations"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { key, token, relay } = await piSession(c, ctx.source);
         const ask = (request) => agentRequest(relay, token, request);
@@ -2001,7 +2003,7 @@ await runCases({
     // Until its workflow starts, a new session for an item is starting; a later run, or a session for none, says Working.
     async "a new session for an item is starting until its first run ends"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const create = async (name, item) => {
             const made = await cli(ctx, ["worker", "create", name, "--json"]);
@@ -2032,7 +2034,7 @@ await runCases({
     // back to Implementing (#793).
     async "a session's stage follows its work: a change after Ready is Implementing again, a question isn't"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const made = await cli(ctx, ["worker", "create", "task", "--json"]);
         assert.equal(made.code, 0, made.err);
@@ -2132,7 +2134,7 @@ await runCases({
     // A parent's worker takes its children's with it; one that can't go ends the deletion, and the parent's says which.
     async "a parent's deletion that fails at a child's worker names it and keeps both"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         let c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { token, relay } = await piSession(c, ctx.source);
         const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
@@ -2224,7 +2226,7 @@ await runCases({
     // A session for a parent's child is in the parent's group from the first list that has it: it never starts loose.
     async "a parent's child's new session is in the parent's group from its first list"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
-        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants), "--repository", String(trusted.json.repository)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { token, relay } = await piSession(c, ctx.source);
         const ask = (request) => agentRequest(relay, token, request);

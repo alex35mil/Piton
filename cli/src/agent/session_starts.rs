@@ -172,17 +172,20 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
         Err(refusal) => return StartResponse::StartRefused { refusal },
     };
     let (starter, project) = (agent.starter, agent.project.clone());
-    let mode = match daemon.session_permission(&project, SessionPermission::StartSession) {
-        Ok(mode) => mode,
-        Err(message) => {
-            return StartResponse::StartRefused {
+    let mode = || {
+        daemon
+            .session_permission(&project, SessionPermission::StartSession)
+            .map_err(|message| StartResponse::StartRefused {
                 refusal: StartRefusal::Settings { message },
-            };
-        }
+            })
+    };
+    let before = match mode() {
+        Ok(mode) => mode,
+        Err(refused) => return refused,
     };
     match ask {
         StartAsk::Permission { reason } => {
-            let allowed = match mode {
+            let allowed = match before {
                 PermissionMode::Allow => true,
                 PermissionMode::Ask => daemon.start_grants().allowed(starter),
                 PermissionMode::Deny => return denied_by_setting(),
@@ -196,7 +199,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
                     StartResponse::StartAllowed
                 }
                 Ok(StartAnswer::Always(scope)) => {
-                    scope.allow_logged(&daemon, session, &project, SessionPermission::StartSession);
+                    scope.allow_logged(&daemon, session, &agent.place, SessionPermission::StartSession);
                     StartResponse::StartAllowed
                 }
                 Ok(StartAnswer::Deny(reason)) => denied_by_user(reason.as_deref()),
@@ -204,12 +207,21 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
             }
         }
         StartAsk::Start(request) => {
+            match before {
+                PermissionMode::Allow | PermissionMode::Ask => {}
+                PermissionMode::Deny => return denied_by_setting(),
+            }
             // Checked before asking: a start that can't be made never asks.
             let planned = match daemon.plan_start(&agent, request).await {
                 Ok(planned) => planned,
                 Err(refusal) => return StartResponse::StartRefused { refusal },
             };
-            let allowed = match mode {
+            // Looking its item up may have taken a while: what the setting says now counts.
+            let now = match mode() {
+                Ok(mode) => mode,
+                Err(refused) => return refused,
+            };
+            let allowed = match now {
                 PermissionMode::Allow => true,
                 PermissionMode::Ask => daemon.start_grants().allowed(starter),
                 PermissionMode::Deny => return denied_by_setting(),
@@ -220,7 +232,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
                     Ok(StartAnswer::Once) => {}
                     Ok(StartAnswer::Starter) => daemon.start_grants().allow(starter),
                     Ok(StartAnswer::Always(scope)) => {
-                        scope.allow_logged(&daemon, session, &project, SessionPermission::StartSession);
+                        scope.allow_logged(&daemon, session, &agent.place, SessionPermission::StartSession);
                     }
                     Ok(StartAnswer::Deny(reason)) => return denied_by_user(reason.as_deref()),
                     Err(response) => return response,
@@ -229,7 +241,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
             // Its own task: the start finishes even when the agent's connection closes.
             let start = {
                 let daemon = daemon.clone();
-                tokio::spawn(async move { daemon.make_start(planned).await })
+                tokio::spawn(async move { daemon.make_start(&agent, planned).await })
             };
             match start.await {
                 Ok(Ok(started)) => {

@@ -92,7 +92,7 @@ impl Daemon {
         match end {
             PiEnd::Stopped(StopReason::DaemonShutdown) => {}
             // Its pi never ran, and starts again: no run ended.
-            PiEnd::Stopped(StopReason::Stalled) => {}
+            PiEnd::Stopped(StopReason::GivenUp) => {}
             PiEnd::Stopped(StopReason::Requested | StopReason::Restart) | PiEnd::Exited => self.merge_run_ended(key),
         }
     }

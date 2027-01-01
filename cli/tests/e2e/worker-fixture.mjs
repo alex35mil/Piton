@@ -18,12 +18,15 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
 
 /// Holds the making of a worker at its checkout, in the project's own hook: `reached()` says whether one waits there, and
-/// `release()` lets it and later ones go on. It waits half a minute at most, also when nobody is left to release it.
-export function pausedCheckout(ctx) {
-    const [paused, released] = ["paused", "released"].map((name) => join(ctx.dir, `checkout-${name}`));
+/// `release()` lets it and later ones go on. It waits half a minute at most, also when nobody is left to release it. Each
+/// call holds the ones after it, on its own.
+let pauses = 0;
+export function pausedCheckout(ctx, source = ctx.source) {
+    const n = pauses++;
+    const [paused, released] = ["paused", "released"].map((name) => join(ctx.dir, `checkout-${name}-${n}`));
     const wait = `i=0; while [ ! -e '${released}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done`;
-    mkdirSync(join(ctx.source, ".git/hooks"), { recursive: true });
-    writeFileSync(join(ctx.source, ".git/hooks/post-checkout"), `#!/bin/sh\ntouch '${paused}'\n${wait}\n`, { mode: 0o755 });
+    mkdirSync(join(source, ".git/hooks"), { recursive: true });
+    writeFileSync(join(source, ".git/hooks/post-checkout"), `#!/bin/sh\ntouch '${paused}'\n${wait}\n`, { mode: 0o755 });
     return { reached: () => existsSync(paused), release: () => writeFileSync(released, "") };
 }
 
@@ -116,10 +119,10 @@ export function viewClient(socketPath) {
         const from = c.lines.length;
         return c.wait((m) => c.lines.indexOf(m) >= from && pred(m), ms);
     };
-    c.reqRaw = async (type, args = {}) => {
+    c.reqRaw = async (type, args = {}, ms) => {
         const id = `t-${++c.n}`;
         sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
-        return c.wait((m) => m.type === "reply" && m.id === id);
+        return c.wait((m) => m.type === "reply" && m.id === id, ms);
     };
     c.req = async (type, args = {}) => {
         const reply = await c.reqRaw(type, args);

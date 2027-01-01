@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     agent::canonical_target,
-    config::DaemonConfig,
+    config::{DaemonConfig, KeptGrants},
     processes::{
         open_files::explain,
         quiet::{self, RunError},
@@ -23,6 +23,7 @@ use crate::{
         remote::CommandFailure,
         update::{Fed, GitRunner},
     },
+    trust::WorkspaceTrust,
 };
 
 /// Git for one checkout, with the user's Git logins closed to it and to everything the project has run there, its
@@ -33,6 +34,8 @@ pub struct CheckoutGit {
     policy: Policy,
     containment: Containment,
     helper: std::path::PathBuf,
+    /// The source's trust decision its sandbox was made under. None when it couldn't be read: nothing of it was granted.
+    trust: Option<WorkspaceTrust>,
     /// A filtered network's gate for what Git runs there, while this lives: the policy's entries decide, with nobody to ask.
     _gate: Option<crate::launch::sandbox::network::Gate>,
 }
@@ -56,31 +59,34 @@ impl CheckoutGit {
         config: &DaemonConfig,
         base: &Env,
         workspace: &Workspace,
-        filter: &crate::config::KeptGrants,
+        trust: Option<WorkspaceTrust>,
         login: &Login,
     ) -> Result<Self, LaunchError> {
-        let policy = policy_before_tools(config, base, workspace, filter)?;
+        let filter = trust.as_ref().map_or_else(KeptGrants::none, WorkspaceTrust::filter);
+        let policy = policy_before_tools(config, base, workspace, &filter)?;
         let logins = GitLogins::of(&config.paths.home, &[base], &login.sockets, &login.files);
         Ok(Self {
             env: for_the_project(base, login),
             policy: logins.close(&policy),
             containment: containment(),
             helper: helper()?,
+            trust,
             _gate: None,
         })
     }
 
     /// Resolves the sandbox of a launch in `workspace` (a source checkout or a worker of one), as [`prepare_sandbox`]
     /// does for pi (environment tools included), with `login` and the usual places of a Git login closed from the start.
-    /// `filter` is the source's trust decision.
+    /// `trust` is the source's trust decision.
     pub async fn for_workspace(
         config: &DaemonConfig,
         tools: &crate::integrations::Integrations,
         base: &Env,
         workspace: &Workspace,
-        filter: &crate::config::KeptGrants,
+        trust: Option<WorkspaceTrust>,
         login: &Login,
     ) -> Result<Self, LaunchError> {
+        let filter = &trust.as_ref().map_or_else(KeptGrants::none, WorkspaceTrust::filter);
         let checkout = workspace.checkout.as_path();
         let resolved = resolve_config(config, workspace, filter)?;
         let home = &config.paths.home;
@@ -110,6 +116,7 @@ impl CheckoutGit {
             policy,
             containment: containment(),
             helper: helper()?,
+            trust,
             _gate: gate,
         })
     }
@@ -219,9 +226,8 @@ impl GitRunner for CheckoutGit {
     fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
         let mut command = self.command(checkout, args)?;
         fed.to(&mut command);
-        let out = command
-            .output()
-            .map_err(|e| format!("can't run git: {}", explain(&e)))?;
+        let out =
+            crate::processes::output::given(&mut command).map_err(|e| format!("can't run git: {}", explain(&e)))?;
         result(out.status, &out.stdout, &out.stderr)
     }
 
@@ -248,6 +254,14 @@ impl GitRunner for CheckoutGit {
 
     fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
         run_remote(&mut command.into(), silence)
+    }
+
+    fn stands(&self) -> Result<(), String> {
+        match self.trust.as_ref().map(WorkspaceTrust::stands) {
+            None | Some(Ok(true)) => Ok(()),
+            Some(Ok(false)) => Err("what you trust in this project changed meanwhile: try again".into()),
+            Some(Err(e)) => Err(format!("state database: {e}")),
+        }
     }
 }
 

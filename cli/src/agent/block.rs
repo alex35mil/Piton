@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::answer::{Answer, UntilSettled};
 use crate::{
     launch::sandbox::grant::{Lift, LiveLift, Offer as Entries},
+    project::place::CheckoutPlace,
     session::question::{
         Asker, Choice, Choosable, Class, Detail, EntryPart, Field, Input, Note, Offer, Picked, Question, Reveals,
         Saves, Subject,
@@ -88,17 +89,22 @@ impl PersistScope {
         Ok((path, added))
     }
 
-    /// [`Self::allow`], its outcome in the daemon's log: the answer holds for this request whether or not it's saved, and
-    /// the user is told when it isn't, or when Git had to be made to ignore the file.
+    /// [`Self::allow`] for the project at `place`, which the user was asked about, its outcome in the daemon's log: the answer
+    /// holds for this request whether or not it's saved, and the user is told when it isn't, or when Git had to be made to
+    /// ignore the file.
     pub fn allow_logged(
         self,
         daemon: &crate::daemon::Daemon,
         session: crate::session::SessionKey,
-        source: &Path,
+        place: &CheckoutPlace,
         permission: crate::config::SessionPermission,
     ) {
         let key = permission.path();
-        match self.allow(&daemon.config().paths, source, permission) {
+        let saved = place
+            .confirm()
+            .map_err(|e| e.to_string())
+            .and_then(|()| self.allow(&daemon.config().paths, place.source(), permission));
+        match saved {
             Ok((file, added)) => {
                 crate::log!("session {session}: saved `{key} = \"allow\"` in {}", file.display());
                 if let Some(added) = added {
