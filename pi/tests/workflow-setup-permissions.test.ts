@@ -306,6 +306,56 @@ describe("project setup permissions", () => {
         }
     })
 
+    it("runs no tool that reaches a provider or writes a setting beside a role on another server", async () => {
+        const f = fixture()
+        type Tool = Parameters<ExtensionAPI["registerTool"]>[0]
+        const tools = new Map<string, Tool>()
+        const pi = {
+            events: { on: () => () => {} },
+            on() {},
+            registerTool: (tool: Tool) => tools.set(tool.name, tool),
+            registerCommand() {},
+        } as unknown as ExtensionAPI
+        const ctx = withToolExecution({ cwd: f.root, isProjectTrusted: () => true } as ExtensionContext)
+        const file = path.join(f.root, ".piton/config.toml")
+        const forge =
+            '[forge]\nprovider = "github"\nhost = "ghe.acme.com"\nmcp_server = "ghe"\nrepository = { owner = "o", repo = "r" }\n'
+        // They only read this Mac's files, return a text, or, guided setup, refuse by themselves.
+        const local = [
+            "run_project_setup",
+            "inspect_project_setup",
+            "prepare_artifacts",
+            "inspect_permissions",
+            "render_incoming_pr_intake",
+        ]
+        const { fetch } = globalThis
+        let requests = 0
+        globalThis.fetch = async () => {
+            requests++
+            throw new Error("a request")
+        }
+        try {
+            registerProjectSetup(pi)
+            fs.mkdirSync(path.dirname(file), { recursive: true })
+            fs.writeFileSync(file, forge)
+            assert.ok(local.every((name) => tools.has(name)))
+            for (const [name, tool] of tools) {
+                if (local.includes(name)) continue
+                // Before it even reads what it's asked to do.
+                await assert.rejects(
+                    tool.execute("call", {}, undefined, undefined, ctx),
+                    /forge is on ghe\.acme\.com/,
+                    name,
+                )
+            }
+            assert.equal(requests, 0)
+            assert.equal(fs.readFileSync(file, "utf-8"), forge)
+        } finally {
+            globalThis.fetch = fetch
+            f.cleanup()
+        }
+    })
+
     it("wires inspection and configuration to catalog refresh and disposes its listener", async () => {
         const f = fixture()
         type Tool = Parameters<ExtensionAPI["registerTool"]>[0]

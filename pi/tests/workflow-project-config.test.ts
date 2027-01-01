@@ -361,7 +361,7 @@ describe("workflow project configuration", () => {
                         "tools.web_search",
                         "workflows.branches",
                         "workflows.tracker",
-                        "workflows.forge",
+                        "forge",
                         "rules",
                         "workflows",
                         "apps",

@@ -97,7 +97,7 @@ const PARTS = [
     "tools.web_search",
     "workflows.branches",
     "workflows.tracker",
-    "workflows.forge",
+    "forge",
     "policies",
     "role_instructions",
     "instructions",
@@ -126,7 +126,7 @@ export interface FileValue<T> {
 }
 
 /**
- * An integration role (`[workflows.tracker]` or `[workflows.forge]`) as the nearest table sets it: on, with its file and its configuration,
+ * An integration role (`[workflows.tracker]` or `[forge]`) as the nearest table sets it: on, with its file and its configuration,
  * validated by piton (keys as the file has them); or off, because no level has the table, or because the nearest one
  * says `provider = "none"`.
  */
@@ -134,6 +134,15 @@ export type ResolvedRole =
     | { state: "on"; path: string; config: unknown }
     | { state: "off"; reason: "absent" }
     | { state: "off"; reason: "disabled"; path: string }
+
+/**
+ * Where a role is, as its nearest table says, also when that table can't be used: the usual servers (github.com, Linear, or
+ * no table), another one, or a file that can't be read far enough to tell.
+ */
+export type RoleServer =
+    | { state: "usual" }
+    | { state: "other"; host: string; path: string }
+    | { state: "unclear"; path: string }
 
 export interface ResolvedSettings {
     format: typeof RESOLVE_FORMAT
@@ -162,8 +171,9 @@ export interface ResolvedSettings {
     "workflows.branches": Section<ResolvedBranches>
     /** The tracker: the nearest `[workflows.tracker]`, whole. */
     "workflows.tracker": Section<ResolvedRole>
-    /** The forge: the nearest `[workflows.forge]`, whole. */
-    "workflows.forge": Section<ResolvedRole>
+    /** The forge: the nearest `[forge]`, whole. */
+    forge: Section<ResolvedRole>
+    role_servers: { tracker: RoleServer; forge: RoleServer }
     /** Every `POLICIES[.local].md`, farthest first, a level's shared file before its local one. */
     policies: Section<FileValue<string>[]>
     /** Each chat role's own instructions from the user. */
@@ -346,10 +356,8 @@ export function plannedConfigEdit(
  * key at fault. What setup checks before changing anything at a provider, so the rules have one implementation.
  */
 export function validateTable(role: "tracker" | "forge", value: unknown): unknown {
-    const output = runPiton(
-        ["config", "validate", `workflows.${role}`, JSON.stringify(value)],
-        "piton config validate",
-    ) as {
+    const table = role === "tracker" ? "workflows.tracker" : "forge"
+    const output = runPiton(["config", "validate", table, JSON.stringify(value)], "piton config validate") as {
         ok?: unknown
     }
     if (!("ok" in output)) throw new Error("piton config validate printed an unexpected result")

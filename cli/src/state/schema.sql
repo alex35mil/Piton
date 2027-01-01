@@ -277,6 +277,16 @@ CREATE TABLE trust (
     decided_at TEXT NOT NULL
 );
 
+-- What the user said to what a project's files propose (`agreements.rs`): another server for its token, or another way for
+-- work to land. `subject` is everything the question showed: JSON `agreements::Subject`. No login or token is in it.
+CREATE TABLE agreements (
+    project INTEGER NOT NULL REFERENCES projects (id),
+    subject TEXT NOT NULL,
+    answer TEXT NOT NULL CHECK (answer IN ('allowed', 'denied')),
+    answered_at INTEGER NOT NULL,
+    PRIMARY KEY (project, subject)
+) STRICT;
+
 -- Piton sessions (`sessions.rs`). Their numbers are never reused: apps keep unsent messages by them.
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

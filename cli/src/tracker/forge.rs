@@ -1,4 +1,4 @@
-//! The forge's incoming pull requests, for the creation route's tracker step: open pull requests of the `[workflows.forge]`
+//! The forge's incoming pull requests, for the creation route's tracker step: open pull requests of the `[forge]`
 //! repository not authored by the user the credential belongs to, newest first, or those a search finds. Read with the
 //! forge's own MCP credential, as Neovim's queue reads them (a Linear tracker with a GitHub forge lists them too).
 
@@ -9,7 +9,7 @@ use super::{
     http::{Authorization, Client},
 };
 use crate::{
-    config::tables::{forge::GitHubForge, tracker::GitHubProject},
+    config::tables::{forge::GitHubForge, integration::GitHubHost, tracker::GitHubProject},
     relations::TrackerItemId,
 };
 
@@ -38,13 +38,11 @@ async fn search_pulls(
     extra: &str,
     limit: usize,
 ) -> Result<Vec<Item>, TrackerError> {
-    let url = client.endpoints().github.as_str();
     let repository = repository(config);
     let q = format!("repo:{repository} is:pr is:open sort:created-desc {extra}");
     // A few more than asked: the viewer's own are left out afterwards.
     let data = client
         .data(
-            url,
             Authorization::Bearer,
             PULL_REQUESTS,
             json!({"q": q.trim(), "first": (limit * 2).min(100)}),
@@ -56,7 +54,7 @@ async fn search_pulls(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    Ok(items_of(&repository, viewer, board, &nodes)
+    Ok(items_of(&config.host, &repository, viewer, board, &nodes)
         .into_iter()
         .take(limit)
         .collect())
@@ -78,7 +76,13 @@ fn board_item(node: &Value, board: &GitHubProject) -> Option<u64> {
 }
 
 /// Pull requests among `nodes`, without the viewer's own; one on `board` gets its board page.
-pub fn items_of(repository: &str, viewer: &str, board: Option<&GitHubProject>, nodes: &[Value]) -> Vec<Item> {
+pub fn items_of(
+    host: &GitHubHost,
+    repository: &str,
+    viewer: &str,
+    board: Option<&GitHubProject>,
+    nodes: &[Value],
+) -> Vec<Item> {
     nodes
         .iter()
         .filter_map(|node| {
@@ -90,7 +94,7 @@ pub fn items_of(repository: &str, viewer: &str, board: Option<&GitHubProject>, n
             let reference = format!("#{number}");
             let title = node.get("title")?.as_str()?.to_string();
             Some(Item {
-                id: TrackerItemId::parse(&format!("github:{repository}#{number}"))?,
+                id: TrackerItemId::parse(&format!("github:{host}/{repository}#{number}"))?,
                 prompt: super::prompt_for(&ItemKind::PullRequest, Some(&reference), &title),
                 reference: Some(reference),
                 title,
@@ -100,7 +104,7 @@ pub fn items_of(repository: &str, viewer: &str, board: Option<&GitHubProject>, n
                 priority: None,
                 created_at: node.get("createdAt")?.as_str()?.to_string(),
                 worker: None,
-                board_url: board.and_then(|board| Some(super::board_url(board, board_item(node, board)?))),
+                board_url: board.and_then(|board| Some(super::board_url(host, board, board_item(node, board)?))),
             })
         })
         .collect()
@@ -146,7 +150,7 @@ mod tests {
             json!({"number": 9, "title": "Add x", "url": "u9", "createdAt": "2026-11-30T00:00:00Z", "author": {"login": "them"}}),
             json!({"number": 8, "title": "Mine", "url": "u8", "createdAt": "2026-11-29T00:00:00Z", "author": {"login": "me"}}),
         ];
-        let items = items_of("o/r", "me", None, &nodes);
+        let items = items_of(&GitHubHost::default(), "o/r", "me", None, &nodes);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, ItemKind::PullRequest);
         assert_eq!(items[0].prompt, "/pr #9 Add x ");
@@ -168,7 +172,7 @@ mod tests {
             pr(2, vec![on("o", 3, 6)]),
             pr(3, vec![]),
         ];
-        let items = items_of("o/r", "me", Some(&board), &nodes);
+        let items = items_of(&GitHubHost::default(), "o/r", "me", Some(&board), &nodes);
         assert_eq!(
             items[0].board_url.as_deref(),
             Some("https://github.com/orgs/O/projects/2?pane=issue&itemId=77"),

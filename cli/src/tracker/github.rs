@@ -16,30 +16,37 @@ use serde_json::{Value, json};
 
 use super::{
     Item, ItemKind, LIST_LIMIT, Lifecycle, List, Parent, SEARCH_LIMIT, TrackerError,
-    http::{Authorization, Client, at},
+    http::{Authorization, Client, HttpError, at},
 };
 use crate::{
-    config::tables::tracker::{GitHubTracker, OwnerType},
+    config::tables::tracker::{GitHubTracker, OwnerType, PriorityScope},
     relations::TrackerItemId,
 };
-
-pub const HOST: &str = "api.github.com";
 
 /// The issue fields every request reads, on an `Issue`.
 const ISSUE: &str = "number title url state createdAt repository { nameWithOwner } labels(first: 50) { nodes { name } } \
                      parent { number title labels(first: 50) { nodes { name } } }";
 
-/// The Project item fields every request reads: Status, Priority (the Project's own field, or an issue field shown
-/// on the Project), and the issue.
-fn item_fields() -> String {
+/// The value of the Priority field: the Project's own, or an issue field shown on the Project. Asked for only where it's
+/// configured: a GitHub Enterprise Server before 3.21 has none, and refuses a query that names them.
+fn priority(scope: PriorityScope) -> &'static str {
+    match scope {
+        PriorityScope::Project => "... on ProjectV2ItemFieldSingleSelectValue { name }",
+        PriorityScope::Issue => {
+            "... on ProjectV2ItemFieldSingleSelectValue { name } \
+             ... on ProjectV2ItemIssueFieldValue { issueFieldValue { ... on IssueFieldSingleSelectValue { name } } }"
+        }
+    }
+}
+
+/// The Project item fields every request reads: Status, Priority, and the issue.
+fn item_fields(scope: PriorityScope) -> String {
     format!(
         "databaseId \
          status: fieldValueByName(name: $status) {{ ... on ProjectV2ItemFieldSingleSelectValue {{ name }} }} \
-         priority: fieldValueByName(name: $priority) {{ \
-           ... on ProjectV2ItemFieldSingleSelectValue {{ name }} \
-           ... on ProjectV2ItemIssueFieldValue {{ issueFieldValue {{ ... on IssueFieldSingleSelectValue {{ name }} }} }} \
-         }} \
-         content {{ __typename ... on Issue {{ {ISSUE} }} }}"
+         priority: fieldValueByName(name: $priority) {{ {} }} \
+         content {{ __typename ... on Issue {{ {ISSUE} }} }}",
+        priority(scope)
     )
 }
 
@@ -51,13 +58,13 @@ fn owner(owner_type: OwnerType) -> &'static str {
 }
 
 /// One Project items page for `$filter`, in Project position.
-fn project_query(owner_type: OwnerType) -> String {
+fn project_query(owner_type: OwnerType, scope: PriorityScope) -> String {
     format!(
         "query($owner: String!, $number: Int!, $status: String!, $priority: String!, $first: Int!, $filter: String!) {{ \
          owner: {}(login: $owner) {{ projectV2(number: $number) {{ \
          items(first: $first, query: $filter, orderBy: {{field: POSITION, direction: ASC}}) {{ nodes {{ {} }} }} }} }} }}",
         owner(owner_type),
-        item_fields()
+        item_fields(scope)
     )
 }
 
@@ -67,10 +74,34 @@ const RECENT: &str = "query($q: String!, $first: Int!, $after: String, $status: 
     ... on Issue { NUMBER_FIELDS projectItems(first: 20) { nodes { databaseId \
       project { number owner { ... on User { login } ... on Organization { login } } } \
       status: fieldValueByName(name: $status) { ... on ProjectV2ItemFieldSingleSelectValue { name } } \
-      priority: fieldValueByName(name: $priority) { \
-        ... on ProjectV2ItemFieldSingleSelectValue { name } \
-        ... on ProjectV2ItemIssueFieldValue { issueFieldValue { ... on IssueFieldSingleSelectValue { name } } } } \
+      priority: fieldValueByName(name: $priority) { PRIORITY_FIELDS } \
     } } } } } }";
+
+fn recent_document(scope: PriorityScope) -> String {
+    RECENT
+        .replace("NUMBER_FIELDS", ISSUE)
+        .replace("PRIORITY_FIELDS", priority(scope))
+}
+
+/// A query another server than github.com refused, with what a board needs there: an older GitHub Enterprise Server can't
+/// filter a Project's items (before 3.20) and has no issue fields (before 3.21), and only says it doesn't know them.
+fn explained(error: HttpError, config: &GitHubTracker) -> TrackerError {
+    if let HttpError::GraphQl { .. } = &error
+        && !config.host.is_github_com()
+    {
+        let needs = match config.fields.priority.scope {
+            PriorityScope::Project => "3.20 or newer",
+            PriorityScope::Issue => {
+                "3.21 or newer for a Priority that's an issue field (3.20 with `scope = \"project\"` in \
+                 `[workflows.tracker.fields.priority]`)"
+            }
+        };
+        return TrackerError::NotFound(format!(
+            "{error}. If the server doesn't know what was asked: a board there needs GitHub Enterprise Server {needs}"
+        ));
+    }
+    error.into()
+}
 
 /// How many pages the recent list reads at most when dropped items leave it short.
 const RECENT_PAGES: usize = 3;
@@ -140,8 +171,9 @@ fn active_here(config: &GitHubTracker, active: &[TrackerItemId]) -> usize {
     active
         .iter()
         .filter(|id| match id {
-            TrackerItemId::GitHub { owner, repo, .. } => {
-                owner.eq_ignore_ascii_case(config.repository.owner.as_str())
+            TrackerItemId::GitHub { host, owner, repo, .. } => {
+                **host == config.host
+                    && owner.eq_ignore_ascii_case(config.repository.owner.as_str())
                     && repo.eq_ignore_ascii_case(config.repository.repo.as_str())
             }
             TrackerItemId::LinearIssue { .. } | TrackerItemId::LinearProject { .. } => false,
@@ -197,12 +229,11 @@ async fn project_items(
     filter: &str,
     first: usize,
 ) -> Result<Vec<Item>, TrackerError> {
-    let url = client.endpoints().github.as_str();
+    let url = client.graphql();
     let data = client
         .data(
-            url,
             Authorization::Bearer,
-            &project_query(config.project.owner_type),
+            &project_query(config.project.owner_type, config.fields.priority.scope),
             json!({
                 "owner": config.project.owner.as_str(),
                 "number": config.project.number.get(),
@@ -212,7 +243,8 @@ async fn project_items(
                 "filter": filter,
             }),
         )
-        .await?;
+        .await
+        .map_err(|e| explained(e, config))?;
     let Some(project) = data
         .get("owner")
         .and_then(|o| o.get("projectV2"))
@@ -229,15 +261,14 @@ async fn project_items(
 }
 
 async fn recent(client: &Client, config: &GitHubTracker, active: &[TrackerItemId]) -> Result<Vec<Item>, TrackerError> {
-    let url = client.endpoints().github.as_str();
-    let query = RECENT.replace("NUMBER_FIELDS", ISSUE);
+    let url = client.graphql();
+    let query = recent_document(config.fields.priority.scope);
     let first = (LIST_LIMIT + active_here(config, active)).min(100);
     let mut out: Vec<Item> = Vec::new();
     let mut after = Value::Null;
     for _ in 0..RECENT_PAGES {
         let data = client
             .data(
-                url,
                 Authorization::Bearer,
                 &query,
                 json!({
@@ -248,7 +279,8 @@ async fn recent(client: &Client, config: &GitHubTracker, active: &[TrackerItemId
                     "priority": config.fields.priority.field.as_str(),
                 }),
             )
-            .await?;
+            .await
+            .map_err(|e| explained(e, config))?;
         let search = at(url, &data, &["search"])?;
         let nodes = at(url, search, &["nodes"])?.as_array().cloned().unwrap_or_default();
         let board: Vec<Value> = nodes.iter().map(|issue| as_project_item(config, issue)).collect();
@@ -334,7 +366,7 @@ pub fn items_of(config: &GitHubTracker, nodes: &[Value]) -> Vec<Item> {
             let title = content.get("title")?.as_str()?.to_string();
             let kind = kind(content, epic_label.as_deref());
             Some(Item {
-                id: TrackerItemId::parse(&format!("github:{owner_repo}#{number}"))?,
+                id: TrackerItemId::parse(&format!("github:{}/{owner_repo}#{number}", config.host))?,
                 prompt: super::prompt_for(&kind, Some(&reference), &title),
                 reference: Some(reference),
                 title,
@@ -348,7 +380,7 @@ pub fn items_of(config: &GitHubTracker, nodes: &[Value]) -> Vec<Item> {
                 board_url: node
                     .get("databaseId")
                     .and_then(Value::as_u64)
-                    .map(|id| super::board_url(&config.project, id)),
+                    .map(|id| super::board_url(&config.host, &config.project, id)),
             })
         })
         .collect()
@@ -396,22 +428,16 @@ pub async fn board_item(
         OwnerType::User => "users",
         OwnerType::Org => "orgs",
     };
-    let path = format!(
-        "/{owners}/{}/projectsV2/{}/items/{}",
-        item.owner, item.project, item.item_id
-    );
+    let (project, id) = (item.project.to_string(), item.item_id.to_string());
+    let path = [owners, &item.owner, "projectsV2", &project, "items", &id];
     let Some(read) = client.github_get(&path).await? else {
         return Ok(None);
     };
     let url = read.pointer("/content/html_url").and_then(Value::as_str).unwrap_or("");
-    Ok(match super::query::parse(url) {
-        super::query::Query::Link(link @ super::query::Link::GitHub { .. }) => Some(link),
-        super::query::Query::Link(
-            super::query::Link::GitHubBoardItem(_)
-            | super::query::Link::LinearIssue(_)
-            | super::query::Link::LinearProject(_),
-        )
-        | super::query::Query::Text(_) => None,
+    Ok(match super::query::parse(url, std::slice::from_ref(&item.host)) {
+        super::query::Query::Link(link) if link.host() == Some(&item.host) => Some(link),
+        // Another server's, which this one has no say about.
+        super::query::Query::Link(_) | super::query::Query::Text(_) => None,
     })
 }
 
@@ -454,5 +480,5 @@ pub async fn search(
 
 #[cfg(test)]
 pub fn query_for_tests(owner_type: OwnerType) -> String {
-    project_query(owner_type)
+    project_query(owner_type, PriorityScope::Issue)
 }

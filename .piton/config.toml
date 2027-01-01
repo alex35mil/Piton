@@ -208,10 +208,10 @@ in_review = "In Review"
 done = "Done"
 canceled = "Canceled"
 
-[workflows.forge]
+[forge]
 provider = "github"
 mcp_server = "github"
 
-[workflows.forge.repository]
+[forge.repository]
 owner = "alex35mil"
 repo = "Piton"

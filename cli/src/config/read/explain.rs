@@ -244,7 +244,7 @@ fn part_json(resolved: &Resolved, table: Table) -> Result<serde_json::Value, Str
 }
 
 /// A resolved part in the file's shape: the parts that resolve to something else (`[tools]` to its merged and per-file
-/// rules, `[workflows.tracker]` and `[workflows.forge]` to the role's state) map back to what the file's keys mean.
+/// rules, `[workflows.tracker]` and `[forge]` to the role's state) map back to what the file's keys mean.
 fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
     match table {
         Table::Tools => {
@@ -257,6 +257,11 @@ fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
             })
         }
         Table::Tracker | Table::Forge => part.get("config").cloned().unwrap_or(serde_json::Value::Null),
+        // What a file near the project proposes, else what applies.
+        Table::Shipping => {
+            let lands_by = part.pointer("/proposed/lands_by").or_else(|| part.get("lands_by"));
+            serde_json::json!({ "lands_by": lands_by })
+        }
         Table::Sandbox
         | Table::Workers
         | Table::Branches
@@ -291,6 +296,10 @@ fn merge_rule(table: Table) -> &'static str {
         }
         Table::Workflows => "the nearest enabled wins; unset everywhere is on",
         Table::Rules => "each rule's switch from the nearest level that sets it",
+        Table::Shipping => {
+            "the global tier's lands_by applies; the nearest other file's is a proposal, which counts once the user agreed \
+             (`piton agreements`)"
+        }
         Table::Branches | Table::WebSearch | Table::Trust | Table::Chats | Table::Apps => {
             "per key: the nearest level that sets it wins"
         }

@@ -2087,6 +2087,7 @@ impl Daemon {
         let deadline = tokio::time::Instant::now() + FILE_TIMEOUT;
         loop {
             if let Some(file) = handle.snapshot().file {
+                self.ask_agreements(record.key, &place);
                 return Ok(Done::Launched { file: file.into() });
             }
             if handle.tx.is_closed() {

@@ -5817,6 +5817,20 @@ mod tests {
             "answers": [{"answer": "once", "label": "Save"}, {"answer": "deny", "label": "Deny", "reason": true}]
         }))
         .unwrap();
+        let remote = |used_for: &str| {
+            json!({"used_for": used_for, "address":
+                "https://ghe.acme.com/acme/app.git"})
+        };
+        let agreement = crate::agent::agreement_question::Asked {
+            subject: serde_json::from_value(json!({
+                "kind": "service", "role": "forge", "host": "ghe.acme.com",
+                "repository": {"owner": "acme", "repo": "app"}, "variable": "GHE_TOKEN",
+                "remotes": {"source": {"kind": "origin", "remotes": [remote("fetch"), remote("push")]}}
+            }))
+            .unwrap(),
+            project: "/p/app".into(),
+            reply: tokio::sync::oneshot::channel().0,
+        };
         let questions = [
             by_pi(json!({"method": "select", "title": "Pick one", "options": ["alpha", "beta"]})),
             by_pi(json!({"method": "confirm", "title": "Delete it?", "message": "3 files"})),
@@ -5824,6 +5838,7 @@ mod tests {
             crate::agent::write_question(&review, crate::agent::Controls::Sandbox),
             form,
             save,
+            agreement.question(),
         ];
         let shown: Vec<Shown> = questions
             .into_iter()

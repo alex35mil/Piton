@@ -1,5 +1,6 @@
-//! The tracker's credential: the variable its MCP registration authorizes with (`Authorization: Bearer ${VAR}`, as the
-//! pi package reads it), and that variable's value as a session in the workspace would send it:
+//! A tracker's or forge's credential: the variable its MCP registration authorizes with (`Authorization: Bearer ${VAR}`, as
+//! the pi package reads it, or a local GitHub server's `env`), and that variable's value. For github.com and Linear, it's
+//! what a session in the workspace would send:
 //!
 //! - behind fnox, when a `[[proxy.rules]]` secret rule for the tracker's API host fills the variable, the secret's
 //!   value from `fnox get`, run as the launch runs fnox (the daemon's base environment, in the workspace);
@@ -8,9 +9,16 @@
 //!
 //! A variable that only holds a placeholder for the API (rules for other hosts, or a lease) is an error naming the rule
 //! that's missing: the daemon can't send a placeholder.
+//!
+//! For a server the user agreed to, the value is found only in their own setup ([`own`]): the project's files could make
+//! the variable they agreed to stand for another secret.
+
+use std::path::PathBuf;
 
 use crate::{
-    config::{KeptGrants, ResolvedMcp},
+    agreements::Agreed,
+    config::{Approval, KeptGrants, ResolvedMcp},
+    integrations::{self, Integration},
     launch::{
         self, Prepared, SessionRuntime,
         fnox::{FnoxError, ProxyRule, RuleSource},
@@ -23,6 +31,23 @@ pub struct Secret(String);
 impl Secret {
     pub fn expose(&self) -> &str {
         &self.0
+    }
+
+    /// `text` without it, in any case.
+    pub fn hide(&self, text: &str) -> String {
+        let (secret, lower) = (self.0.to_ascii_lowercase(), text.to_ascii_lowercase());
+        if secret.is_empty() {
+            return text.to_string();
+        }
+        let mut shown = String::with_capacity(text.len());
+        let mut at = 0;
+        for (start, _) in lower.match_indices(&secret) {
+            shown.push_str(&text[at..start]);
+            shown.push_str("[token]");
+            at = start + secret.len();
+        }
+        shown.push_str(&text[at..]);
+        shown
     }
 
     #[cfg(test)]
@@ -39,11 +64,11 @@ impl std::fmt::Debug for Secret {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialError {
-    #[error("the tracker's MCP server {server:?} isn't registered in the workspace's mcp.json files")]
+    #[error("the MCP server {server:?} isn't registered in the workspace's mcp.json files")]
     NotRegistered { server: String },
     #[error(
-        "the tracker's MCP server {server:?} has no `Authorization: Bearer ${{VAR}}` header naming the variable that \
-         holds its token"
+        "the MCP server {server:?} doesn't name the variable that holds its token: an `Authorization: Bearer ${{VAR}}` \
+         header, or for a local GitHub server `env.{GITHUB_TOKEN} = \"${{VAR}}\"`"
     )]
     NoVariable { server: String },
     #[error(
@@ -53,6 +78,18 @@ pub enum CredentialError {
     NoRuleForHost { variable: String, host: String },
     #[error("{variable} isn't set in the environment of a session in {workspace}")]
     Missing { variable: String, workspace: String },
+    #[error(
+        "{variable} isn't in your own setup. For {host}, Piton takes it only from your login shell or your own fnox \
+         configuration, since a project's files could make it another secret"
+    )]
+    NotOwn { variable: String, host: String },
+    #[error(
+        "{file}, which fnox loads in your home folder, is in a Git repository or leads into one. The token for {host} comes \
+         only from your own files: put it in fnox's global configuration"
+    )]
+    NotOwnFile { file: PathBuf, host: String },
+    #[error("can't read your login shell's environment, where the token for {host} is looked up")]
+    NoShell { host: String },
     #[error(transparent)]
     Fnox(#[from] FnoxError),
     #[error(transparent)]
@@ -60,6 +97,16 @@ pub enum CredentialError {
     #[error(transparent)]
     Integration(#[from] crate::integrations::Unavailable),
 }
+
+/// What a client signs in to, and with which variable.
+#[derive(Debug, Clone)]
+pub enum Access {
+    GitHub(Agreed),
+    Linear { variable: String },
+}
+
+/// The variable GitHub's own local MCP server reads its token from.
+const GITHUB_TOKEN: &str = "GITHUB_PERSONAL_ACCESS_TOKEN";
 
 /// How the variable's value is found, decided from the proxy's rules.
 #[derive(Debug, PartialEq, Eq)]
@@ -72,27 +119,55 @@ enum Source<'a> {
     Environment,
 }
 
-/// The variable `server`'s registration authorizes with.
-pub fn variable(servers: &ResolvedMcp, server: &str) -> Result<String, CredentialError> {
-    let registration = servers
-        .servers
-        .iter()
-        .find(|s| s.name == server)
-        .ok_or_else(|| CredentialError::NotRegistered { server: server.into() })?;
-    let authorization = registration
-        .config
-        .get("headers")
-        .and_then(|h| h.get("Authorization"))
-        .and_then(serde_json::Value::as_str);
-    authorization
-        .and_then(|a| a.strip_prefix("Bearer ${"))
-        .and_then(|a| a.strip_suffix('}'))
+/// The variable `text` refers to: `before`, then `${VAR}`.
+fn reference(text: &str, before: &str) -> Option<String> {
+    text.strip_prefix(before)?
+        .strip_prefix("${")?
+        .strip_suffix('}')
         .filter(|var| {
             let mut chars = var.chars();
             chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
         .map(str::to_string)
+}
+
+/// The variable a GitHub `server`'s registration authorizes with: a remote one's header, or for one started by a command
+/// what its `env` gives GitHub's own variable, which it inherits when `env` doesn't name it.
+pub fn github_variable(servers: &ResolvedMcp, server: &str) -> Result<String, CredentialError> {
+    let registration = registration(servers, server)?;
+    if registration.get("command").is_none() {
+        return variable(servers, server);
+    }
+    match registration.get("env").and_then(|env| env.get(GITHUB_TOKEN)) {
+        None => Ok(GITHUB_TOKEN.into()),
+        Some(value) => value
+            .as_str()
+            .and_then(|value| reference(value, ""))
+            .ok_or_else(|| CredentialError::NoVariable { server: server.into() }),
+    }
+}
+
+fn registration<'a>(
+    servers: &'a ResolvedMcp,
+    server: &str,
+) -> Result<&'a serde_json::Map<String, serde_json::Value>, CredentialError> {
+    servers
+        .servers
+        .iter()
+        .find(|s| s.name == server)
+        .map(|s| &s.config)
+        .ok_or_else(|| CredentialError::NotRegistered { server: server.into() })
+}
+
+/// The variable `server`'s registration authorizes with in its header.
+pub fn variable(servers: &ResolvedMcp, server: &str) -> Result<String, CredentialError> {
+    let authorization = registration(servers, server)?
+        .get("headers")
+        .and_then(|h| h.get("Authorization"))
+        .and_then(serde_json::Value::as_str);
+    authorization
+        .and_then(|a| reference(a, "Bearer "))
         .ok_or_else(|| CredentialError::NoVariable { server: server.into() })
 }
 
@@ -121,18 +196,119 @@ fn source<'a>(rules: &'a [ProxyRule], variable: &str, host: &str) -> Source<'a> 
     }
 }
 
-/// The value of the credential `server`'s registration names, for requests to `host`, as a session in `workspace`
-/// would send it.
+/// The value of `access`'s variable: a session's in `workspace` for github.com and Linear, else the user's own.
 pub async fn resolve(
     context: &super::Context<'_>,
     workspace: &crate::project::Workspace,
-    filter: &KeptGrants,
-    servers: &ResolvedMcp,
-    server: &str,
+    lookups: &Lookups,
+    access: &Access,
+) -> Result<Secret, CredentialError> {
+    match access {
+        Access::Linear { variable } => sessions(context, workspace, lookups, variable, super::linear::HOST).await,
+        Access::GitHub(agreed) => match agreed.host().is_github_com() {
+            true => {
+                let host = agreed.host().api_host();
+                sessions(context, workspace, lookups, agreed.variable(), &host).await
+            }
+            false => own(context, lookups, agreed).await,
+        },
+    }
+}
+
+/// What a request's two roles look up once between them, when one first needs it: each starts programs.
+pub struct Lookups {
+    /// The trust in the workspace's settings files, as the request read it.
+    files: crate::trust::WorkspaceTrust,
+    /// What a launch there follows, which fnox is asked for.
+    launch: std::sync::OnceLock<KeptGrants>,
+    /// The environment of the user's own login shell, whose files can take a second.
+    shell: tokio::sync::OnceCell<Option<launch::Env>>,
+}
+
+impl Lookups {
+    pub fn of(files: crate::trust::WorkspaceTrust) -> Self {
+        Self {
+            files,
+            launch: std::sync::OnceLock::new(),
+            shell: tokio::sync::OnceCell::new(),
+        }
+    }
+
+    fn launch(
+        &self,
+        context: &super::Context<'_>,
+        workspace: &crate::project::Workspace,
+    ) -> Result<&KeptGrants, launch::LaunchError> {
+        if let Some(known) = self.launch.get() {
+            return Ok(known);
+        }
+        let follows = (context.launch_trust)(workspace, self.files.clone())?.filter();
+        Ok(self.launch.get_or_init(|| follows))
+    }
+
+    async fn shell(&self, home: &std::path::Path) -> Option<&launch::Env> {
+        self.shell.get_or_init(|| launch::own_shell_env(home)).await.as_ref()
+    }
+}
+
+/// The value the user's own setup has for the variable they agreed to: their fnox configuration's or their login shell's,
+/// both read in their home folder, with nothing of a project.
+async fn own(context: &super::Context<'_>, lookups: &Lookups, agreed: &Agreed) -> Result<Secret, CredentialError> {
+    let (variable, host) = (agreed.variable().to_string(), agreed.host().api_host());
+    let home = &context.config.paths.home;
+    let shell = match context.config.env.login_shell {
+        true => Some(
+            lookups
+                .shell(home)
+                .await
+                .ok_or_else(|| CredentialError::NoShell { host: host.clone() })?,
+        ),
+        // The user turned it off: only fnox can say.
+        false => None,
+    };
+    let env = shell.cloned().unwrap_or_else(|| launch::bare_env(home));
+    // The program too is the one the user's own shell finds.
+    let fnox = integrations::resolve(Integration::Fnox, context.config, &env);
+    let proxy = match fnox.optional()? {
+        Some(program) => {
+            let place = launch::fnox_files::Place {
+                workspace: home,
+                checkout: home,
+                home,
+            };
+            // A yes to a repository's fnox files is for its sessions, never for this token.
+            let daemon = &context.integrations.fnox_daemon;
+            match launch::fnox::prepare(program, daemon, &env, place, &Approval::Own).await {
+                Ok(found) => found.proxy,
+                Err(FnoxError::NotAlone { file, .. }) => return Err(CredentialError::NotOwnFile { file, host }),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        None => None,
+    };
+    let rules = proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
+    match (source(rules, &variable, &host), &proxy) {
+        (Source::Fnox { secret }, Some(proxy)) => Ok(Secret(proxy.get(secret).await?)),
+        (Source::PlaceholderOnly, _) => Err(CredentialError::NoRuleForHost { variable, host }),
+        (Source::Environment, _) | (Source::Fnox { .. }, None) => shell
+            .and_then(|env| env.get(&variable))
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| Secret(value.clone()))
+            .ok_or(CredentialError::NotOwn { variable, host }),
+    }
+}
+
+/// The value a session in `workspace` would send to `host`.
+async fn sessions(
+    context: &super::Context<'_>,
+    workspace: &crate::project::Workspace,
+    lookups: &Lookups,
+    variable: &str,
     host: &str,
 ) -> Result<Secret, CredentialError> {
-    let variable = variable(servers, server)?;
+    let variable = variable.to_string();
     launch::check_workspace_links(&workspace.path)?;
+    let filter = lookups.launch(context, workspace)?;
     // fnox's rules first (milliseconds): a rule that supplies the variable needs no environment preparation.
     let proxy = match context.integrations.fnox.optional()? {
         Some(program) => {
@@ -279,6 +455,22 @@ mod tests {
             variable(&servers, "linear"),
             Err(CredentialError::NotRegistered { .. })
         ));
+    }
+
+    #[test]
+    fn a_local_github_server_names_its_variable_in_env() {
+        let servers = servers(serde_json::json!({
+            "remote": {"url": "https://x", "headers": {"Authorization": "Bearer ${REMOTE}"}},
+            "named": {"command": "docker", "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GHE_TOKEN}"}},
+            "inherits": {"command": "github-mcp-server", "env": {"GITHUB_HOST": "https://ghe.acme.com"}},
+            "literal": {"command": "docker", "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_x"}},
+        }));
+        assert_eq!(github_variable(&servers, "remote").unwrap(), "REMOTE");
+        assert_eq!(github_variable(&servers, "named").unwrap(), "GHE_TOKEN");
+        assert_eq!(github_variable(&servers, "inherits").unwrap(), GITHUB_TOKEN);
+        let literal = github_variable(&servers, "literal").unwrap_err();
+        assert!(matches!(literal, CredentialError::NoVariable { .. }));
+        assert!(!literal.to_string().contains("ghp_x"), "{literal}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::{
     ownership::{self, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach},
-    parse::{ConfigDoc, FileOrigin, load_mcp, read_config, read_text},
+    parse::{ConfigDoc, FileOrigin, RoleServer, load_mcp, read_config, read_text},
 };
 pub use crate::launch::SessionRuntime;
 use crate::{
@@ -24,8 +24,8 @@ use crate::{
             paths::{FilePair, PITON_DIR, Paths, Sharing},
             tables::{
                 BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, ProjectAppsTable, RoleTable,
-                RulesTable, SandboxSettings, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable,
-                WebSearchTable, WorkersTable, Workflows, WorkflowsTable,
+                RulesTable, SandboxSettings, SandboxTable, SessionsTable, Shipping, ShippingTable, Table, TableValue,
+                ToolsTable, TrustTable, WebSearchTable, WorkersTable, Workflows, WorkflowsTable,
                 bash::{self, BashTable},
                 forge::ForgeProvider,
                 sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
@@ -37,7 +37,7 @@ use crate::{
     project::Workspace,
 };
 
-/// An integration role (`[workflows.tracker]` or `[workflows.forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
+/// An integration role (`[workflows.tracker]` or `[forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
 /// "config"}`, `{"state": "off", "reason": "absent"}`, or `{"state": "off", "reason": "disabled", "path"}`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -54,6 +54,13 @@ pub enum RoleOff {
     Absent,
     /// `provider = "none"` in the nearest table.
     Disabled { path: PathBuf },
+}
+
+/// Each integration role's server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoleServers {
+    pub tracker: RoleServer,
+    pub forge: RoleServer,
 }
 
 /// One part of a workspace's configuration: its merged value, or why its files can't be used. Each consumer fails only
@@ -87,10 +94,12 @@ pub struct Resolved {
     #[serde(serialize_with = "section")]
     #[serde(rename = "workflows.tracker")]
     pub tracker: Section<Role<TrackerProvider>>,
-    /// The forge: the nearest `[workflows.forge]`, likewise.
+    /// The forge: the nearest `[forge]`, likewise.
     #[serde(serialize_with = "section")]
-    #[serde(rename = "workflows.forge")]
+    #[serde(rename = "forge")]
     pub forge: Section<Role<ForgeProvider>>,
+    /// Which server each of the two is on, known also when its table can't be used.
+    pub role_servers: RoleServers,
     #[serde(serialize_with = "section")]
     #[serde(rename = "tools.web_search")]
     pub web_search: Section<WebSearchTable>,
@@ -109,6 +118,9 @@ pub struct Resolved {
     /// `[apps]`, each of the project's apps whole.
     #[serde(serialize_with = "section")]
     pub apps: Section<ProjectAppsTable>,
+    /// `[shipping]`: how work lands, and what a file near the project proposes instead.
+    #[serde(serialize_with = "section")]
+    pub shipping: Section<Shipping>,
     /// Every level's servers.
     #[serde(serialize_with = "section")]
     pub mcp: Section<ResolvedMcp>,
@@ -163,19 +175,20 @@ impl Resolved {
     }
 
     /// Every part's name, for messages.
-    pub const PARTS: [&'static str; 19] = [
+    pub const PARTS: [&'static str; 20] = [
         "sandbox",
         "workers",
         "tools",
         "workflows.branches",
         "workflows.tracker",
-        "workflows.forge",
+        "forge",
         "tools.web_search",
         "trust",
         "models",
         "sessions",
         "chats",
         "apps",
+        "shipping",
         "mcp",
         "mcp_global",
         "policies",
@@ -202,6 +215,7 @@ impl Resolved {
             working_cap: _,
             chats,
             apps,
+            shipping,
             mcp,
             mcp_global,
             policies,
@@ -209,6 +223,7 @@ impl Resolved {
             instructions,
             rules,
             workflows,
+            role_servers: _,
             untrusted: _,
             left_out: _,
             workspace: _,
@@ -226,13 +241,14 @@ impl Resolved {
             ("tools", tools.as_ref().err()),
             ("workflows.branches", branches.as_ref().err()),
             ("workflows.tracker", tracker.as_ref().err()),
-            ("workflows.forge", forge.as_ref().err()),
+            ("forge", forge.as_ref().err()),
             ("tools.web_search", web_search.as_ref().err()),
             ("trust", trust.as_ref().err()),
             ("models", models.as_ref().err()),
             ("sessions", sessions.as_ref().err()),
             ("chats", chats.as_ref().err()),
             ("apps", apps.as_ref().err()),
+            ("shipping", shipping.as_ref().err()),
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
@@ -597,6 +613,30 @@ impl Docs {
         Ok(Workflows::decide(
             parts.into_iter().map(|(table, doc)| (table, doc.origin.path.as_path())),
         ))
+    }
+
+    /// How work lands. `forge` is the resolved role: its broken table says nothing about whether there's one.
+    fn shipping(&self, forge: &Section<Role<ForgeProvider>>, source: &Path) -> Section<Shipping> {
+        let invalid = |reason: String| ConfigError::invalid(source.join(PITON_DIR), reason);
+        let forge = match forge {
+            Ok(Role::On { .. }) => true,
+            Ok(Role::Off(_)) => false,
+            Err(e) => return Err(invalid(format!("how work lands depends on the forge: {e}"))),
+        };
+        let parts = self.parts::<ShippingTable>(Table::Shipping)?;
+        let parts = parts
+            .into_iter()
+            .map(|(table, doc)| (table, doc.origin.level, doc.origin.path.as_path()));
+        Shipping::decide(parts, forge).map_err(|e| invalid(e.to_string()))
+    }
+
+    /// Where an integration role is, by the nearest file that has its table, or that can't be read.
+    fn role_server(&self, table: Table) -> RoleServer {
+        let of = |doc: &Doc| match doc {
+            Doc::Read(doc) => doc.role_server(table),
+            Doc::Failed { path, .. } => Some(RoleServer::Unclear { path: path.clone() }),
+        };
+        self.docs.iter().rev().find_map(of).unwrap_or(RoleServer::Usual)
     }
 
     /// An integration role: the nearest file's table, whole.
@@ -1032,6 +1072,7 @@ fn read_chain(
             .collect(),
     });
 
+    let forge = docs.role::<ForgeProvider>(Table::Forge);
     let models = docs.merged::<ModelsTable>(Table::Models);
     let sessions = docs.merged::<SessionsTable>(Table::Sessions).and_then(|table| {
         if let Some(crate::config::tables::sessions::Selection::Named(name)) = &table.defaults.models
@@ -1058,7 +1099,12 @@ fn read_chain(
         branches: docs.merged(Table::Branches),
         // Each table whole: a nearer level's replaces a farther one's.
         tracker: docs.role::<TrackerProvider>(Table::Tracker),
-        forge: docs.role::<ForgeProvider>(Table::Forge),
+        role_servers: RoleServers {
+            tracker: docs.role_server(Table::Tracker),
+            forge: docs.role_server(Table::Forge),
+        },
+        shipping: docs.shipping(&forge, &chain.source),
+        forge,
         web_search: docs.merged(Table::WebSearch),
         trust: docs.merged(Table::Trust),
         models,
@@ -1604,7 +1650,7 @@ default_mode = "ask"
         write(&t.global.join("agents/rules/a.md"), "rule\n");
         write(
             &parent.join(".piton/config.toml"),
-            "[sandbox.filesystem]\n\"~/Projects/work/.pi\" = \"write\"\n[workflows.tracker]\nprovider = \"none\"\n[workflows.forge]\nprovider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+            "[sandbox.filesystem]\n\"~/Projects/work/.pi\" = \"write\"\n[workflows.tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
         );
         write(
             &repo.join(".piton/config.toml"),
@@ -1746,7 +1792,7 @@ canceled = "Canceled"
         assert!(resolve_workflows(&source(repo.clone()), &t.paths).is_err());
         std::fs::remove_file(parent.join(".piton/config.local.toml")).unwrap();
 
-        // [workflows.tracker] is replaced whole by the nearer level (the parent's turns it off); [workflows.forge] comes from the parent.
+        // [workflows.tracker] is replaced whole by the nearer level (the parent's turns it off); [forge] comes from the parent.
         let tracker = serde_json::to_value(r.tracker.as_ref().unwrap()).unwrap();
         assert_eq!(tracker["state"], "on");
         assert_eq!(tracker["path"], repo.join(".piton/config.toml").to_str().unwrap());
@@ -2034,6 +2080,60 @@ deny = ["bash(rm *)"]
     }
 
     /// A broken table fails only its part; a file that isn't TOML fails every part that reads config.toml.
+    #[test]
+    fn a_roles_server_is_known_when_its_table_is_broken() {
+        let t = tree();
+        let repo = t.home.join("repo");
+        let (shared, local) = (repo.join(".piton/config.toml"), repo.join(".piton/config.local.toml"));
+        let servers = || {
+            run(&t, &source(repo.clone()), SessionRuntime::Host)
+                .unwrap()
+                .role_servers
+        };
+        let other = |path: &Path| RoleServer::Other {
+            host: crate::config::tables::integration::GitHubHost::parse("ghe.acme.com").unwrap(),
+            path: path.into(),
+        };
+        let unclear = |path: &Path| RoleServer::Unclear { path: path.into() };
+        let whole = "provider = \"github\"\nmcp_server = \"g\"\nrepository = { owner = \"o\", repo = \"r\" }\n";
+
+        // One role's broken table says nothing about the other's, whichever it is.
+        write(
+            &shared,
+            &format!("[workflows.tracker]\nprovider = \"github\"\n[forge]\nhost = \"ghe.acme.com\"\n{whole}"),
+        );
+        assert_eq!(
+            (servers().tracker, servers().forge),
+            (RoleServer::Usual, other(&shared))
+        );
+        write(
+            &shared,
+            &format!("[forge]\n{whole}[workflows.tracker]\n\"h\\u006fst\" = \"ghe.acme.com\"\n"),
+        );
+        assert_eq!(
+            (servers().tracker, servers().forge),
+            (other(&shared), RoleServer::Usual)
+        );
+        // What's no server's name could be meant as any.
+        for host in ["\"https://ghe.acme.com\"", "7", "[\"ghe.acme.com\"]"] {
+            write(&shared, &format!("[forge]\nhost = {host}\n{whole}"));
+            assert_eq!(servers().forge, unclear(&shared), "{host}");
+        }
+        // github.com by name, and a comment, are no other server.
+        write(
+            &shared,
+            &format!("[forge]\n# host = \"ghe.acme.com\"\nhost = \"github.com\"\nx = 1\n{whole}"),
+        );
+        assert_eq!(servers().forge, RoleServer::Usual);
+        // The nearest file decides, also when nothing of it can be read.
+        write(&local, &format!("[forge]\nhost = \"ghe.acme.com\"\n{whole}"));
+        assert_eq!(servers().forge, other(&local));
+        write(&local, "[forge]\nprovider = \"none\"\n");
+        assert_eq!(servers().forge, RoleServer::Usual);
+        write(&local, "[forge\n");
+        assert_eq!((servers().tracker, servers().forge), (unclear(&local), unclear(&local)));
+    }
+
     #[test]
     fn a_broken_table_fails_only_its_part() {
         let t = tree();

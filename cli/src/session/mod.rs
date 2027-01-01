@@ -430,6 +430,10 @@ pub enum SessionCmd {
     Pick {
         asked: crate::agent::preview_picks::Asked,
     },
+    /// Piton asks about what the project's files propose: it waits its turn in the session's questions.
+    AgreementQuestion {
+        asked: crate::agent::agreement_question::Asked,
+    },
     /// Updating the source's branch after shipping changes protected files (agent.sock): it waits its turn in the
     /// session's questions.
     SourceUpdateQuestion {

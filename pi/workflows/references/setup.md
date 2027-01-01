@@ -86,7 +86,7 @@ username = "alex"
 
 ## Integration configuration
 
-Both roles are optional: `[workflows.tracker]` (GitHub or Linear) and `[workflows.forge]` (GitHub) in `.piton/config.toml`. A missing table turns the role off ([when a role is off](./integrations/shared.md#when-a-role-is-off)).
+Both roles are optional: `[workflows.tracker]` (GitHub or Linear) and `[forge]` (GitHub) in `.piton/config.toml`. A missing table turns the role off ([when a role is off](./integrations/shared.md#when-a-role-is-off)).
 
 - `provider = "none"`, with no other key, turns a role off explicitly, including one a parent folder configures. A person can set it in `.piton/config.local.toml` to work without the tracker.
 - An invalid table fails; it never turns a role off silently.

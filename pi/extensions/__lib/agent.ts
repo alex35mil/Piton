@@ -1335,7 +1335,7 @@ export function retrySession(session: SessionChannel, failed: number, signal?: A
 // read an entity back. Directories are absolute on the wire; the daemon answers with them relative to the source's
 // `.piton/.local/`.
 
-/** A tracker item's stable ID: `github:<owner>/<repo>#<n>` (lowercased names), `linear:issue:<uuid>`, `linear:project:<uuid>`. */
+/** A tracker item's stable ID: `github:[<host>/]<owner>/<repo>#<n>` (lowercased names; a host only when it isn't github.com), `linear:issue:<uuid>`, `linear:project:<uuid>`. */
 export type TrackerItemId = string
 
 /** A tracker item's facts as last seen. */

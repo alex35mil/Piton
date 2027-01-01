@@ -195,12 +195,13 @@ impl Daemon {
             true => TrackerState::Available,
             false => TrackerState::None,
         };
+        let forge = matches!(resolved.forge, Ok(crate::config::Role::On { .. }));
         let tracker = match workflows {
-            WorkflowsState::Off => TrackerState::None,
-            WorkflowsState::NotSetUp | WorkflowsState::Ready => role_on(
-                matches!(resolved.tracker, Ok(crate::config::Role::On { .. }))
-                    || matches!(resolved.forge, Ok(crate::config::Role::On { .. })),
-            ),
+            // Only the forge is read without the workflows.
+            WorkflowsState::Off => role_on(forge),
+            WorkflowsState::NotSetUp | WorkflowsState::Ready => {
+                role_on(forge || matches!(resolved.tracker, Ok(crate::config::Role::On { .. })))
+            }
         };
         let (project, first_open) = {
             let state = lock(&self.state);

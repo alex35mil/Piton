@@ -1390,5 +1390,7 @@ enum Fixtures {
         static let changes = numbered(3)
         /// Every kind of field.
         static let form = numbered(4)
+        /// Another server for the project's token, which only the user can allow.
+        static let agreement = numbered(6)
     }
 }

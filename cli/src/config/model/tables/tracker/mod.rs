@@ -11,7 +11,9 @@ use toml::{Spanned, de::DeValue};
 use self::labels::{AppliedGroup, GitHubLabels, ItemType, LinearLabels};
 use super::{
     ReadError, Table,
-    integration::{GitHubProvider, Line, McpServerName, Number, Providers, Repository, RoleTable, Text, read_provider},
+    integration::{
+        GitHubHost, GitHubProvider, Line, McpServerName, Number, Providers, Repository, RoleTable, Text, read_provider,
+    },
 };
 use crate::config::model::key::{Issue, Key};
 
@@ -65,7 +67,11 @@ impl Providers for TrackerProvider {
 pub struct GitHubTracker {
     /// `github`.
     pub provider: GitHubProvider,
-    /// The GitHub MCP server the workflows call.
+    /// The GitHub server: `github.com` when unset, or a company's own GitHub Enterprise, like `ghe.example.com`. Piton
+    /// asks before it sends anything to another server than github.com.
+    #[serde(default, skip_serializing_if = "GitHubHost::is_github_com")]
+    pub host: GitHubHost,
+    /// The GitHub MCP server whose token Piton uses, and which the workflows call.
     pub mcp_server: McpServerName,
     /// The repository whose issues are the items.
     pub repository: Repository,

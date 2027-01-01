@@ -134,31 +134,33 @@ impl Daemon {
         ItemStart::of_found(self.recorded_kind(source, &found.id), &found.kind)
     }
 
-    /// What `item` starts in `source`: the relations' recorded kind, else the tracker's, read with the item's reference
-    /// (or its link, when it has none) as the tracker step's own lookup does. Refused when the tracker can't be read.
+    /// What `item` starts in `source`: the relations' recorded kind, else the tracker's, read where the item itself is
+    /// (`tracker::look_up`). Refused when the tracker, or what's recorded, can't be read.
     pub(in crate::daemon) async fn item_start(
         &self,
         source: &Path,
         item: &TrackerItem,
     ) -> Result<ItemStart, RouteError> {
-        if let Some(kind) = self.recorded_kind(source, &item.id) {
-            return Ok(ItemStart::of_recorded(kind));
-        }
         let name = item.reference.clone().unwrap_or_else(|| item.title.clone());
         let unreadable = |message: String| RouteError::ItemUnreadable {
             reference: name.clone(),
             message,
         };
+        // One that can't be read isn't one there's no record of: no server is asked.
+        let recorded = lock(&self.state).workflow_entity_kind(source, &item.id);
+        if let Some(kind) = recorded.map_err(|e| unreadable(format!("what Piton recorded of it can't be read: {e}")))? {
+            return Ok(ItemStart::of_recorded(kind));
+        }
         // Every tracker list names an item by its reference, or a Linear Project by its link: an item with neither
         // (named by its ID alone, as a test's or a script's) wasn't picked from one, and starts a session.
-        let Some(query) = item.reference.clone().or_else(|| item.url.clone()) else {
+        if item.reference.is_none() && item.url.is_none() {
             crate::log!(
                 "{}: no reference or link to read its kind by: a session of its own",
                 item.id
             );
             return Ok(ItemStart::Session);
-        };
-        match self.tracker_search(&self.project_source(source)?, &query).await {
+        }
+        match self.tracker_item(&self.project_source(source)?, item).await {
             Ok(Listing::Ready { items, .. }) => items
                 .iter()
                 .find(|found| found.id == item.id)

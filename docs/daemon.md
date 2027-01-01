@@ -187,10 +187,10 @@ your comments and order, writing through a symlink into a dotfiles repository, a
 when you check Local. A list they write goes one item per line once it has two items, and its items keep their
 comments. The whole layout, including repository and parent-folder levels and where each key may be set,
 is in "Configuration and state" in [design.md](design.md); `piton config check` validates a workspace's configuration
-(`[workflows.tracker]` and `[workflows.forge]` included) and the host and client files, naming each error's line and key, lists the files
+(`[workflows.tracker]` and `[forge]` included) and the host and client files, naming each error's line and key, lists the files
 it reads, and warns about a path under another user's home or a secret in a file Git tracks; `piton config set KEY
 VALUE [--global | --scope host|client] [--local]` changes one key the same way the apps do; `piton config validate
-TABLE VALUE` checks one table's JSON value (`piton config validate workflows.forge '{"provider": "none"}'`) without a file.
+TABLE VALUE` checks one table's JSON value (`piton config validate forge '{"provider": "none"}'`) without a file.
 
 An MCP server's `"auth": { "provider": "<name>" }` sends that provider's stored credential to the server's URL.
 Set it only in `~/.config/piton/mcp.json` or `~/.config/piton/mcp.local.json`. Piton rejects it in parent-folder
@@ -683,7 +683,7 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   merge_queue = false       # agents that ship into the same branch don't take turns
   ```
 
-  It doesn't depend on `[workflows.tracker]` or `[workflows.forge]`: with workflows on and neither set, `/project-setup` is how a project
+  It doesn't depend on `[workflows.tracker]` or `[forge]`: with workflows on and neither set, `/project-setup` is how a project
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
   `workflows: on`, `workflows: on, merge queue off`, or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
@@ -720,13 +720,105 @@ the credential your sessions use there: the variable the tracker's MCP server na
 - **Without fnox:** `VAR` must be in the environment a session gets in the project (your login shell's, or the
   project's mise environment). A missing variable fails with its name.
 
-The daemon itself connects to the tracker's API (`api.github.com` or `api.linear.app`): a network filter such as
+The daemon itself connects to the tracker's API (`api.github.com`, `api.linear.app`, or your [own server](#the-forge-and-github-enterprise)): a network filter such as
 Little Snitch must allow `piton` to reach it, or each request fails after the connection is reset. The value is used
 for the request only; it's never cached, stored, or logged. Behind fnox, every list and search
 waits for fnox to read the secret: about 2 s from 1Password, against tens of milliseconds from the keychain. To pay
 that once per session of fnox's own daemon instead, turn it on in your fnox config (`[daemon] enabled = true`); it
 keeps read secrets in its memory until it stops (8 h idle by default). The daemon's log names each request's steps
 with their times (`tracker priority list in <project>: 10 items in …ms (config …, workers …, credential …, tracker …)`).
+
+### The forge and GitHub Enterprise
+
+`[forge]` says where a project's pull requests go. It needs no tracker and no workflows, and a tracker needs no forge. Set it
+in the project or a parent folder, never globally:
+
+```toml
+[forge]
+provider = "github"             # or "none"
+host = "ghe.example.com"        # your company's server; github.com when unset
+mcp_server = "github"           # whose token Piton uses
+repository = { owner = "acme", repo = "app" }
+```
+
+`[workflows.tracker]` takes the same `host`. For now, the workflows' own tools work only with github.com: with another host they
+behave as if that role was off, and a session for one of its items starts without a workflow command. `/project-setup` stops and
+changes nothing in such a project: edit its files yourself.
+
+**Piton asks before it uses another server or repository.** A repository can bring any of these files along, so whichever file
+names them, they're only a proposal. You're asked once, when a session starts in the project, about:
+
+- a tracker or forge on any server but github.com;
+- a forge that isn't the repository your clone's `origin` fetches from and pushes to, such as a fork's upstream. Any
+  other spelling than GitHub's own (`https://github.com/you/app`, `git@github.com:you/app`, or
+  `ssh://git@github.com/you/app`, with or without `.git`) is asked about too, such as an SSH alias or a login in the address.
+
+Until you allow it, nothing is sent there and the token isn't read. An answer is for exactly what the question showed: the
+server, the repository, the token's variable, and the remotes. When one of them changes, Piton asks again, also when another
+repository is put in the project's folder. A project with neither a remote nor a commit can't be told from another, so commit
+something first. *Not now* decides nothing.
+
+```sh
+piton agreements status [<path>] [--json]  # what the project's files propose, each with its ID
+piton agreements allow <id> [<path>]       # exactly what has this ID; refused when it changed since
+piton agreements deny <id> [<path>]        # don't use it, and don't ask again
+piton agreements reset [<path>]            # forget the project's answers
+```
+
+**The token for another server is your own.** Piton takes it from your login shell (`$SHELL -l`, started in your home folder), or
+from the fnox configuration that applies in your home folder, with a `[[proxy.rules]]` secret rule for the server's API host.
+A token that only the project's mise or fnox files provide isn't used: such a file could make the name stand for another
+secret. The variable's name is the MCP server's: the one in its `Authorization: Bearer ${VAR}` header, or for a server started
+by a command, the one its `env.GITHUB_PERSONAL_ACCESS_TOKEN = "${VAR}"` names.
+
+With `login_shell = false` in `config.host.toml`, Piton doesn't start your login shell, so a token that only your shell's files
+export isn't found. The simplest way out is to turn `login_shell` on again and restart Piton. With it off, your own fnox needs a
+rule for the server, and Piton looks for fnox, and fnox for the programs it starts (such as 1Password's `op`), only in
+`/usr/local/bin` and the system's folders. Homebrew's on Apple silicon isn't one of them. For fnox itself a full path works too:
+`command = ["/opt/homebrew/bin/fnox"]` in `[integrations.fnox]`.
+
+**Versions.** By GitHub's published schemas, a board needs GitHub Enterprise Server 3.20, or 3.21 when Priority is an issue
+field. It hasn't been tried against a real server. The server's certificate must be from an authority your Mac's `piton`
+accepts.
+
+**Limits with GitHub Enterprise:**
+
+- **The workflows don't work with it yet.** `/task`, `/epic`, and `/pr` can't read or change its issues, boards, and pull
+  requests. Piton still lists and finds its items, and starts a session for one with its title as the prompt. Tell the agent there
+  what to do, and give it the server's own MCP server or `gh` for the rest.
+- **`/project-setup` stops** in a project with a role on such a server, and changes nothing. Write the tables into the project's
+  files yourself, as above.
+- **A board link of an owner who was renamed isn't found.** Piton doesn't follow the server's redirect, since your token is only
+  for the address it was given. Put the new name into the project's settings.
+- **The question covers only what Piton itself does.** An agent's own `git push` and its MCP calls use the session's logins and
+  aren't asked about here. The sandbox's network rules decide which servers a sandboxed session reaches.
+
+**Limits with remotes:**
+
+- **A remote written in another way than GitHub's own three is asked about, though it may be the same repository:** an SSH alias, a
+  user name in an `https` address, a port, capitals in `github.com`, or a slash at the end. Allow it once, or write it GitHub's
+  way: `git remote set-url origin git@github.com:you/app.git`. Changing how it's written later asks again.
+- **Some remotes are refused instead of asked about,** and the forge isn't used: one with a password Piton can't leave out of the
+  question, such as in `ssh://me:password@…` or with a `%` in it, and one that Git hands to another program, such as
+  `codecommit://…` or `ext::…`. Keep the password in Git's credential helper, and give `origin` a plain address. The other
+  one can be a second remote.
+- **A clone without an `origin` is refused when Git would still go somewhere for that name,** by an old file in `.git/remotes` or
+  `.git/branches`, a rewritten name, or a folder called `origin`. Add the remote with `git remote add origin <address>`.
+
+`piton agreements status` says which of these it is.
+
+### How work lands
+
+```toml
+[shipping]
+lands_by = "pull-request"   # local-merge, commits-on-target, or push-only
+```
+
+Unset, it's a pull request in a project with a `[forge]`, else a local merge. In your global `config.toml` it applies to every
+project. A parent folder's file or the project's `config.local.toml` proposes it, and Piton asks as above. The repository's
+committed `config.toml` can't hold it, nor a `config.local.toml` that came with it in Git. `pull-request` needs a `[forge]`.
+
+Nothing acts on it yet: agents ship as their workflow says. `piton agreements status` shows what applies.
 
 ### Integrations
 
@@ -2220,7 +2312,7 @@ them on demand: nothing goes into a system prompt.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
   `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
   client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[apps]`,
-  `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
+  `[workflows.tracker]`, `[forge]`, `[shipping]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 
 The server only reads and changes configuration. It can't start sessions or workers. Outside a session it never

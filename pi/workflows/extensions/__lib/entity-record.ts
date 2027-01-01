@@ -151,14 +151,21 @@ export function githubItemId(repository: { owner: string; repo: string }, number
 export const linearIssueId = (uuid: string): TrackerItemId => `linear:issue:${uuid}`
 export const linearProjectId = (uuid: string): TrackerItemId => `linear:project:${uuid}`
 
-/** The parts of a stable ID: a GitHub issue, a Linear issue, or a Linear Project. */
+/** The parts of a stable ID: a GitHub issue (with its server when that isn't github.com), a Linear issue, or a Linear Project. */
 export type ParsedItemId =
-    | { provider: "github"; owner: string; repo: string; number: number }
+    | { provider: "github"; host?: string; owner: string; repo: string; number: number }
     | { provider: "linear"; resource: "issue" | "project"; id: string }
 
 export function parseItemId(id: TrackerItemId): ParsedItemId {
-    const github = /^github:([^/#\s]+)\/([^/#\s]+)#([1-9][0-9]*)$/.exec(id)
-    if (github) return { provider: "github", owner: github[1], repo: github[2], number: Number(github[3]) }
+    const github = /^github:(?:([^/#\s]+)\/)?([^/#\s]+)\/([^/#\s]+)#([1-9][0-9]*)$/.exec(id)
+    if (github)
+        return {
+            provider: "github",
+            ...(github[1] === undefined ? {} : { host: github[1] }),
+            owner: github[2],
+            repo: github[3],
+            number: Number(github[4]),
+        }
     const linear = /^linear:(issue|project):(\S+)$/.exec(id)
     if (linear) return { provider: "linear", resource: linear[1] as "issue" | "project", id: linear[2] }
     throw new Error(`${JSON.stringify(id)} isn't a tracker item ID`)

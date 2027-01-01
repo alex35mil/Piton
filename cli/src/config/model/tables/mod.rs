@@ -16,6 +16,7 @@ pub mod project_apps;
 pub mod rules;
 pub mod sandbox;
 pub mod sessions;
+pub mod shipping;
 pub mod tools;
 pub mod tracker;
 pub mod trust;
@@ -40,6 +41,7 @@ pub use self::{
         ServiceKey, ServiceName, Silence, SilenceTarget,
     },
     sessions::{SessionPermission, SessionsTable},
+    shipping::{Shipping, ShippingTable},
     tools::ToolsTable,
     tracker::TrackerTable,
     trust::{Reconfirm, TrustTable},
@@ -68,10 +70,11 @@ pub enum Table {
     Sessions,
     Chats,
     Apps,
+    Shipping,
 }
 
 impl Table {
-    pub const ALL: [Table; 14] = [
+    pub const ALL: [Table; 15] = [
         Table::Sandbox,
         Table::Workers,
         Table::Tools,
@@ -86,6 +89,7 @@ impl Table {
         Table::Sessions,
         Table::Chats,
         Table::Apps,
+        Table::Shipping,
     ];
 
     /// The table's name in the file, dotted when it's inside another (`workflows.tracker`).
@@ -96,7 +100,7 @@ impl Table {
             Table::Tools => "tools",
             Table::Branches => "workflows.branches",
             Table::Tracker => "workflows.tracker",
-            Table::Forge => "workflows.forge",
+            Table::Forge => "forge",
             Table::WebSearch => "tools.web_search",
             Table::Trust => "trust",
             Table::Rules => "rules",
@@ -105,6 +109,7 @@ impl Table {
             Table::Sessions => "sessions",
             Table::Chats => "chats",
             Table::Apps => "apps",
+            Table::Shipping => "shipping",
         }
     }
 
@@ -151,7 +156,8 @@ impl Table {
             | Table::Models
             | Table::Sessions
             | Table::Chats
-            | Table::Apps => None,
+            | Table::Apps
+            | Table::Shipping => None,
         }
     }
 
@@ -161,7 +167,7 @@ impl Table {
         match self {
             // What the sandbox opens, which tools run unasked, what the daemon does for workers without asking, how
             // a repository's grants are re-checked, where and with which models sessions run, which MCP servers
-            // workflows call, and the commands a project app runs.
+            // workflows call, where the daemon's token and the project's work go, and the commands a project app runs.
             Table::Sandbox
             | Table::Workers
             | Table::Tools
@@ -170,6 +176,7 @@ impl Table {
             | Table::Models
             | Table::Tracker
             | Table::Forge
+            | Table::Shipping
             | Table::Apps => Reach::Agent,
             Table::Branches | Table::WebSearch | Table::Rules | Table::Workflows | Table::Chats => Reach::Neutral,
         }
@@ -192,11 +199,12 @@ pub enum Reach {
 
 /// Every key with its own placement rule, as the schema shows it. The tables' [`TableValue::ruled_keys`] report the
 /// keys a file sets; a test checks each is listed here. `sessions.defaults.runtime` is ruled only when it's `"host"`.
-pub const RULED_KEYS: [(&str, Rule); 4] = [
+pub const RULED_KEYS: [(&str, Rule); 5] = [
     ("workflows.branches.username", Rule::USERS_OWN),
     ("trust.reconfirm", Rule::USERS_OWN),
     ("tools.web_search.api_key", Rule::LOCAL),
     ("sessions.defaults.runtime", Rule::USERS_OWN),
+    ("shipping.lands_by", Rule::USERS_OWN),
 ];
 
 impl Reach {
@@ -373,7 +381,7 @@ mod tests {
     #[test]
     fn ruled_keys_are_listed() {
         let file = "[workflows.branches]\nusername = \"a\"\n[trust]\nreconfirm = \"never\"\n[tools.web_search]\napi_key = \"k\"\n\
-                    [sessions.defaults]\nruntime = \"host\"\n";
+                    [sessions.defaults]\nruntime = \"host\"\n[shipping]\nlands_by = \"push-only\"\n";
         let doc: toml::Table = toml::from_str(file).unwrap();
         let mut ruled = Vec::new();
         ruled.extend(
@@ -398,6 +406,13 @@ mod tests {
                 .unwrap()
                 .ruled_keys(),
         );
+        ruled.extend(
+            doc["shipping"]
+                .clone()
+                .try_into::<ShippingTable>()
+                .unwrap()
+                .ruled_keys(),
+        );
         assert_eq!(ruled, RULED_KEYS.to_vec());
     }
 
@@ -419,7 +434,8 @@ mod tests {
             ("workflows.branches.format", Reach::Neutral),
             ("tools.web_search.api_key", Reach::Neutral),
             ("workflows.tracker.provider", Reach::Agent),
-            ("workflows.forge", Reach::Agent),
+            ("forge", Reach::Agent),
+            ("shipping.lands_by", Reach::Agent),
             ("tools.permissions.allow", Reach::Agent),
             ("workflows", Reach::Agent),
             ("tools", Reach::Agent),
@@ -434,10 +450,7 @@ mod tests {
     #[test]
     fn tables_inside_others() {
         let inside = |table: Table| table.inside().map(Table::name).collect::<Vec<_>>();
-        assert_eq!(
-            inside(Table::Workflows),
-            ["workflows.branches", "workflows.tracker", "workflows.forge"]
-        );
+        assert_eq!(inside(Table::Workflows), ["workflows.branches", "workflows.tracker"]);
         assert_eq!(inside(Table::Tools), ["tools.web_search"]);
         assert!(inside(Table::Tracker).is_empty() && inside(Table::Sandbox).is_empty());
     }

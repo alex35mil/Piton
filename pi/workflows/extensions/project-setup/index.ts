@@ -52,6 +52,7 @@ import {
 } from "./linear-statuses.js"
 import { describeOutcome, runGuidedSetup, type SetupHost, SetupStepSchema } from "./guided/index.js"
 import { setupReload } from "./guided/reload.js"
+import { refuseOtherServer } from "./other-server.js"
 import { configureProjectMcp, ProjectMcpConfigurationSchema } from "./mcp.js"
 import { configureProject, ProjectConfigurationSchema } from "./configuration.js"
 import { INCOMING_PR_WORKFLOW_PATH, IncomingPrIntakeSchema, renderIncomingPrIntake } from "./incoming-pr-intake.js"
@@ -160,6 +161,7 @@ export default function (pi: ExtensionAPI): void {
             "Add approved official Linear/GitHub MCP registrations to committed or local project settings without storing credentials or changing the Git index.",
         parameters: ProjectMcpConfigurationSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            refuseOtherServer(ctx.cwd)
             if (!ctx.isProjectTrusted())
                 throw new Error("Trust this project before configuring project MCP registrations")
             const configured = await configureProjectMcp(ctx.cwd, params)
@@ -185,6 +187,7 @@ export default function (pi: ExtensionAPI): void {
             "Write the approved branch format, tracker, and forge to .piton/config.toml, and a username to .piton/config.local.toml (kept outside Git). Pass the tracker and forge objects exactly as the setup tools returned them. Keeps the files' other settings, comments, and layout.",
         parameters: ProjectConfigurationSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            refuseOtherServer(ctx.cwd)
             const configured = await configureProject(ctx.cwd, params)
             return {
                 content: [{ type: "text" as const, text: JSON.stringify(configured) }],
@@ -215,6 +218,7 @@ export default function (pi: ExtensionAPI): void {
             "Merge approved MCP allow and ask rules into project or local permission settings. Skip covered or blocked allows, preserve ask/deny and unrelated settings, and keep local settings outside Git.",
         parameters: ProjectPermissionConfigurationSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            refuseOtherServer(ctx.cwd)
             const parsed = parse(ProjectPermissionConfigurationValidator, params)
             const file = projectConfigPath(resolveSettings(ctx.cwd), parsed.target === "local" ? "local" : "shared")
             const configured = await withFileMutationQueue(file, async () =>
@@ -233,7 +237,8 @@ export default function (pi: ExtensionAPI): void {
         description:
             "Read Linear workspace identity, viewer Full Name/Username, teams, issue statuses, and Project statuses through the public GraphQL API without exposing credentials or performing mutations. Returns the status defaults and, per team, a proposed status mapping for the user to confirm.",
         parameters: LinearWorkspaceInspectionToolSchema,
-        async execute(_toolCallId, params, signal) {
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+            refuseOtherServer(ctx.cwd)
             const result = await inspectLinearWorkspace(params, { signal })
             return {
                 content: [{ type: "text" as const, text: JSON.stringify(result) }],
@@ -248,7 +253,8 @@ export default function (pi: ExtensionAPI): void {
         description:
             "Plan the Linear issue statuses (in the team) and workspace Project statuses to create so each lifecycle key maps to one status. Validates existing choices, computes positions, warns when the viewer isn't a workspace admin, and returns a planHash; changes nothing.",
         parameters: PreviewLinearStatusSetupSchema,
-        async execute(_toolCallId, params, signal) {
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+            refuseOtherServer(ctx.cwd)
             const result = await previewLinearStatusSetup(params, { signal })
             return {
                 content: [{ type: "text" as const, text: JSON.stringify(result) }],
@@ -263,7 +269,8 @@ export default function (pi: ExtensionAPI): void {
         description:
             "Create the approved Linear statuses by exact planHash: Project statuses first, then issue statuses. Never renames, reorders, archives, or deletes existing statuses. Confirms a failed create by reading again, verifies every mapping, and returns the statuses configuration to save.",
         parameters: ApplyLinearStatusSetupSchema,
-        async execute(_toolCallId, params, signal) {
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+            refuseOtherServer(ctx.cwd)
             const result = await applyLinearStatusSetup(params, { signal })
             return {
                 content: [{ type: "text" as const, text: JSON.stringify(result) }],
@@ -319,6 +326,7 @@ export default function (pi: ExtensionAPI): void {
                 return args as Static<typeof parameters>
             },
             async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+                refuseOtherServer(ctx.cwd)
                 const input = parseLabelSetupInput(operation, params)
                 const result = await runLabelSetup(input, { cwd: ctx.cwd, signal })
                 return {
@@ -346,7 +354,8 @@ export default function (pi: ExtensionAPI): void {
             description:
                 "Inspect Projects and views, preview or apply explicitly approved fields, repository association, and view presentation through GitHub's documented APIs. Return guided UI steps for unsupported settings; never claim manual completion or expose credentials.",
             parameters,
-            async execute(_toolCallId, params, signal) {
+            async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+                refuseOtherServer(ctx.cwd)
                 const input = parse(GitHubProjectSetupToolValidator, {
                     ...parse(validator, params),
                     operation,

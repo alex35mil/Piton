@@ -7,6 +7,7 @@
 //! - [`awake`], [`watch`]: keep-awake, and reloading on file changes.
 
 mod agent_conversations;
+mod agreements;
 mod awake;
 mod blockers;
 mod browser;
@@ -68,6 +69,7 @@ use tokio::{
 };
 
 pub use self::{
+    agreements::Agreements,
     browser::Getting,
     chats::{ChatEntry, ChatRequestError, ChatState},
     conversation::Conversation,
@@ -191,6 +193,8 @@ pub struct Daemon {
     first_runs: Mutex<std::collections::BTreeSet<SessionKey>>,
     /// The projects whose Statuses are being written to their tracker (`status_publishing`).
     publishing: Mutex<status_publishing::Publishing>,
+    /// What a session asks about its project's files now (`agreements`).
+    asking_agreements: Mutex<agreements::Asking>,
     /// The chats the user let start sessions until the daemon restarts (`session_starts`).
     session_starts: session_starts::Grants,
     /// Messages between agents: the loop limit's counts and the child events last sent (`messages`).
@@ -380,6 +384,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         searched: Default::default(),
         context_reads: Mutex::new(context::Reads::default()),
         publishing: Mutex::default(),
+        asking_agreements: Mutex::default(),
         first_runs: Mutex::default(),
         session_starts: session_starts::Grants::default(),
         mailbox: Mutex::new(messages::Mailbox::default()),
@@ -1240,9 +1245,27 @@ impl Daemon {
         })
     }
 
-    /// A workspace's trust, from its configuration and what's recorded. A local file seen in the repository for the first
-    /// time is recorded, so it stays the repository's.
+    /// A workspace's trust, from its configuration and what's recorded: what a launch there follows. It runs fnox in the
+    /// workspace, to ask about a repository's fnox files.
     pub fn trust_state(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        self.launch_trust(workspace, self.files_trust(workspace)?)
+    }
+
+    /// [`Daemon::trust_state`], from the trust in the workspace's settings files as [`Daemon::files_trust`] read it.
+    pub(crate) fn launch_trust(
+        &self,
+        workspace: &Workspace,
+        files: crate::trust::WorkspaceTrust,
+    ) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        let recorded = |key: crate::state::TrustKey<'_>| lock(&self.state).trust(key);
+        let paths = &self.config().paths;
+        launch::with_fnox_question(files, &self.integrations, &self.base_env, workspace, paths, &recorded)
+    }
+
+    /// The trust in the workspace's settings files alone: enough to read them, and no program runs for it, so it's what
+    /// comes before the user agreed to anything. A local file seen in the repository for the first time is recorded, so it
+    /// stays the repository's.
+    pub(crate) fn files_trust(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
         let recorded = |key: crate::state::TrustKey<'_>| lock(&self.state).trust(key);
         let paths = &self.config().paths;
         let trust = crate::trust::WorkspaceTrust::read(workspace, paths, &recorded).map_err(|e| match e {
@@ -1250,7 +1273,7 @@ impl Daemon {
             crate::trust::ReadError::State(e) => LaunchError::State(e),
         })?;
         self.keep_sighted(&trust.sighted).map_err(LaunchError::State)?;
-        launch::with_fnox_question(trust, &self.integrations, &self.base_env, workspace, paths, &recorded)
+        Ok(trust)
     }
 
     fn keep_sighted(&self, files: &[std::path::PathBuf]) -> Result<(), crate::state::StateError> {

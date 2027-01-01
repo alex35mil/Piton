@@ -49,11 +49,11 @@ pub struct Live {
 }
 
 impl Live {
-    /// The part PRs it found, by number: the read covers them too.
-    pub fn found_pulls(&self) -> impl Iterator<Item = u64> + '_ {
+    /// The part PRs it found: the read covers them too.
+    pub fn found_pulls(&self) -> impl Iterator<Item = (Repository, u64)> + '_ {
         self.parts
             .iter()
-            .flat_map(|(_, parts)| parts.iter().map(|part| part.number))
+            .flat_map(|(_, parts)| parts.iter().map(|part| (part.repository.clone(), part.number)))
     }
 }
 
@@ -87,29 +87,43 @@ fn status_of(values: &StatusValues, name: String) -> TrackerItemStatus {
     }
 }
 
-/// The items `items` names (the session's current item first, then its children) and the pull requests `pulls` (numbers
-/// in the forge's repository), as `workspace`'s tracker and forge say now, with what `blocker` blocks.
+/// The items `items` names (the session's current item first, then its children) and the pull requests `pulls` (those in the
+/// forge's repository now; it isn't asked about another's), as `workspace`'s tracker and forge say now, with what `blocker` blocks.
 pub async fn read(
     context: &Context<'_>,
     workspace: &crate::project::place::CheckoutPlace,
     items: &[TrackerItemId],
-    pulls: &[u64],
+    pulls: &[(Repository, u64)],
     blocker: Option<&TrackerItemId>,
 ) -> Live {
     let mut timings = super::Timings::default();
+    match super::target(context, workspace, &mut timings).await {
+        Ok(Target::Roles(roles)) => read_from(*roles, items, pulls, blocker).await,
+        Ok(Target::WorkflowsOff(_) | Target::NoTracker(_)) => Live::default(),
+        Err(e) => Live {
+            problems: vec![(ListedRole::Tracker, e.to_string())],
+            ..Live::default()
+        },
+    }
+}
+
+/// [`read`], from the roles' connections.
+pub(super) async fn read_from(
+    roles: super::Roles,
+    items: &[TrackerItemId],
+    pulls: &[(Repository, u64)],
+    blocker: Option<&TrackerItemId>,
+) -> Live {
     let mut live = Live::default();
-    let roles = match super::target(context, workspace, &mut timings).await {
-        Ok(Target::Roles(roles)) => *roles,
-        Ok(Target::WorkflowsOff(_) | Target::NoTracker(_)) => return live,
-        Err(e) => {
-            live.problems.push((ListedRole::Tracker, e.to_string()));
-            return live;
-        }
+    // The issues whose parts the forge is asked for: the GitHub tracker's own, in its repository. Never on another server
+    // than the tracker's: it would learn about them, and its own issues of the same numbers would be taken for them.
+    let forge_host = match &roles.forge {
+        Some(Ok(connection)) => Some(connection.forge.host.clone()),
+        Some(Err(_)) | None => None,
     };
-    // The issues whose parts the forge is asked for: the GitHub tracker's own, in its repository.
     let issues = match &roles.tracker {
         Some(Ok(connection)) => match &connection.tracker {
-            TrackerProvider::GitHub(config) => Some(Issues {
+            TrackerProvider::GitHub(config) if forge_host.as_ref() == Some(&config.host) => Some(Issues {
                 repository: (
                     config.repository.owner.as_str().to_string(),
                     config.repository.repo.as_str().to_string(),
@@ -120,7 +134,7 @@ pub async fn read(
                     .cloned()
                     .collect(),
             }),
-            TrackerProvider::Linear(_) => None,
+            TrackerProvider::GitHub(_) | TrackerProvider::Linear(_) => None,
         },
         Some(Err(_)) | None => None,
     }
@@ -157,39 +171,35 @@ pub async fn read(
     if let (Some(forge), false) = (roles.forge, pulls.is_empty() && issues.is_none()) {
         match forge {
             Ok(connection) => {
-                let name = format!(
-                    "{}/{}",
-                    connection.forge.repository.owner.as_str(),
-                    connection.forge.repository.repo.as_str()
-                );
-                match Repository::try_from(name) {
-                    Ok(repository) => {
-                        let (states, parts) = futures_util::join!(
-                            async {
-                                match pulls.is_empty() {
-                                    true => None,
-                                    false => Some(pull_states(&connection.client, &connection.forge, pulls).await),
-                                }
-                            },
-                            async {
-                                match &issues {
-                                    Some(issues) => Some(issue_parts(&connection.client, &repository, issues).await),
-                                    None => None,
-                                }
-                            }
-                        );
-                        match states {
-                            Some(Ok(states)) => live.pulls = Some((repository, states)),
-                            Some(Err(e)) => live.problems.push((ListedRole::Forge, e.to_string())),
-                            None => {}
+                let repository = connection.repository.clone();
+                let numbers: Vec<u64> = pulls
+                    .iter()
+                    .filter(|(its, _)| *its == repository)
+                    .map(|(_, number)| *number)
+                    .collect();
+                let (states, parts) = futures_util::join!(
+                    async {
+                        match numbers.is_empty() {
+                            true => None,
+                            false => Some(pull_states(&connection.client, &connection.forge, &numbers).await),
                         }
-                        match parts {
-                            Some(Ok(parts)) => live.parts = parts,
-                            Some(Err(e)) => live.problems.push((ListedRole::Forge, e.to_string())),
-                            None => {}
+                    },
+                    async {
+                        match &issues {
+                            Some(issues) => Some(issue_parts(&connection.client, &repository, issues).await),
+                            None => None,
                         }
                     }
-                    Err(e) => live.problems.push((ListedRole::Forge, e)),
+                );
+                match states {
+                    Some(Ok(states)) => live.pulls = Some((repository, states)),
+                    Some(Err(e)) => live.problems.push((ListedRole::Forge, e.to_string())),
+                    None => {}
+                }
+                match parts {
+                    Some(Ok(parts)) => live.parts = parts,
+                    Some(Err(e)) => live.problems.push((ListedRole::Forge, e.to_string())),
+                    None => {}
                 }
             }
             Err(e) => live.problems.push((ListedRole::Forge, e.to_string())),
@@ -236,7 +246,6 @@ pub(super) async fn issue_parts(
     let (owner, repo) = &issues.repository;
     let read = client
         .data_by_alias(
-            client.endpoints().github.as_str(),
             Authorization::Bearer,
             &query,
             json!({"owner": owner, "repo": repo}),
@@ -268,7 +277,7 @@ pub(super) async fn issue_parts(
 /// repository (compared ignoring case), `owner/repo#N` from another, with the tracker's names as configured.
 fn part_of_reference(owner: &str, repo: &str, number: u64, forge: &Repository) -> String {
     let tracker = format!("{owner}/{repo}");
-    match tracker.eq_ignore_ascii_case(forge.as_str()) {
+    match tracker.eq_ignore_ascii_case(forge.name()) {
         true => format!("#{number}"),
         false => format!("{tracker}#{number}"),
     }
@@ -290,7 +299,7 @@ fn parts_of(issue: &Value, forge: &Repository, reference: &str) -> Vec<FoundPart
         let in_forge = source
             .pointer("/repository/nameWithOwner")
             .and_then(Value::as_str)
-            .is_some_and(|name| name.eq_ignore_ascii_case(forge.as_str()));
+            .is_some_and(|name| name.eq_ignore_ascii_case(forge.name()));
         let says_part = source
             .get("body")
             .and_then(Value::as_str)
@@ -391,8 +400,8 @@ pub(super) async fn item_states(
 /// Whether `item` is one `tracker` can read: an issue in its repository, or a Linear issue or Project.
 pub(super) fn holds(tracker: &TrackerProvider, item: &TrackerItemId) -> bool {
     match (tracker, item) {
-        (TrackerProvider::GitHub(config), TrackerItemId::GitHub { owner, repo, .. }) => {
-            format!("{owner}/{repo}").eq_ignore_ascii_case(&super::github::repository(config))
+        (TrackerProvider::GitHub(config), TrackerItemId::GitHub { host, owner, repo, .. }) => {
+            **host == config.host && format!("{owner}/{repo}").eq_ignore_ascii_case(&super::github::repository(config))
         }
         (TrackerProvider::Linear(_), TrackerItemId::LinearIssue { .. } | TrackerItemId::LinearProject { .. }) => true,
         (TrackerProvider::GitHub(_), TrackerItemId::LinearIssue { .. } | TrackerItemId::LinearProject { .. })
@@ -435,7 +444,6 @@ async fn aliased_read(
             );
             Ok(client
                 .data_by_alias(
-                    client.endpoints().github.as_str(),
                     Authorization::Bearer,
                     &query,
                     json!({
@@ -463,13 +471,7 @@ async fn aliased_read(
             }
             let query = format!("query({}) {{ {fields}}}", params.join(", "));
             Ok(client
-                .data_by_alias(
-                    client.endpoints().linear.as_str(),
-                    Authorization::Key,
-                    &query,
-                    Value::Object(variables),
-                    &[],
-                )
+                .data_by_alias(Authorization::Key, &query, Value::Object(variables), &[])
                 .await?)
         }
     }
@@ -547,7 +549,6 @@ async fn pull_states(
     );
     let data = client
         .data(
-            client.endpoints().github.as_str(),
             Authorization::Bearer,
             &query,
             json!({"owner": forge.repository.owner.as_str(), "repo": forge.repository.repo.as_str()}),

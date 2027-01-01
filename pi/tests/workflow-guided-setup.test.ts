@@ -147,6 +147,49 @@ describe("guided setup on GitHub", () => {
         assert.equal(tracked.forms.length, 0)
     })
 
+    it("changes nothing in a project with a role on another server, whichever file sets it", async () => {
+        const project = new SetupProject()
+        done(await runGuidedSetup(project.host()))
+        const shared = project.read(".piton/config.toml")!
+        const forge =
+            '[forge]\nprovider = "github"\nhost = "ghe.acme.com"\nmcp_server = "ghe"\nrepository = { owner = "o", repo = "r" }\n'
+        const local = ".piton/config.local.toml"
+        const start = async () => {
+            clearSettingsCache()
+            project.again({ "Where do you keep": { "tools.tracker": "none", "tools.forge": "none" } })
+            const outcome = await runGuidedSetup(project.host())
+            assert.equal(outcome.state, "needs_help")
+            assert.deepEqual([project.asked, project.saves.length], [[], 0])
+            return outcome.state === "needs_help" ? outcome.problem : ""
+        }
+        // Beside a tracker that works: setup would start from it, and take the forge for none.
+        project.write(local, forge)
+        assert.match(await start(), /forge is on ghe\.acme\.com, set in .*config\.local\.toml/)
+        assert.deepEqual([project.read(".piton/config.toml"), project.read(local)], [shared, forge])
+        project.write(local, "")
+        project.write(".piton/config.toml", forge)
+        assert.match(await start(), /config\.toml/)
+        assert.equal(project.read(".piton/config.toml"), forge)
+        // The other role's broken table hides neither it nor one that can't be read itself.
+        const broken = '[workflows.tracker]\nprovider = "github"\n'
+        project.write(".piton/config.toml", broken + forge)
+        assert.match(await start(), /forge is on ghe\.acme\.com/)
+        project.write(".piton/config.toml", broken + 'host = "ghe.acme.com"\n')
+        assert.match(await start(), /tracker is on ghe\.acme\.com/)
+        project.write(".piton/config.toml", broken + '"h\\u006fst" = "ghe.acme.com"\n')
+        assert.match(await start(), /tracker is on ghe\.acme\.com/)
+        project.write(".piton/config.toml", 'host = "ghe.acme.com\n')
+        assert.match(await start(), /config\.toml can't be read far enough to tell which server the tracker is on/)
+    })
+
+    it("repairs a broken table that names no server", async () => {
+        const project = new SetupProject()
+        // A comment names none.
+        project.write(".piton/config.toml", '[workflows.tracker]\n# host = "ghe.acme.com"\nprovider = "github"\n')
+        done(await runGuidedSetup(project.host()))
+        assert.equal(tracker(project).provider, "github")
+    })
+
     it("ticks no permission again for a user who wants to be asked", async () => {
         const project = new SetupProject()
         const ticked = () => project.form("What may agents").fields!.find((field) => field.id === "allow")!
