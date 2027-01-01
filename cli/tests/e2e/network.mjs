@@ -6,7 +6,7 @@
 //
 // Usage (in cli/): cargo build && node tests/e2e/network.mjs, or `mise run cli:test:host`. Sandboxes don't nest, so
 // in a sandbox (`piton sandbox inside`) it fails at once, naming the group.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -100,6 +100,32 @@ const tests = {
         const saved = readFileSync(join(ctx.ws, ".piton/config.local.toml"), "utf8");
         assert.match(saved, /"www\.iana\.org:80" = "allow"/, saved);
         await a.close();
+    },
+
+    async "an always answer that can't be saved holds for this session only"(ctx) {
+        const file = join(ctx.ws, ".piton/config.local.toml");
+        const before = readFileSync(file, "utf8");
+        writeFileSync(join(ctx.ws, ".gitignore"), "!/.piton/*.local.*\n");
+        const asked = (a) => a.waitNew((r) => r.type === "extension_ui_request" && NETWORK.test(r.title ?? ""));
+        const a = await attach(ctx);
+        const dialog = asked(a);
+        const done = a.bash(curl("www.iana.org"));
+        const q = await dialog;
+        const told = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "notify" && /Couldn't save/.test(r.message ?? ""));
+        a.send({ type: "extension_ui_response", id: q.id, value: "Always allow in this project" });
+        assert.match((await told).message, /brings it back.*allowed for this session/s);
+        assert.match(await done, /code=(200|30\d)/);
+        const from = a.records.length;
+        assert.match(await a.bash(curl("www.iana.org")), /code=(200|30\d)/);
+        assert.ok(!a.records.slice(from).some((r) => NETWORK.test(r.title ?? "")), "unasked in this session");
+        assert.equal(readFileSync(file, "utf8"), before);
+        await a.close();
+        const b = await attach(ctx);
+        const next = asked(b);
+        const again = b.bash(curl("www.iana.org"));
+        await b.deny(await next, "no");
+        assert.match(await again, /code=403/, "the next session asks");
+        await b.close();
     },
 };
 

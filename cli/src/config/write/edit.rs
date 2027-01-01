@@ -8,9 +8,12 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use super::layout;
-use crate::config::{
-    ConfigError,
-    model::paths::{FilePair, Sharing},
+use crate::{
+    config::{
+        ConfigError,
+        model::paths::{FilePair, PITON_DIR, Sharing},
+    },
+    project::private_files::{Exposure, For, NewMode, Over, PrivateFile, RuleAdded, Write, WriteFailed, resolved},
 };
 
 /// Where a write puts the key: the file that sets it now, or one of the pair (moving it out of the other).
@@ -31,6 +34,12 @@ pub enum EditError {
     NotATable { path: PathBuf, key: String },
     #[error(transparent)]
     Invalid(#[from] ConfigError),
+    /// A project's local settings, which Git could pick up.
+    #[error(transparent)]
+    Exposed(#[from] Exposure),
+    /// The line that makes Git ignore them was added, and it failed all the same.
+    #[error("{failed}. {added}")]
+    AfterRule { added: RuleAdded, failed: Box<EditError> },
     #[error("{path} kept changing while piton wrote it; try again")]
     Busy { path: PathBuf },
     #[error("{path}: {reason}")]
@@ -98,7 +107,7 @@ impl FilePair {
         {
             let target = link_target(destination)?;
             match previous {
-                Some(text) => replace(&target, &text)?,
+                Some(text) => drop(replace(destination, &target, &text, Over::Anything)?),
                 None => {
                     let _ = std::fs::remove_file(&target);
                 }
@@ -141,7 +150,7 @@ pub fn write_key(
     key: &[&str],
     value: Option<&Item>,
     validate: &dyn Fn(&str, &Path) -> Result<(), ConfigError>,
-) -> Result<(), EditError> {
+) -> Result<Option<RuleAdded>, EditError> {
     write_changes(path, &[Change { key, value }], validate)
 }
 
@@ -158,39 +167,37 @@ pub fn append_table(
     key: &[&str],
     entry: &Table,
     validate: &dyn Fn(&str, &Path) -> Result<(), ConfigError>,
-) -> Result<(), EditError> {
-    let target = link_target(path)?;
-    let before = read(&target)?;
-    let mut doc = document(before.as_deref().unwrap_or(""), path)?;
+) -> Result<Option<RuleAdded>, EditError> {
     let Some((last, tables)) = key.split_last() else {
-        return Ok(());
+        return Ok(None);
     };
     let not_a_table = || EditError::NotATable {
         path: path.to_path_buf(),
         key: key.join("."),
     };
-    let mut table: &mut Table = doc.as_table_mut();
-    for part in tables {
-        let entry = table.entry(part).or_insert_with(|| {
-            let mut new = Table::new();
-            new.set_implicit(true);
-            Item::Table(new)
-        });
-        table = entry.as_table_mut().ok_or_else(not_a_table)?;
-    }
-    let array = table
-        .entry(last)
-        .or_insert_with(|| Item::ArrayOfTables(toml_edit::ArrayOfTables::new()))
-        .as_array_of_tables_mut()
-        .ok_or_else(not_a_table)?;
-    let mut entry = entry.clone();
-    entry.set_position(None);
-    entry.decor_mut().set_prefix("\n");
-    layout::table(&mut entry);
-    array.push(entry);
-    let new = doc.to_string().trim_start_matches('\n').to_string();
-    validate(&new, path)?;
-    replace(&target, &new)
+    write_with(path, validate, &mut || {}, &mut |text| {
+        let mut doc = document(text.unwrap_or(""), path)?;
+        let mut table: &mut Table = doc.as_table_mut();
+        for part in tables {
+            let entry = table.entry(part).or_insert_with(|| {
+                let mut new = Table::new();
+                new.set_implicit(true);
+                Item::Table(new)
+            });
+            table = entry.as_table_mut().ok_or_else(not_a_table)?;
+        }
+        let array = table
+            .entry(last)
+            .or_insert_with(|| Item::ArrayOfTables(toml_edit::ArrayOfTables::new()))
+            .as_array_of_tables_mut()
+            .ok_or_else(not_a_table)?;
+        let mut entry = entry.clone();
+        entry.set_position(None);
+        entry.decor_mut().set_prefix("\n");
+        layout::table(&mut entry);
+        array.push(entry);
+        Ok(Some(doc.to_string().trim_start_matches('\n').to_string()))
+    })
 }
 
 /// Several changes to one file, written together: one read-modify-write, checked as a whole.
@@ -198,7 +205,7 @@ pub fn write_changes(
     path: &Path,
     changes: &[Change],
     validate: &dyn Fn(&str, &Path) -> Result<(), ConfigError>,
-) -> Result<(), EditError> {
+) -> Result<Option<RuleAdded>, EditError> {
     write_key_with(path, changes, validate, &mut || {})
 }
 
@@ -295,7 +302,7 @@ pub fn write_document(
     path: &Path,
     edit: &mut dyn FnMut(&mut DocumentMut) -> Result<bool, EditError>,
     validate: &dyn Fn(&str, &Path) -> Result<(), ConfigError>,
-) -> Result<(), EditError> {
+) -> Result<Option<RuleAdded>, EditError> {
     write_with(path, validate, &mut || {}, &mut |text| {
         let mut doc = document(text.unwrap_or(""), path)?;
         if !edit(&mut doc)? {
@@ -311,7 +318,7 @@ fn write_key_with(
     changes: &[Change],
     validate: &dyn Fn(&str, &Path) -> Result<(), ConfigError>,
     before_commit: &mut dyn FnMut(),
-) -> Result<(), EditError> {
+) -> Result<Option<RuleAdded>, EditError> {
     write_with(path, validate, before_commit, &mut |text| edited(text, changes, path))
 }
 
@@ -324,24 +331,59 @@ fn write_with(
     validate: &dyn Fn(&str, &Path) -> Result<(), ConfigError>,
     before_commit: &mut dyn FnMut(),
     new: &mut NewText,
-) -> Result<(), EditError> {
+) -> Result<Option<RuleAdded>, EditError> {
     let target = link_target(path)?;
-    for _ in 0..5 {
+    let mut added = None;
+    let mut attempt = || {
         let before = read(&target)?;
         let Some(new) = new(before.as_deref())? else {
-            return Ok(());
+            return Ok(true);
         };
         validate(&new, path)?;
         before_commit();
         // A hand edit since the read: do it again on the new text.
         if read(&target)? != before {
-            continue;
+            return Ok(false);
         }
-        return replace(&target, &new);
+        let (rule, written) = match replace(path, &target, &new, Over::Exactly(before.as_deref())) {
+            Ok(rule) => (rule, Ok(true)),
+            Err(EditError::AfterRule { added, failed }) => (Some(added), Err(*failed)),
+            Err(e) => (None, Err(e)),
+        };
+        added = added.take().or(rule);
+        match written {
+            Err(EditError::Busy { .. }) => Ok(false),
+            written => written,
+        }
+    };
+    let mut done = Ok(false);
+    for _ in 0..5 {
+        done = attempt();
+        if !matches!(done, Ok(false)) {
+            break;
+        }
     }
-    Err(EditError::Busy {
-        path: path.to_path_buf(),
-    })
+    let failed = match done {
+        Ok(true) => return Ok(added),
+        Ok(false) => EditError::Busy {
+            path: path.to_path_buf(),
+        },
+        Err(e) => e,
+    };
+    Err(failed.after(added))
+}
+
+impl EditError {
+    /// Says too that `added` is there now.
+    pub(super) fn after(self, added: Option<RuleAdded>) -> EditError {
+        match added {
+            Some(added) => EditError::AfterRule {
+                added,
+                failed: Box::new(self),
+            },
+            None => self,
+        }
+    }
 }
 
 /// The file a write replaces: a symlink's final target, so the link stays a link.
@@ -363,12 +405,32 @@ pub(super) fn link_target(path: &Path) -> Result<PathBuf, EditError> {
     }
 }
 
-/// Replaces `target` atomically (a temporary file in its folder, then a rename), keeping its permissions.
-pub(super) fn replace(target: &Path, text: &str) -> Result<(), EditError> {
+/// Replaces `target` atomically (a temporary file in its folder, then a rename), keeping its permissions. `path` is the
+/// file's name in its level: a project's local settings are written only while Git can't pick them up and they're what
+/// `over` says (else [`EditError::Busy`]), and the user is told of a rule that was added for that.
+pub(super) fn replace(path: &Path, target: &Path, text: &str, over: Over<'_>) -> Result<Option<RuleAdded>, EditError> {
     let io = |path: &Path, source| EditError::Io {
         path: path.to_path_buf(),
         source,
     };
+    if let Some(private) = private(path, target)? {
+        let write = Write {
+            content: text,
+            root: None,
+            over,
+            new: NewMode::Umask,
+        };
+        return private.write(write).map_err(|e| {
+            let (added, failed) = e.split();
+            let failed = match failed {
+                WriteFailed::Exposed(exposure) => EditError::Exposed(exposure),
+                WriteFailed::Edited { path } => EditError::Busy { path },
+                WriteFailed::Io(source) => io(target, source),
+                failed @ WriteFailed::AfterRule { .. } => io(target, std::io::Error::other(failed.to_string())),
+            };
+            failed.after(added)
+        });
+    }
     let dir = target.parent().unwrap_or(Path::new("/"));
     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
     let name = target
@@ -386,7 +448,26 @@ pub(super) fn replace(target: &Path, text: &str) -> Result<(), EditError> {
     std::fs::rename(&temporary, target).map_err(|e| {
         let _ = std::fs::remove_file(&temporary);
         io(target, e)
-    })
+    })?;
+    Ok(None)
+}
+
+/// The private file a project's settings file is: by its name, or because its local settings are a link to it. The global
+/// files are no project's.
+fn private(path: &Path, target: &Path) -> Result<Option<PrivateFile>, Exposure> {
+    let Some(checkout) = path
+        .parent()
+        .filter(|folder| folder.ends_with(PITON_DIR))
+        .and_then(Path::parent)
+    else {
+        return Ok(None);
+    };
+    let source = std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let project = For {
+        source: &source,
+        checkout: &source,
+    };
+    PrivateFile::of(project, path, &resolved(target)?)
 }
 
 pub(super) fn read(path: &Path) -> Result<Option<String>, EditError> {

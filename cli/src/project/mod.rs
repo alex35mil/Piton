@@ -15,6 +15,7 @@ mod leftovers;
 pub mod name;
 pub mod place;
 mod pr_review;
+pub mod private_files;
 pub mod remote;
 pub mod shipped;
 mod submodules;
@@ -155,9 +156,7 @@ pub fn is_worker_layout(worker: &Path, source: &Path) -> bool {
 fn git_config_local(path: &Path, key: &str) -> Result<Option<String>, ProjectError> {
     local_value(path, |from| {
         let args = [&["config"], from, &["--get", key]].concat();
-        let out = git::command(path, &args)?
-            .output()
-            .map_err(|e| crate::processes::open_files::explain(&e))?;
+        let out = git::answer(git::command(path, &args)?, b"")?;
         Ok(match out.status.code() {
             Some(0) => {
                 Asked::Told(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty()))
@@ -166,6 +165,22 @@ fn git_config_local(path: &Path, key: &str) -> Result<Option<String>, ProjectErr
             Some(_) | None => Asked::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()),
         })
     })
+}
+
+/// Whether an ordinary file can be read at `path`, decided on the opened file. Never waits.
+fn regular_file(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    match opened.metadata()?.is_file() {
+        true => Ok(()),
+        false => Err(std::io::Error::other(format!(
+            "{} isn't an ordinary file",
+            path.display()
+        ))),
+    }
 }
 
 /// What a Git that ran came to.
@@ -186,8 +201,8 @@ fn local_value(path: &Path, get: impl Fn(&[&str]) -> Result<Asked, String>) -> R
     match get(&["--local"]).map_err(unknown)? {
         Asked::Told(value) => Ok(value),
         // Git doesn't work with some folders (another user's, a `.git` that's no repository) whose file still says it.
-        Asked::Failed(message) if path.join(".git").is_dir() => match std::fs::File::open(path.join(".git/config")) {
-            Ok(_) => match get(&["--file", ".git/config"]).map_err(unknown)? {
+        Asked::Failed(message) if path.join(".git").is_dir() => match regular_file(&path.join(".git/config")) {
+            Ok(()) => match get(&["--file", ".git/config"]).map_err(unknown)? {
                 Asked::Told(value) => Ok(value),
                 Asked::Failed(_) => Err(unknown(message)),
             },

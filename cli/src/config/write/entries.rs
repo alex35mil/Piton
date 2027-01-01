@@ -15,9 +15,12 @@ use toml_edit::{Array, DocumentMut, Item, Value};
 use super::edit::{
     EditError, document, get, insert, item_from_json, link_target, read, remove, replace, unplaced, write_document,
 };
-use crate::config::{
-    ConfigError,
-    model::paths::{FilePair, Sharing},
+use crate::{
+    config::{
+        ConfigError,
+        model::paths::{FilePair, Sharing},
+    },
+    project::private_files::{Over, RuleAdded},
 };
 
 /// The shape of the value an entry belongs to.
@@ -129,7 +132,7 @@ pub fn change_entry(
     sharing: Sharing,
     change: &EntryChange,
     validate: &dyn Fn(&str, &Path, Sharing) -> Result<(), ConfigError>,
-) -> Result<(), EntryError> {
+) -> Result<Option<RuleAdded>, EntryError> {
     let path = files.path(sharing).ok_or_else(|| EditError::NoLocalFile {
         path: files.shared.clone(),
     })?;
@@ -139,20 +142,19 @@ pub fn change_entry(
             let value = toml_item(value, shape, entry, path)?;
             edit(path, sharing, validate, &mut |doc| {
                 set(doc, key, shape, entry, value.clone(), path)
-            })?;
+            })
         }
         EntryChange::Rename(to) => {
-            if to != entry {
-                edit(path, sharing, validate, &mut |doc| {
-                    rename(doc, key, shape, entry, to, path, &name(sharing))
-                })?;
+            if to == entry {
+                return Ok(None);
             }
-        }
-        EntryChange::Remove => {
             edit(path, sharing, validate, &mut |doc| {
-                take(doc, key, shape, entry, path).map(|taken| taken.is_some())
-            })?;
+                rename(doc, key, shape, entry, to, path, &name(sharing))
+            })
         }
+        EntryChange::Remove => edit(path, sharing, validate, &mut |doc| {
+            take(doc, key, shape, entry, path).map(|taken| taken.is_some())
+        }),
         EntryChange::Move => {
             let other = sharing.other();
             let other_path = files.path(other).ok_or_else(|| EditError::NoLocalFile {
@@ -174,7 +176,7 @@ pub fn change_entry(
             let previous = read(&target)?;
             // The other file has the same entry: moving would overwrite its value. Refused, checked again on the read
             // the write makes.
-            edit(other_path, other, validate, &mut |doc| {
+            let added = edit(other_path, other, validate, &mut |doc| {
                 if find(doc, key, shape, entry).is_some() {
                     return Err(EntryError::Taken {
                         key: key.join("."),
@@ -188,16 +190,16 @@ pub fn change_entry(
                 take(doc, key, shape, entry, path).map(|taken| taken.is_some())
             }) {
                 match previous {
-                    Some(text) => replace(&target, &text).map_err(EntryError::Edit)?,
+                    Some(text) => drop(replace(other_path, &target, &text, Over::Anything).map_err(EntryError::Edit)?),
                     None => {
                         let _ = std::fs::remove_file(&target);
                     }
                 }
                 return Err(e);
             }
+            Ok(added)
         }
     }
-    Ok(())
 }
 
 fn display(path: &Path) -> String {
@@ -212,7 +214,7 @@ fn edit(
     sharing: Sharing,
     validate: &dyn Fn(&str, &Path, Sharing) -> Result<(), ConfigError>,
     change: &mut dyn FnMut(&mut DocumentMut) -> Result<bool, EntryError>,
-) -> Result<(), EntryError> {
+) -> Result<Option<RuleAdded>, EntryError> {
     let mut refused: Option<EntryError> = None;
     let result = write_document(
         path,

@@ -424,7 +424,12 @@ fn set(view: &View, paths: &Paths, request: &SetRequest) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match target.write(paths, &changes) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(added) => {
+            if let Some(added) = added {
+                eprintln!("{added}");
+            }
+            ExitCode::SUCCESS
+        }
         Err(e) => invalid(e.to_string()),
     }
 }

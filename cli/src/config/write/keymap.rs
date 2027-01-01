@@ -75,6 +75,7 @@ pub fn edit_keymap(paths: &Paths, edits: &[BlockEdit]) -> Result<(), EditError> 
         },
         &|text, path| super::file::WriteLevel::Client.validate_text(text, path),
     )
+    .map(drop)
 }
 
 /// Removes the blocks at `indices` that have no binding left and no comment, and `keyboard` when nothing else is in it.

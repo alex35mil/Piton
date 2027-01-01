@@ -420,7 +420,8 @@ says "worker".
 - **`piton worker create <name> [--source <checkout>] [--label] [--item-id <id>] [--approve-protected-files <sha>]`:**
   clones the source's working tree as it is, whatever branch it's on and whatever it has uncommitted, so creating a
   worker never waits on the source and never changes it (no fetch, stash, or fast-forward there). It clones everything
-  except the skip list, `.piton/.local`, and Git's state for an operation in progress there (`rebase-merge`,
+  except the skip list, `.piton/.local`, the user's local settings (`.piton/*.local.*`:
+  Piton reads the source's; one that Git tracks comes with the checkout), and Git's state for an operation in progress there (`rebase-merge`,
   `rebase-apply`, `sequencer`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, the linked `worktrees`, and
   `index.lock`), one `clonefile(2)` per entry; links `.piton/.local`; and sets `agent.source` and `agent.label` in its
   Git config. The stable ID of the work item the worker is for (a tracker issue or Project, an incoming pull request)
@@ -3798,6 +3799,43 @@ $XDG_CONFIG_HOME/piton/          # global tier (default ~/.config/piton/)
   AGENTS.md
 ```
 
+**Private files** are the work files in `.piton/.local/` and the local settings, `.piton/*.local.*`. They can hold private
+values, so Git must never pick them up. Whatever Piton's Rust code writes there goes through one owner,
+`project/private_files.rs`, except an approved update of a checkout, which writes files as Git has them (`project/update.rs`):
+
+- **Git is asked before every write:** the repository's own rules ignore the file (the user's global excludes file doesn't
+  count), and neither the index nor the last commit has it (for a work file: has anything of `.piton/.local/`). Nothing is
+  remembered from the last write.
+- **Every Git folder at or above the file is asked,** in one of two layouts (`Layout`): a checkout, whose Git names exactly that
+  folder (a repository, a linked worktree, a submodule), or a bare repository, asked as if its folder held its files. Any other is
+  refused, and the message names its folder. The rules of one around another checkout count only when it has files in there from before.
+- **Rules are tried in a temporary folder** (`private_files/trial.rs`): what Git will say once a missing folder is there, and whether
+  the line a refusal offers helps. A trial never allows a write by itself.
+- **Two names are the same when the disk says so** (`DiskNames`), since it folds more letters than Git. When neither is there and not
+  both are plain letters, nobody can tell, and the write is refused.
+- **No link is followed,** no other repository is on the way, and a worker's `.piton/.local` leads to its source's. A settings
+  file that's a link, into a dotfiles repository say, is written where it leads, when that repository ignores it too.
+- **The content waits where Git never looks:** a folder named `.git` beside the file. Git is asked again, and only then does the
+  file get its name.
+- **In doubt, nothing is written,** and whoever asked is told why: the conversation, the agent, or the command. Whatever can refuse
+  a write is looked at before the first change, a missing rule's line included.
+- **A question to Git ends after 10 seconds** (`project/git.rs`, `answer`).
+- **Rare cases are refused, not handled,** before anything is made or written, and the reason names the file:
+  - *A new worker,* when local settings lead to a file in the checkout (`linked_inside`): the clone would have a copy.
+    Nothing is ever removed from a clone to make up for it.
+  - *A save of several files* that brings a private file and changes an ignore file, except for new lines at the end of the
+    checkout's own `.gitignore` that only hide more.
+  - *A rename* of an ignore file, or of one of Git's own files, to a private name; and any write of an ignore file
+    among the work files, or that is one of the settings by a link.
+- **What settings link to is as private as they are** (`settings_of`), and the path the user approved is never exchanged for another.
+- **One list of every place that changes files** (`private_files/tests.rs`): a new one in the daemon fails a test until it's
+  known whether it can reach a private file. It knows the calls by name.
+- **A missing rule for local settings is added** to the repository's own exclude file (`.git/info/exclude`), once, and the user
+  is told. A missing one for `.piton/.local/` is only reported: project setup adds it.
+
+The global folder's `.local` files belong to no project; `piton setup` checks them. The workflow tools in `pi/` check the work
+files that agents write.
+
 **How a setting is named,** in every file:
 
 1. No loose keys at the top level: every setting sits in a table.
@@ -3812,7 +3850,7 @@ Three families of files, each read by its own consumer:
 - **`config.toml` / `config.local.toml`, every level:** a project's settings, read along the chain by launches, pi,
   and workflows. The global pair is the chain's farthest level, appended from its fixed location. `.local` means "not
   committed": this machine's values, secrets, or anything you don't want in a diff (`/.piton/*.local.*` keeps it out
-  of Git).
+  of Git, see "Private files" above).
 - **`config.host.toml` / `config.host.local.toml`, global only:** read by the daemon. Tables: `[projects]`, `[daemon]`,
   `[logging]`, `[approvals]`, `[pi]`, `[tools]` (the bash tool's memory limit), `[sessions]` (the user's flags), `[workspace]` (what the daemon decides about a session's view), `[integrations]`
   (above, with Tailscale's tailnet settings), `[mcp_server]`, and `[development]` (switches for a development install in
@@ -4579,7 +4617,8 @@ Changes are gated where they're written:
    through. On approval the daemon walks the path from the file's root (the checkout, the level, the agent directory,
    or a linked file's real folder) without following any symlink, so a folder the agent swapped for a link while the
    user decided can't redirect the write; the folders above a root outside the checkout are fixed in place by the
-   sandbox.
+   sandbox. A local settings file is written only while Git can't pick it up ("Private files" under "Configuration and
+   state"). pi.nvim gets its diff as text, so that only the daemon writes it.
    Only a pi running outside Piton (no channel) has the permissions extension ask itself and write directly,
    whatever `defaultMode` or auto-accept says.
    Code in pi's process can write several files with one approval, protected ones included ("Saves" under "The channel to

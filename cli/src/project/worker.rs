@@ -470,6 +470,7 @@ pub fn clone(
     let skip_list = workers.clone.skipped_paths;
     let base = Base::of(&source, request.item_id.as_deref(), found)?;
     let rule = protected_files_rule(&source, paths, filter)?;
+    no_linked_settings(&source)?;
 
     // Created outside the cleanup below, so a failure never removes a directory this call didn't create.
     match container_state {
@@ -486,10 +487,10 @@ pub fn clone(
     let label = request.label.clone().unwrap_or_else(|| request.name.clone());
     let mut trusted = None;
     let result = (|| {
-        let mut skip: Vec<Vec<String>> = skip_list.iter().map(|s| segments(s)).collect();
-        skip.push(segments(SHARED_PATH));
-        skip.extend(GIT_OPERATION_STATE.iter().map(|s| segments(s)));
-        clone_tree(&source, &path, &skip)?;
+        let skip = skipped(&skip_list);
+        clone_tree(&source, &path, &skip, Folder::Checkout, &mut |_| {})?;
+        // A link made meanwhile.
+        no_linked_settings(&source)?;
         link_shared(&source, &path)?;
         // The layout claim and the shown name; the item and base are in the state database.
         for (key, value) in [
@@ -701,21 +702,63 @@ fn segments(path: &str) -> Vec<String> {
     path.split('/').map(str::to_string).collect()
 }
 
+/// What a clone leaves out: the configured paths, the shared folder, and Git's operations in progress.
+fn skipped(configured: &[String]) -> Vec<Vec<String>> {
+    let own = std::iter::once(SHARED_PATH).chain(GIT_OPERATION_STATE);
+    configured.iter().map(String::as_str).chain(own).map(segments).collect()
+}
+
+/// Refuses a worker of a `source` whose local settings lead to a file in the checkout: the clone would have a copy.
+fn no_linked_settings(source: &Path) -> Result<()> {
+    match project::private_files::linked_inside(source).map_err(|e| failed(e.to_string()))? {
+        None => Ok(()),
+        Some(led) => Err(failed(format!(
+            "{} leads to {}, inside the checkout, and workers get no copy of local settings: move that file to the link's place, \
+             or out of the checkout, and create the worker again",
+            led.name.display(),
+            led.target.display()
+        ))),
+    }
+}
+
+/// Which folder [`clone_tree`] is in.
+#[derive(Clone, Copy)]
+enum Folder {
+    Checkout,
+    /// The checkout's `.piton/`. The user's local settings in it aren't cloned: Piton reads the source's. One that Git tracks comes with the checkout.
+    Piton,
+    Other,
+}
+
 /// Clones `src` into the existing empty directory `dst`, entry by entry with clonefile(2) (which clones a whole tree in
 /// one call), except the `skip` paths: each directory on the way to a skipped path is created and walked instead.
-fn clone_tree(src: &Path, dst: &Path, skip: &[Vec<String>]) -> Result<()> {
+/// `visiting` hears of each folder before it's read, for tests that change it then.
+fn clone_tree(
+    src: &Path,
+    dst: &Path,
+    skip: &[Vec<String>],
+    folder: Folder,
+    visiting: &mut dyn FnMut(&Path),
+) -> Result<()> {
+    visiting(src);
     let entries = std::fs::read_dir(src).map_err(|e| failed(format!("can't read {}: {e}", src.display())))?;
     for entry in entries {
         let entry = entry.map_err(|e| failed(format!("can't read {}: {e}", src.display())))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        let inside = match folder {
+            // In any case of the letters, as the disk finds it.
+            Folder::Checkout if name.eq_ignore_ascii_case(crate::config::PITON_DIR) => Folder::Piton,
+            Folder::Piton if project::private_files::is_private(&entry.file_name()) => continue,
+            Folder::Checkout | Folder::Piton | Folder::Other => Folder::Other,
+        };
         // Paths that start with this entry: either the entry itself (skip it) or something inside it (walk it).
         let below: Vec<Vec<String>> = skip
             .iter()
             .filter(|s| s.first() == Some(&name))
             .map(|s| s[1..].to_vec())
             .collect();
-        if below.is_empty() {
+        if below.is_empty() && !matches!(inside, Folder::Piton) {
             clonefile(&from, &to)?;
         } else if below.iter().any(Vec::is_empty) {
             // Skipped.
@@ -725,7 +768,7 @@ fn clone_tree(src: &Path, dst: &Path, skip: &[Vec<String>]) -> Result<()> {
             .unwrap_or(false)
         {
             mkdir_like(&from, &to)?;
-            clone_tree(&from, &to, &below)?;
+            clone_tree(&from, &to, &below, inside, visiting)?;
         } else {
             // Not a real directory (e.g. a symlink): nothing to skip inside it.
             clonefile(&from, &to)?;
@@ -936,6 +979,153 @@ mod tests {
         pr_review::{PrReview, pr_review},
         update::tests::Recorder,
     };
+
+    /// Local settings that lead to a file in the checkout: no worker, whoever has the file, and nothing is made.
+    #[test]
+    fn settings_linked_into_the_checkout_refuse_the_worker() {
+        let (_dir, source) = fixture();
+        let parent = source.parent().unwrap();
+        let p = paths(parent);
+        std::fs::write(source.join(".git/info/exclude"), "/.piton/*.local.*\n/private\n").unwrap();
+        std::fs::create_dir(source.join("private")).unwrap();
+        std::fs::write(source.join("private/mcp.json"), "mine").unwrap();
+        std::fs::write(source.join("tracked.json"), "shared").unwrap();
+        git(&source, &["add", "tracked.json"]);
+        std::fs::write(source.join(".git/hooks-file"), "#!/bin/sh\n").unwrap();
+        std::fs::write(parent.join("outside.json"), "theirs").unwrap();
+        let link = source.join(".piton/mcp.local.json");
+        let above = parent.join(".piton/mcp.local.json");
+        std::fs::create_dir(parent.join(".piton")).unwrap();
+        let create = |name: &str| create_found(&request(&source, name, ProtectedFilesAnswer::Ask), None, None, &p);
+        for (link, to) in [
+            (&link, "private/mcp.json"),
+            (&link, "tracked.json"),
+            (&link, ".git/hooks-file"),
+            (&link, "not-there.json"),
+            (&above, "private/mcp.json"),
+        ] {
+            std::os::unix::fs::symlink(source.join(to), link).unwrap();
+            let refused = create("one").unwrap_err().to_string();
+            for part in [link.to_str().unwrap(), to, "create the worker again"] {
+                assert!(refused.contains(part), "{to}: {refused}");
+            }
+            assert!(!parent.join("repo.workers").exists(), "{to}: nothing is made");
+            std::fs::remove_file(link).unwrap();
+        }
+        // A folder is no settings, and a file elsewhere isn't in the clone.
+        for (name, to) in [("two", source.join("apps")), ("three", parent.join("outside.json"))] {
+            std::os::unix::fs::symlink(&to, &link).unwrap();
+            let made = create(name).unwrap().path;
+            assert!(made.join(".piton/mcp.local.json").symlink_metadata().is_err(), "{name}");
+            std::fs::remove_file(&link).unwrap();
+        }
+        // `.piton` itself leads there, with work files.
+        std::fs::rename(source.join(".piton"), source.join("settings")).unwrap();
+        std::fs::create_dir_all(source.join("settings/.local")).unwrap();
+        std::os::unix::fs::symlink(source.join("settings"), source.join(".piton")).unwrap();
+        let refused = create("four").unwrap_err().to_string();
+        assert!(refused.contains("settings, inside the checkout"), "{refused}");
+        assert!(!parent.join("repo.workers/four").exists());
+    }
+
+    /// Every file and link below `folder` but those in `but`, with what it holds and its permissions.
+    fn everything(folder: &Path, but: &Path) -> std::collections::BTreeMap<PathBuf, (Vec<u8>, u32)> {
+        use std::os::unix::fs::PermissionsExt;
+        let mut found = std::collections::BTreeMap::new();
+        let mut folders = vec![folder.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let (path, meta) = (entry.path(), entry.path().symlink_metadata().unwrap());
+                let holds = match meta.file_type() {
+                    _ if path == but => continue,
+                    kind if kind.is_dir() => {
+                        folders.push(path.clone());
+                        Vec::new()
+                    }
+                    kind if kind.is_symlink() => {
+                        std::fs::read_link(&path).unwrap().into_os_string().into_encoded_bytes()
+                    }
+                    _ => std::fs::read(&path).unwrap(),
+                };
+                found.insert(path, (holds, meta.permissions().mode()));
+            }
+        }
+        found
+    }
+
+    /// A relative link leads to one place from the source and to another from the worker, such as another worker's files.
+    /// Making a worker, or giving up on one, changes nothing at either.
+    #[test]
+    fn a_new_worker_changes_nothing_outside_itself() {
+        let (_dir, source) = fixture();
+        let parent = source.parent().unwrap();
+        let p = paths(parent);
+        std::fs::write(source.join(".git/info/exclude"), "/.piton\n/notes\n/file\n").unwrap();
+        let create = |name: &str| create_found(&request(&source, name, ProtectedFilesAnswer::Ask), None, None, &p);
+        let other = create("other").unwrap().path;
+        for folder in [parent.join("other"), other] {
+            for path in [
+                "mcp.json",
+                "x.local.json",
+                ".piton-1-2/.git/mcp.json",
+                ".piton/.piton-3-4/.git/x",
+            ] {
+                std::fs::create_dir_all(folder.join(path).parent().unwrap()).unwrap();
+                std::fs::write(folder.join(path), "theirs").unwrap();
+            }
+        }
+        let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, source.join(at)).unwrap();
+        link("../other", "notes");
+        link("../other/mcp.json", "file");
+        link("../../other", ".piton/more");
+        link("../notes/mcp.json", ".piton/mcp.local.json");
+        link("../../other/x.local.json", ".piton/x.local.json");
+        std::fs::create_dir_all(source.join(".piton/.piton-5-6/.git")).unwrap();
+        std::fs::write(source.join(".piton/.piton-5-6/.git/mcp.local.json"), "waiting").unwrap();
+
+        let one = parent.join("repo.workers/one");
+        let before = everything(parent, &one);
+        assert!(before.len() > 30, "it sees the files");
+        assert_eq!(create("one").unwrap().path, one);
+        assert_eq!(everything(parent, &one), before);
+        let (from_worker, from_source) = (one.join("notes"), source.join("notes"));
+        let leads = |link: &Path| std::fs::canonicalize(link).unwrap();
+        assert_ne!(leads(&from_worker), leads(&from_source), "the same link, another place");
+        for left_out in ["mcp.local.json", "x.local.json", ".piton-5-6"] {
+            assert!(
+                one.join(".piton").join(left_out).symlink_metadata().is_err(),
+                "{left_out}"
+            );
+        }
+        // One that's given up halfway.
+        let two = parent.join("repo.workers/two");
+        let request = request(&source, "two", ProtectedFilesAnswer::Ask);
+        let cloned = clone(&request, None, None, &p, &crate::config::KeptGrants::none()).unwrap();
+        assert!(two.exists());
+        cloned.discard();
+        let after = everything(parent, &one);
+        assert_eq!(after, before);
+    }
+
+    /// Settings saved for the first time while the clone is being made aren't in it either.
+    #[test]
+    fn settings_made_during_the_clone_are_not_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, clone) = (dir.path().join("source"), dir.path().join("clone"));
+        std::fs::create_dir_all(source.join(".piton/.local")).unwrap();
+        std::fs::create_dir(&clone).unwrap();
+        std::fs::write(source.join(".piton/config.toml"), "").unwrap();
+        clone_tree(&source, &clone, &skipped(&[]), Folder::Checkout, &mut |folder| {
+            if folder.ends_with(".piton") {
+                std::fs::write(folder.join("config.local.toml"), "private").unwrap();
+            }
+        })
+        .unwrap();
+        assert!(source.join(".piton/config.local.toml").exists());
+        let copied: Vec<_> = std::fs::read_dir(clone.join(".piton")).unwrap().flatten().collect();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(copied[0].file_name(), "config.toml");
+    }
 
     fn leftovers(path: &Path) -> Vec<String> {
         project::worker_leftovers(path).lines()

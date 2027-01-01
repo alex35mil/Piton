@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::answer::{Never, Once};
 use crate::{
     daemon::Daemon,
+    project::private_files::{self, NewMode, Over, PrivateFile, RuleAdded, WriteFailed},
     session::{
         SessionCmd,
         file_review::{Current, ReviewTitle},
@@ -336,6 +337,20 @@ pub struct CheckedEntry {
     pub controls: super::Controls,
 }
 
+/// The private file that `asked` is, really at `target`: what's written to one is checked with Git first. An error when a
+/// file there would be lost, or nobody can tell.
+pub(crate) fn private_file(
+    protected: &super::Protected,
+    asked: &Path,
+    target: &Path,
+) -> Result<Option<PrivateFile>, String> {
+    let project = private_files::For {
+        source: &protected.source,
+        checkout: &protected.checkout,
+    };
+    PrivateFile::of(project, &super::lexical(asked), target).map_err(|e| e.to_string())
+}
+
 /// `path` with its folder resolved ([`super::canonical_target`]) and its last name kept, so a symlink names itself.
 fn canonical_entry(path: &Path) -> Option<PathBuf> {
     let clean = super::lexical(path);
@@ -539,9 +554,24 @@ pub enum FileMode {
 }
 
 /// Writes `content` to `path` (canonical, as approved) atomically, keeping an existing file's permissions, without
-/// following any symlink at or below `root`.
-pub fn write_approved(root: &Path, path: &Path, content: &str) -> std::io::Result<()> {
-    write_file(root, path, content.as_bytes(), FileMode::Keep)
+/// following any symlink at or below `root`. A private file is written only while Git can't pick it up, and while it's
+/// what `over` says; the user is told of a rule that was added for that.
+pub fn write_approved(
+    root: &Path,
+    path: &Path,
+    private: Option<&PrivateFile>,
+    content: &str,
+    over: Over<'_>,
+) -> Result<Option<RuleAdded>, WriteFailed> {
+    match private {
+        Some(private) => private.write(private_files::Write {
+            content,
+            root: Some(root),
+            over,
+            new: NewMode::Readable,
+        }),
+        None => Ok(write_file(root, path, content.as_bytes(), FileMode::Keep).map(|()| None)?),
+    }
 }
 
 /// Writes `content` to `path` (canonical, as approved) atomically with `mode`, without following any symlink at or
@@ -650,16 +680,76 @@ fn remove_emptied(root: &Path, path: &Path, dirs: &[OwnedFd]) -> std::io::Result
     Ok(())
 }
 
+/// Whether a file could be put at `path` (canonical): the nearest folder there is can be written, and nothing there is
+/// locked. Changes nothing.
+pub(crate) fn can_put(path: &Path) -> std::io::Result<()> {
+    use nix::unistd::{AccessFlags, access};
+    let folder = path.ancestors().skip(1).find(|folder| folder.exists());
+    let folder = folder.unwrap_or(Path::new("/"));
+    access(folder, AccessFlags::W_OK | AccessFlags::X_OK)
+        .map_err(|e| std::io::Error::other(format!("can't write in {}: {}", folder.display(), e.desc())))?;
+    unlocked(folder)?;
+    unlocked(path)
+}
+
+/// Refuses a file or folder that's locked: in Finder, or with `chflags`. One that isn't there is fine.
+fn unlocked(path: &Path) -> std::io::Result<()> {
+    use std::os::macos::fs::MetadataExt;
+    const LOCKED: u32 = libc::UF_IMMUTABLE | libc::UF_APPEND | libc::SF_IMMUTABLE | libc::SF_APPEND;
+    match std::fs::symlink_metadata(path) {
+        Ok(there) if there.st_flags() & LOCKED != 0 => {
+            Err(refused(format!("{} is locked; unlock it first", path.display())))
+        }
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// The file or symlink a rename moves, as the walk to it finds it.
+fn to_rename(root: &Path, from: &Path) -> std::io::Result<(std::ffi::OsString, Vec<OwnedFd>)> {
+    let gone = || refused(format!("{} no longer exists", from.display()));
+    let (name, dirs) = walk(root, from, Walk::Existing)?.ok_or_else(gone)?;
+    let dir = dirs.last().expect("the walk starts at the root");
+    match file_or_link(dir, &name, from)? {
+        true => Ok((name, dirs)),
+        false => Err(gone()),
+    }
+}
+
+/// Refuses what [`rename_entry`] would, as far as that can be told now. Changes nothing.
+pub fn can_rename(from_root: &Path, from: &Path, to_root: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    to_rename(from_root, from)?;
+    // No link or file in the place of a folder on the way.
+    walk(to_root, to, Walk::Existing)?;
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(refused(format!("{} already exists; it isn't replaced", to.display())));
+    }
+    can_put(from)?;
+    can_put(to)?;
+    let there = std::fs::symlink_metadata(from)?;
+    let folder = to.ancestors().skip(1).find_map(|folder| std::fs::metadata(folder).ok());
+    match folder.is_some_and(|folder| folder.dev() == there.dev()) {
+        true => Ok(()),
+        false => Err(other_volume(from, to)),
+    }
+}
+
+fn other_volume(from: &Path, to: &Path) -> std::io::Error {
+    refused(format!(
+        "{} and {} are on different volumes; write the new file and delete the old one instead",
+        from.display(),
+        to.display()
+    ))
+}
+
 /// Renames the file or symlink at `from` (canonical, below `from_root`) to `to` (below `to_root`), which must not exist,
 /// without following any symlink on either path. The destination's missing folders are created, as for a write; the
 /// source's folders left empty are removed.
 pub fn rename_entry(from_root: &Path, from: &Path, to_root: &Path, to: &Path) -> std::io::Result<()> {
-    let (from_name, from_dirs) = walk(from_root, from, Walk::Existing)?
-        .ok_or_else(|| refused(format!("{} no longer exists", from.display())))?;
+    let (from_name, from_dirs) = to_rename(from_root, from)?;
     let from_dir = from_dirs.last().expect("the walk starts at the root");
-    if !file_or_link(from_dir, &from_name, from)? {
-        return Err(refused(format!("{} no longer exists", from.display())));
-    }
     let (to_name, to_dirs) = walk(to_root, to, Walk::Create)?.ok_or_else(|| refused("a folder vanished".into()))?;
     let to_dir = to_dirs.last().expect("the walk starts at the root");
     match rename_exclusive(from_dir, &from_name, to_dir, &to_name) {
@@ -668,11 +758,7 @@ pub fn rename_entry(from_root: &Path, from: &Path, to_root: &Path, to: &Path) ->
             return Err(refused(format!("{} already exists; it isn't replaced", to.display())));
         }
         Err(RenameFailed::OtherVolume) => {
-            return Err(refused(format!(
-                "{} and {} are on different volumes; write the new file and delete the old one instead",
-                from.display(),
-                to.display()
-            )));
+            return Err(other_volume(from, to));
         }
         Err(RenameFailed::Os(e)) => return Err(e.into()),
     }
@@ -744,7 +830,7 @@ fn refused(why: String) -> std::io::Error {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Walk {
+pub(crate) enum Walk {
     /// Missing folders are created.
     Create,
     /// A missing folder ends the walk with `None`.
@@ -752,7 +838,11 @@ enum Walk {
 }
 
 /// The file's name and the folders from `root` to it, each opened with `O_NOFOLLOW`: `dirs[0]` is `root`.
-fn walk(root: &Path, path: &Path, mode: Walk) -> std::io::Result<Option<(std::ffi::OsString, Vec<OwnedFd>)>> {
+pub(crate) fn walk(
+    root: &Path,
+    path: &Path,
+    mode: Walk,
+) -> std::io::Result<Option<(std::ffi::OsString, Vec<OwnedFd>)>> {
     use nix::{
         fcntl::{OFlag, open, openat},
         sys::stat::{Mode, mkdirat},
@@ -818,7 +908,11 @@ fn file_or_link(dir: &OwnedFd, name: &std::ffi::OsStr, path: &Path) -> std::io::
 }
 
 /// An existing regular file's permissions, or `None` when it's missing; anything else (a symlink, a folder) refuses.
-fn regular_file(dir: &OwnedFd, name: &std::ffi::OsStr, path: &Path) -> std::io::Result<Option<nix::sys::stat::Mode>> {
+pub(crate) fn regular_file(
+    dir: &OwnedFd,
+    name: &std::ffi::OsStr,
+    path: &Path,
+) -> std::io::Result<Option<nix::sys::stat::Mode>> {
     use nix::{
         fcntl::AtFlags,
         sys::stat::{Mode, fstatat},
@@ -844,6 +938,32 @@ mod tests {
 
     fn answer(value: Value) -> serde_json::Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+
+    /// What a rename would refuse is known before anything is done for it.
+    #[test]
+    fn a_rename_is_looked_at_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let (from, to) = (root.join("from"), root.join("sub/to"));
+        let can = || can_rename(&root, &from, &root, &to).map_err(|e| e.to_string());
+        assert!(can().unwrap_err().contains("no longer exists"));
+        std::fs::create_dir(&from).unwrap();
+        assert!(can().unwrap_err().contains("isn't a file or a symlink"));
+        std::fs::remove_dir(&from).unwrap();
+        std::fs::write(&from, "x").unwrap();
+        assert_eq!(can(), Ok(()));
+        for (flag, locked) in [("uchg", true), ("nouchg", false)] {
+            let done = std::process::Command::new("chflags").arg(flag).arg(&from).status();
+            assert!(done.unwrap().success());
+            assert_eq!(can().is_err_and(|e| e.contains("is locked")), locked);
+        }
+        std::os::unix::fs::symlink(&root, root.join("sub")).unwrap();
+        assert!(can().unwrap_err().contains("no longer leads to"));
+        std::fs::remove_file(root.join("sub")).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(&to, "theirs").unwrap();
+        assert!(can().unwrap_err().contains("already exists"));
     }
 
     /// A file's bytes and permissions, never through a symlink: the file itself, or a folder on its path.
@@ -1142,15 +1262,15 @@ mod tests {
         std::fs::write(&file, "old").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        write_approved(&root, &file, "new").unwrap();
+        write_approved(&root, &file, None, "new", Over::Anything).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         // A new file in new folders.
         let extension = root.join("apps/.pi/extensions/x.ts");
-        write_approved(&root, &extension, "x").unwrap();
+        write_approved(&root, &extension, None, "x", Over::Anything).unwrap();
         assert_eq!(std::fs::read_to_string(&extension).unwrap(), "x");
         // Nothing outside the root.
-        assert!(write_approved(&root, Path::new("/tmp/elsewhere"), "x").is_err());
+        assert!(write_approved(&root, Path::new("/tmp/elsewhere"), None, "x", Over::Anything).is_err());
     }
 
     /// The agent swaps a folder on the approved path for a symlink while the user decides: the write refuses instead
@@ -1166,8 +1286,9 @@ mod tests {
         let approved = root.join("apps/.pi/settings.json");
         std::fs::rename(root.join("apps"), root.join("apps.bak")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, root.join("apps")).unwrap();
-        let refused = write_approved(&root, &approved, "{}").unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied, "{refused}");
+        let refused = write_approved(&root, &approved, None, "{}", Over::Anything).unwrap_err();
+        let denied = |failed: &WriteFailed| matches!(failed, WriteFailed::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied);
+        assert!(denied(&refused), "{refused}");
         assert!(!elsewhere.join(".pi").exists(), "nothing written through the link");
 
         // Nor a symlink at the file itself: refused, and neither the link nor its target changes.
@@ -1176,8 +1297,9 @@ mod tests {
         let target = elsewhere.join("config.toml");
         std::fs::write(&target, "theirs").unwrap();
         std::os::unix::fs::symlink(&target, root.join(".piton/config.toml")).unwrap();
-        let refused = write_approved(&root, &root.join(".piton/config.toml"), "mine").unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        let refused =
+            write_approved(&root, &root.join(".piton/config.toml"), None, "mine", Over::Anything).unwrap_err();
+        assert!(denied(&refused), "{refused}");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "theirs");
         assert!(
             root.join(".piton/config.toml")

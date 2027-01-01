@@ -271,10 +271,14 @@ pub mod tests {
             assert!(done.unwrap().success());
         }
 
+        pub fn git_init(path: &Path) {
+            Self::git(path, &["init", "-q"]);
+        }
+
         pub fn repository(&self, name: &str) -> PathBuf {
             let path = self.root.join(name);
             std::fs::create_dir_all(&path).unwrap();
-            Self::git(&path, &["init", "-q"]);
+            Self::git_init(&path);
             path
         }
 

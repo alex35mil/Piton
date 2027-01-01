@@ -690,7 +690,7 @@ mod tests {
             home: root.clone(),
             global: root.join(".config/piton"),
         };
-        let file = PersistScope::Project
+        let (file, _) = PersistScope::Project
             .allow(&paths, &source, SessionPermission::DeleteWorker)
             .unwrap();
         assert_eq!(file, source.join(".piton/config.local.toml"));
