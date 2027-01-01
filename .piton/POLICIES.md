@@ -38,6 +38,17 @@ Applies to planning, implementing, and reviewing every Task of these Epics, and 
 
 Some work Piton does again and again: building the session list, handling a watched file's change, or anything done for every message or key. A Task that adds to such work measures it before and after the change, in the same way and on the same data, and its result has both numbers. A final review without both numbers blocks.
 
+## Safe by recommended setup (security work)
+
+- **The plan names the setups we recommend.** Piton keeps those safe, with a test against the real mechanism.
+- **Basic protection covers the rest** where it's cheap: the usual places and the default settings.
+- **Other setups get a line of advice in the docs,** not code. Refuse one only when Piton itself would do harm.
+- **A review blocks on** a recommended setup that isn't safe, Piton itself giving something away or losing work in normal use, something worse than today, or an untrue promise. Anything else is a note.
+- **A second finding of the same kind** means narrowing the promise or fixing the cause, not another special case.
+- **The user agrees once to the limit,** in the plan, instead of to each rare case.
+- **`docs/daemon.md` tells users** what's recommended, what Piton keeps safe there, what it doesn't, and what to do instead. It's the source for the website's docs (#1223). It gives advice and never describes how a gap could be used.
+- **Where this differs from "Security" above,** such as "Doubt closes" and "No gap is left for later quietly", this section counts.
+
 ## Security findings stay private (all work)
 
 This repository is public. A suspected security issue, in the released Piton or in work that isn't merged yet, never goes where others can read it: issues, comments, pull requests, reviews, commits and their messages, branch names, tests, or documents in the repository.
