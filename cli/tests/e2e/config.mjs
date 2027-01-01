@@ -89,16 +89,27 @@ export async function liveSession(
     const reply = await client.reqRaw("session.create", { target: newSession(project, checkout, runtime, item), text: prompt, title });
     if (!reply.ok) return { error: reply.error };
     if (reply.data.trust_needed) return { trust_needed: reply.data.trust_needed };
-    const key = reply.data.session.key;
-    // The steps run in the background: wait until it's live, or report why it isn't.
-    for (let i = 0; i < 400; i++) {
+    return startedSession(client, reply.data.session.key);
+}
+
+/// What became of session `key`'s start, whose steps run in the background: the live list entry, or `{error, entry}` for
+/// a failed step. It has no time limit of its own: the daemon limits every step, and says which one took too long.
+export async function startedSession(client, key) {
+    while (true) {
         const { sessions } = await client.req("sessions.list");
         const entry = sessions.find((s) => s.key === key);
-        if (entry?.state === "live") return entry;
-        if (entry?.state === "failed") return { error: entry.message, entry };
-        await new Promise((r) => setTimeout(r, 50));
+        switch (entry?.state) {
+            case "live":
+                return entry;
+            case "failed":
+                return { error: entry.message, entry };
+            case "creating":
+                await new Promise((r) => setTimeout(r, 50));
+                break;
+            default:
+                throw new Error(`session ${key} is ${entry?.state ?? "not listed"} instead of starting`);
+        }
     }
-    throw new Error(`session ${key} didn't go live`);
 }
 
 /// A session started in the checkout `cwd` with `piton start` (titled, so no title model runs), for a test that then
