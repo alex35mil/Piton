@@ -247,7 +247,7 @@ describe("workflow project configuration", () => {
         { name: "existing", project: '[workflows.branches]\nformat = "identifier-title"\n' },
         {
             name: "incompatible",
-            project: '[workflows.branches]\nunsupported = true\n\n[workflows.tracker]\nprovider = "github"\n',
+            project: '[workflows.branches]\nunsupported = true\n\n[tracker]\nprovider = "github"\n',
         },
         { name: "malformed", project: "[branches\n" },
     ]) {
@@ -355,12 +355,12 @@ describe("workflow project configuration", () => {
                     missing: [],
                     existing: [],
                     // piton validates the tracker: a GitHub tracker with only its provider is incomplete.
-                    incompatible: ["workflows.branches", "workflows.tracker"],
+                    incompatible: ["workflows.branches", "tracker"],
                     malformed: [
                         "tools",
                         "tools.web_search",
                         "workflows.branches",
-                        "workflows.tracker",
+                        "tracker",
                         "forge",
                         "rules",
                         "workflows",

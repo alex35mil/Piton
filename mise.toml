@@ -112,7 +112,7 @@ flag "--suite <name>" help="Only this suite, by its name in the list below"
 '''
 run = '''
 set -eu
-suites="attach worker trust open-files projects places private-files agreements sessions project-apps browser seed project-setup view notifications merge-queue blockers websocket logging fnox"
+suites="attach worker trust open-files projects places private-files agreements tracker-connection sessions project-apps browser seed project-setup view notifications merge-queue blockers websocket logging fnox"
 if [ -n "${usage_suite+given}" ]; then
   only=
   for suite in $suites; do [ "$suite" != "$usage_suite" ] || only=$suite; done

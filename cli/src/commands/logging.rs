@@ -98,6 +98,7 @@ pub async fn logging_state(socket: &std::path::Path, request: ControlRequest) ->
         | ControlResponse::TrustNeeded { .. }
         | ControlResponse::Trust { .. }
         | ControlResponse::TrustChanged { .. }
-        | ControlResponse::Agreements { .. }) => Err(format!("unexpected response: {other:?}")),
+        | ControlResponse::Agreements { .. }
+        | ControlResponse::Tracker { .. }) => Err(format!("unexpected response: {other:?}")),
     }
 }

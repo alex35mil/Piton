@@ -227,11 +227,14 @@ const tests = {
         await c.req("chat.send", { chat: projectChat, message_id: "m1", text: "hello" });
         const running = await until(
             () => list(c),
-            (l) => l.chats.find((chat) => chat.chat === projectChat)?.session?.state === "live",
-            "the project chat's session isn't in its entry",
+            // pi reports its last message apart from the session going live.
+            (l) => {
+                const chat = l.chats.find((chat) => chat.chat === projectChat);
+                return chat?.session?.state === "live" && chat.message_at;
+            },
+            "the project chat's live session, or its last message, isn't in its entry",
         );
         assert.equal(running.sessions.length, 0, "not among the sessions");
-        assert.ok(running.chats.find((chat) => chat.chat === projectChat).message_at, "its last message");
         assert.equal((await c.req("project.open", { project: ctx.source })).project.first_open, false, "its chat was used");
         // A parent's chat: the Epic's own earlier session (in a worker: at the source it would be a thread, which no group
         // holds) is a child of its group, headed by the chat.

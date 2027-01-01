@@ -14,9 +14,9 @@ use super::{StateError, db::State, sqlite};
 use crate::{
     project::identity::ProjectId,
     work::{
-        AttemptId, AuthoredText, Beside, Blocking, Comment, CommentAuthor, CommentId, Edit, Item, ItemChange,
-        ItemError, ItemId, ItemKind, ItemNumber, ItemRefusal, ItemRules, ItemState, Mover, Nested, NewItem, Priority,
-        Rank, Revision, StateChange, TaskKind, WrittenWith, nests, same_label, title,
+        AttemptId, AuthoredText, Beside, Comment, CommentAuthor, CommentId, Edit, Item, ItemChange, ItemError, ItemId,
+        ItemKind, ItemNumber, ItemRefusal, ItemRules, ItemState, Mover, Nested, NewItem, Priority, Rank, Revision,
+        StateChange, TaskKind, WrittenWith, nests, same_label, title,
     },
 };
 
@@ -454,13 +454,9 @@ impl Items<'_> {
         )?;
         self.record(was.id, None, Some(state_name(from)), state_name(to), by, at)?;
         self.touch(was.id, at)?;
-        let this = Blocking::Item {
-            item: was.id,
-            project: was.project,
-        };
         match (was.state.closed_at(), closed) {
-            (None, Some(_)) => self.blocker_moved(&this, true),
-            (Some(_), None) => self.blocker_moved(&this, false),
+            (None, Some(_)) => self.item_moved(was.id, was.project, true),
+            (Some(_), None) => self.item_moved(was.id, was.project, false),
             (None, None) | (Some(_), Some(_)) => Ok(()),
         }
     }

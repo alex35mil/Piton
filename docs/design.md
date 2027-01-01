@@ -324,7 +324,7 @@ checkout, trust decision, and pattern until pi's settings, `models.json`, packag
 
 **Tracker issues** (`tracker/`): the creation route offers a workspace's open tracker items that no worker of the
 project is for yet (the items its workers are recorded for), read by the daemon over HTTPS (`reqwest`), fresh on each request.
-Nothing is read when the workspace doesn't use workflows or has no `[workflows.tracker]`; the reply says which, so the apps show
+Nothing is read when the workspace doesn't use workflows or has no `[tracker]`; the reply says which, so the apps show
 the tracker step only when there is one. Open means not the configured Done or Canceled Status and not closed (on
 Linear, no `completed` or `canceled` state type, which also leaves out Duplicate). Items carry their Status (its name
 and the lifecycle value it maps to, when it maps to one; unset for a GitHub Project item without one), Priority, kind
@@ -3868,20 +3868,20 @@ Three families of files, each read by its own consumer:
   host serves each client the values for the device its hello names. Sections are named by device, never by OS. It
   has no local file: a device keeps a value of its own in its app.
 
-Keys are snake_case. A project file's tables are each parsed on their own, so a bad value in `[workflows.tracker]` never stops
+Keys are snake_case. A project file's tables are each parsed on their own, so a bad value in `[tracker]` never stops
 permission checks. A table inside another can be a part of its own: `[workflows]` is read without `[workflows.branches]`,
-and `[workflows.tracker]`, and `[tools]` without `[tools.web_search]`. `Table`
+and `[tools]` without `[tools.web_search]`. `Table`
 (`cli/src/config/model/tables/`) lists the parts with their paths, where each may be set, and what changing it can do. A
 syntax error, or an unknown top-level key, fails every table of that file. Every error names the line, and a table's error
-also names the dotted key at fault (`line 42, workflows.tracker.fields.status.values.in_progress: ...`). A host or client file has one schema and is read whole.
+also names the dotted key at fault (`line 42, tracker.fields.status.values.in_progress: ...`). A host or client file has one schema and is read whole.
 
-`[workflows.tracker]` and `[forge]` are typed like every other table (`model/tables/tracker/`, `forge.rs`): a sum type over
+`[tracker]` and `[forge]` are typed like every other table (`model/tables/tracker/`, `forge.rs`): a sum type over
 `provider` (`none`, `github`, `linear` for the tracker; `none`, `github` for the forge), with the rules the schema can't
 express checked there too: distinct Status options, distinct Project fields, the reserved `kind` and `gate`
 label groups, unique label names where an item sees them (the GitHub repository; each Linear
 catalog), Linear's reserved names, GitHub's 100-character label descriptions, and keep and retired lists that name
 each unmanaged label once. Their rules have no other implementation: setup checks a table before changing anything at
-a provider with `piton config validate workflows.tracker|forge <json>`, which reads one table's value with the same code, no
+a provider with `piton config validate tracker|forge <json>`, which reads one table's value with the same code, no
 file or placement rules involved.
 
 - **Chains.** `.piton/` is read from the source checkout (a worker's source; the checkout around a subfolder), then
@@ -3894,12 +3894,14 @@ file or placement rules involved.
   the daemon for it (`facts`); a pi started outside Piton uses `XDG_CONFIG_HOME`, then `~/.config`.
 - **Where a key may be set** is fixed by Piton, declared next to each table's type, and enforced by the reader (a
   file that breaks it fails that table, naming the key):
-  - `[workflows.tracker]`, `[forge]`: a project or parent folder only, never the global tier, where they'd become every
+  - `[tracker]`, `[forge]`: a project or parent folder only, never the global tier, where they'd become every
     repository's.
   - `tools.web_search.api_key`: a `config.local.toml` only (a secret).
   - `workflows.branches.username`, `trust.reconfirm`, and `shipping.lands_by`: never a repository's committed `config.toml`
     (a personal value; a repository can't choose how its own grants are re-checked, or how work lands). `lands_by` in a
     parent's or the local file is only a proposal ("Agreements").
+  - `[sync]`: the user's own files only. Where a repository brings it along it's ignored with a warning, not refused, so it can't
+    make the user's own answers fail ("Connecting a tracker"). Writing it there is refused.
   - Everything else, every `[sandbox]` and `[tools.permissions]` key included: either file, any level. What a
     repository's committed file grants is decided by trust instead (below).
 - **Agreements** (#1145, `cli/src/agreements/`). What a project's files propose and only the user can agree to: a tracker or forge on
@@ -3942,6 +3944,27 @@ file or placement rules involved.
     it: the setting's `host`, items' and repositories' IDs, a pasted link, words, and a board's answer. None of these decides
     whether the user is asked. `project/remote.rs` reads a host on its own, only to name it in a message.
   - **A server's answers are read without the token** (`tracker/http.rs`).
+- **Connecting a tracker** (#1147, `cli/src/tracker/connection.rs`, `daemon/tracker_connections.rs`, `state/trackers.rs`). It
+  decides what may be published, so a repository proposes only the place (`[tracker]`), and the user's own files answer what's
+  exchanged (`[sync]`): what comes in, and whether new items are shared. Unset answers are the narrowest. Nothing is read or sent
+  through it yet.
+  - **Whose `[sync]` counts:** `Owner::User` only ("Whose a file is", below). That's stricter than for other settings: a folder
+    above the project in a Git repository doesn't count even when it's trusted. Any other file isn't read for it, only named in
+    `SyncSettings::ignored`.
+  - **Connecting is a yes to a `Yes`:** the `Proposal` (the place, GitHub's board, the token's variable, the source's remotes) and the
+    `Exchange` in effect, compared whole. The question and the command name what they showed by a hash of it, the user's settings then
+    included, so an answer never writes over what they said meanwhile. The proposal is an agreements `Subject`, whose no is kept
+    there. A no to what the project is connected to ends the connection: the newest answer counts. The yes isn't: in that table each earlier yes stays valid, so setting a file
+    back would widen sharing without a question. It's in the connection's row, where a new one replaces it.
+  - **Recording:** the answers are written to the project's `config.local.toml` when the files say otherwise, then everything is read
+    again, and recorded only when it's what the user chose. A stop in between leaves the project unconnected or paused.
+  - **Use:** `look` gives a `Connected` only when the newest yes equals what the files say now. Nothing else can make one, and it
+    holds for that moment, so whoever waits looks again. Otherwise the connection is paused with the reasons. No change of a
+    file disconnects or switches, since a pull could have made it.
+  - **Accepted places:** a GitHub server, owner, and repository, or a Linear team's ID. A team's name or key can come to mean
+    another team, and is refused.
+  - **The workflows needn't be on,** and a GitHub Enterprise tracker's server is asked about without them too. The tracker's live
+    lists still need them, since their items start workflow commands.
 - **Whose a file is** (`config/read/ownership.rs`, the only code that looks; `config::Owner`). The global tier is the
   user's own. Otherwise:
   - A folder above the project is the user's own unless a `.git` of any kind is in it or above it, below the home folder:
@@ -4014,11 +4037,12 @@ file or placement rules involved.
     matches none.
   - `[workflows]`: `enabled` and `merge_queue`, any file at any level, the nearest value of each wins. It resolves to `on`
     (no level sets `enabled`, or the nearest sets `true`) with `merge_queue` (`true` unless the nearest says `false`), or `off` with the file whose `false` decided it. A launch loads the workflows only
-    when it's on ("Launching pi"); `piton config check` prints it. It's independent of `[workflows.tracker]` and `[forge]`: on
+    when it's on ("Launching pi"); `piton config check` prints it. It's independent of `[tracker]` and `[forge]`: on
     without either, the workflows load so `/project-setup` can add them.
   - `[shipping]`: `lands_by` of the global file, else the default (`pull-request` with a forge, `local-merge` without), and as
     `proposed` what the nearest other file sets when it differs. `pull-request` without a forge is an error.
-  - `[workflows.tracker]` and `[forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
+  - `[sync]`: the nearest of the user's own files for each key, with the file each answer is from and the files that are ignored.
+  - `[tracker]` and `[forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
     including one a farther level sets. Each resolves to a role: `on` with its file and validated config, or `off`
     because no level has the table (`absent`) or the nearest says `provider = "none"` (`disabled`, with its file).
   - `POLICIES.md` and rules: combined, farthest first (a level's `POLICIES.local.md` after its `POLICIES.md`). The pi
@@ -4079,7 +4103,7 @@ file or placement rules involved.
   local?, section?}` writes it (`section` for a client setting). The daemon edits with `toml_edit`, keeping
   comments and order, writes through a dotfiles symlink, and rereads before writing so a hand edit isn't lost. The
   apps edit the host file's keys (not `development.socket`, a test override), the client file, and the global `[chats]`, `[sandbox]`,
-  `[tools.bash]`, `[workers]`, `[sessions]`, `[models]`, and `[workflows]` keys Settings lists; `pi.package`, `[development]`, `[tools.permissions]`, `[tools.web_search]`, `[workflows.tracker]`, and `[forge]` are edited
+  `[tools.bash]`, `[workers]`, `[sessions]`, `[models]`, and `[workflows]` keys Settings lists; `pi.package`, `[development]`, `[tools.permissions]`, `[tools.web_search]`, `[tracker]`, `[sync]`, and `[forge]` are edited
   in the file. The apps never write repository or parent-folder files. A change is checked against the schema before
   it's written. The daemon watches the global folder (and a symlink's target folder): edits apply at once; `logging.file`,
   `daemon.login_shell`, and `[integrations]` wait for a restart and show as pending; a file that can't be used keeps its last good
@@ -4114,8 +4138,9 @@ pages files in the state folder's `previews/`, which an export leaves out), `pre
 on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
 project folder's number, and the ones the user always allows on the host; "Project apps"), and `items`, `comments`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
-`pull_requests` (the work done on it; "Attempts" below), and `blockers` and `known_issues` (what it waits for; "What blocks an
-item" below). Rows
+`pull_requests` (the work done on it; "Attempts" below), and `blockers` (what it waits for; "What blocks an
+item" below), and `trackers` and `remote_items` (a project's connections, and the issues known through them; "Issues on a
+tracker" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 **Projects and folders** (`state/projects.rs`, `project/identity.rs`):
@@ -4239,7 +4264,11 @@ known without a tracker. Nothing calls it yet either. It replaces the entities' 
   the blocker finishes, and whether it holds the item up is worked out each time: it waits, the user waived it, or it's finished.
   So a reopened blocker blocks again. Nothing refuses items that block each other in a circle.
 - **Finished** means Done or Canceled. For a known issue that's its Status as last read, else that the tracker has it closed
-  (`known_issues`), and an older read than the last changes nothing.
+  (`remote_items`), and an older read than the last changes nothing.
+- **An issue nobody hears of any more** (`Followed`): deleted there, or of a tracker that's disconnected. It stays as far as it was
+  when last read, since guessing that it's finished could start work too early, and says so. The user waives or removes it. It's
+  followed again once the tracker it was last followed through is connected again, or it's added again through the connected one, when that reaches it.
+  That another connected tracker knows the issue too doesn't move it by itself.
 - **"Continue anyway"** waives the ones open then. Only the user can say it, also through an agent. One added later blocks, and a
   waiver ends when its blocker finishes.
 - **The end of a wait** is owed to each attempt at Planning or Implementing whose item waited and now doesn't, because the last
@@ -4249,6 +4278,18 @@ known without a tracker. Nothing calls it yet either. It replaces the entities' 
   so an agent is told once. It stores nothing for old news: what's owed goes when the item waits again and when the attempt is Ready or
   ends. No session names its attempt yet, so nothing sends it.
 - **Another project's blocker** counts like any other, but no agent is told of its end.
+
+**Issues on a tracker** (`state/trackers.rs`): each is under the connection of a project, so two projects that know one have a row
+each, read with each one's own login. Nothing reads them yet.
+
+- **An item waits only for an issue its project's tracker reaches:** on the same server, or in Linear.
+- **An item's other copy** is the row with its `item`. An item has one live copy, and an issue is one item across all projects, also
+  while a tracker is disconnected. What waited for the issue waits for the item from then on.
+- **Switching or disconnecting** sets the connection's rows aside (`retired = 'disconnected'`), and connecting the same place again
+  brings exactly those back. One that was `replaced` by another copy stays so. Items don't change.
+- **A read belongs to a connection's period** (`Period`: which connection, and which time it was connected). One that was under way
+  when its tracker was disconnected is dropped, also when the same place is connected again by then. Each way in takes a `LiveRead`,
+  which only that check makes.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
   `VACUUM INTO` backup of the previous version. A database newer than the binary refuses to start.

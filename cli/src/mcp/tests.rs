@@ -141,7 +141,7 @@ async fn reads() {
             .unwrap()
             .starts_with("How each kind of chat runs")
     );
-    assert_eq!(tables["workflows"]["keys"]["tracker"]["x-piton-levels"], "project");
+    assert_eq!(tables["tracker"]["x-piton-levels"], "project");
     assert!(
         tables["sandbox"]["keys"]["filesystem"]["type"]
             .as_str()
@@ -268,6 +268,11 @@ async fn writes_outside_a_session() {
         (json!({ "sandbox.filesystem.\"~/.ssh\"": null }), "global"),
         (json!({ "sessions.defaults.runtime": "host" }), "global"),
         (json!({ "trust.reconfirm": "never" }), "global"),
+        // Nor what's shared, or a whole table that would take others away with it.
+        (json!({ "sync.share_new_items": true }), "global"),
+        (json!({ "sync": { "bring_in": "everything" } }), "global"),
+        (json!({ "tracker": { "provider": "none" } }), "repository"),
+        (json!({ "workflows": { "enabled": true } }), "global"),
         (json!({ "tools.permissions.default_mode": "allow" }), "repository"),
         (json!({ "sessions.permissions.start_session": "allow" }), "repository"),
         (

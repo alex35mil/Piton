@@ -829,7 +829,7 @@ const tests = {
         const status = '{ backlog = "Backlog", todo = "Todo", in_progress = "In Progress", in_review = "In Review", done = "Done", canceled = "Canceled" }';
         writeFileSync(
             config,
-            `[workflows.tracker]\nprovider = "linear"\nmcp_server = "linear"\nteam = "ENG"\nstatuses = { issues = ${status}, projects = ${status} }\n`,
+            `[tracker]\nprovider = "linear"\nmcp_server = "linear"\nteam = "ENG"\nstatuses = { issues = ${status}, projects = ${status} }\n`,
         );
         // The user's own file: a committed `mcp.json` would need the repository's trust first.
         writeFileSync(

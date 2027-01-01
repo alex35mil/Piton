@@ -702,7 +702,7 @@ mod tests {
                     value: Some(&format),
                 },
                 Change {
-                    key: &["workflows", "tracker"],
+                    key: &["tracker"],
                     value: Some(&again),
                 },
             ],
@@ -712,7 +712,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             many,
-            "# mine\n[workflows.branches]\nformat = \"identifier-title\"\n\n[workflows.tracker]\nprovider = \"github\"\n"
+            "# mine\n[workflows.branches]\nformat = \"identifier-title\"\n\n[tracker]\nprovider = \"github\"\n"
         );
     }
 

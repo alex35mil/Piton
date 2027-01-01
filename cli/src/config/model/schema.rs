@@ -92,7 +92,7 @@ fn title(family: Family) -> &'static str {
     }
 }
 
-/// Moves each table inside another from its dotted property (`workflows.tracker`) into the table that holds it.
+/// Moves each table inside another from its dotted property (`workflows.branches`) into the table that holds it.
 fn nest(schema: &mut Value) {
     for table in super::tables::Table::ALL {
         let Some((name, above)) = table.path().split_last().map(|(name, above)| (*name, above.to_vec())) else {
@@ -145,7 +145,8 @@ fn project(generator: &mut schemars::SchemaGenerator) -> Value {
 fn table_schema(table: super::tables::Table, generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     use super::tables::{
         BranchesTable, ChatsTable, ForgeTable, ModelsTable, ProjectAppsTable, RulesTable, SandboxTable, SessionsTable,
-        ShippingTable, Table, ToolsTable, TrackerTable, TrustTable, WebSearchTable, WorkersTable, WorkflowsTable,
+        ShippingTable, SyncTable, Table, ToolsTable, TrackerTable, TrustTable, WebSearchTable, WorkersTable,
+        WorkflowsTable,
     };
     match table {
         Table::Sandbox => generator.subschema_for::<SandboxTable>(),
@@ -163,6 +164,7 @@ fn table_schema(table: super::tables::Table, generator: &mut schemars::SchemaGen
         Table::Chats => generator.subschema_for::<ChatsTable>(),
         Table::Apps => generator.subschema_for::<ProjectAppsTable>(),
         Table::Shipping => generator.subschema_for::<ShippingTable>(),
+        Table::Sync => generator.subschema_for::<SyncTable>(),
     }
 }
 
@@ -189,7 +191,7 @@ fn annotate(schema: &mut Value, key: &str, rule: super::tables::Rule) {
             json!(match rule.files {
                 Files::Either => "either",
                 Files::Local => "local",
-                Files::UsersOwn => "users-own",
+                Files::UsersOwn | Files::KnownUsersOwn => "users-own",
             }),
         );
     }

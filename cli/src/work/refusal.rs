@@ -127,6 +127,20 @@ pub enum ItemRefusal {
     /// Its title and reference have to be kept before something can wait for it.
     #[error("Piton doesn't know that issue")]
     UnknownIssue,
+    /// An issue is known through its project's connection.
+    #[error("this project isn't connected to a tracker: see `piton tracker status`")]
+    NoTracker,
+    /// The issue was read before its tracker was disconnected, or another one connected.
+    #[error("this project's connection to its tracker changed since that issue was read: read it again")]
+    ConnectionChanged,
+    #[error("that issue isn't on the tracker this project is connected to")]
+    NotOnTracker,
+    #[error("that issue is another item already")]
+    IssueTaken,
+    #[error("this item's link to that issue is through a tracker that isn't connected now")]
+    LinkSetAside,
+    #[error("this item has an issue on the tracker already")]
+    HasCopy,
     #[error("only the user can say to go on without waiting")]
     OnlyUserWaives,
 }

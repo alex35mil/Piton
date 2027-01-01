@@ -493,6 +493,31 @@ mod tests {
         let local = std::fs::read_to_string(source.join(".piton/config.local.toml")).unwrap();
         assert!(local.contains("[[sandbox.commands]]"), "{local}");
 
+        // What's shared goes only where readers take it: refused as planned and as written, and the file stays as it is.
+        let unverified = ConfigFile {
+            level: WriteLevel::Repository {
+                source: source.clone(),
+                local: LocalOrigin::Unverified,
+            },
+            sharing: Sharing::Local,
+        };
+        let share = |key: &str, value: serde_json::Value| {
+            [KeyChange {
+                key: KeyPath::parse(key).unwrap(),
+                value: Some(value),
+            }]
+        };
+        let shares = share("sync.share_new_items", true.into());
+        assert!(unverified.plan(&paths, &shares).is_err());
+        assert!(unverified.write(&paths, &shares).is_err());
+        assert_eq!(
+            std::fs::read_to_string(source.join(".piton/config.local.toml")).unwrap(),
+            local
+        );
+        let another = share("shipping.lands_by", "push-only".into());
+        assert!(unverified.plan(&paths, &another).is_ok());
+        assert!(project(Sharing::Local).plan(&paths, &shares).is_ok());
+
         // A process block's entry: one key of a map, the path quoted, keeping what's there.
         for key in ["sandbox.filesystem.\"~/.cache/x\"", "sandbox.filesystem.\"/b\""] {
             global

@@ -673,16 +673,12 @@ async fn workspaces_without_a_tracker_read_nothing() {
     // The servers a write may change the context through: the forge's when only it is on.
     std::fs::write(
         repo.join(".piton/config.toml"),
-        "[workflows.tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"gh-work\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+        "[tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"gh-work\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
     )
     .unwrap();
     assert_eq!(role_servers(&context, &at(&repo)).unwrap(), vec!["gh-work".to_string()]);
 
-    std::fs::write(
-        repo.join(".piton/config.toml"),
-        "[workflows.tracker]\nprovider = \"none\"\n",
-    )
-    .unwrap();
+    std::fs::write(repo.join(".piton/config.toml"), "[tracker]\nprovider = \"none\"\n").unwrap();
     assert_eq!(
         search(&context, &at(&repo), "x").await.0.unwrap(),
         Listing::NoTracker(crate::config::RoleOff::Disabled {
@@ -2551,7 +2547,7 @@ async fn an_unreadable_remote_is_refused() {
 /// Which roles are read, with and without the workflows. Every one that is fails here for its server's name.
 #[tokio::test]
 async fn the_forge_needs_neither_tracker_nor_workflows() {
-    let tracker = "[workflows.tracker]\nprovider = \"linear\"\nmcp_server = \"none-tracker\"\nteam = \"A\"\n";
+    let tracker = "[tracker]\nprovider = \"linear\"\nmcp_server = \"none-tracker\"\nteam = \"A\"\n";
     let statuses = format!("statuses = {{ issues = {STATUS}, projects = {STATUS} }}\n");
     let tracker = format!("{tracker}{statuses}");
     let forge = format!("[forge]\n{}", FORGE.replace("\"gh\"", "\"none-forge\""));
@@ -2711,7 +2707,7 @@ esac"#,
         place.write(
             ".piton/config.toml",
             &format!(
-                "[forge]\n{role}[workflows.tracker]\n{role}project = {{ owner = \"o\", owner_type = \"org\", number = 1 }}\n\
+                "[forge]\n{role}[tracker]\n{role}project = {{ owner = \"o\", owner_type = \"org\", number = 1 }}\n\
                  fields.status = {{ field = \"Status\", values = {STATUS} }}\n\
                  fields.priority = {{ scope = \"project\", field = \"Priority\", values = [\"High\"] }}\n"
             ),

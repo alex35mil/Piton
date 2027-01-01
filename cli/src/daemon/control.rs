@@ -18,6 +18,16 @@ fn agreements(result: Result<super::Agreements, super::agreements::AgreementErro
     }
 }
 
+fn tracker(result: Result<super::TrackerStatus, super::tracker_connections::ConnectError>) -> ControlResponse {
+    match result {
+        Ok(tracker) => ControlResponse::Tracker {
+            tracker: Box::new(tracker),
+            note: None,
+        },
+        Err(e) => ControlResponse::Error { message: e.to_string() },
+    }
+}
+
 impl Daemon {
     pub(super) async fn control(self: &Arc<Self>, request: ControlRequest) -> ControlResponse {
         match request {
@@ -61,6 +71,30 @@ impl Daemon {
             ControlRequest::AgreementsReset { workspace } => {
                 agreements(Self::agreement_place(&workspace).and_then(|place| self.reset_agreements(&place)))
             }
+            ControlRequest::TrackerStatus { workspace } => tracker(
+                Self::agreement_place(&workspace)
+                    .map_err(Into::into)
+                    .and_then(|place| self.tracker_status(&place)),
+            ),
+            ControlRequest::TrackerConnect {
+                workspace,
+                id,
+                exchange,
+            } => match Self::agreement_place(&workspace)
+                .map_err(Into::into)
+                .and_then(|place| self.connect_tracker(&place, &id, exchange))
+            {
+                Ok((status, added)) => ControlResponse::Tracker {
+                    tracker: Box::new(status),
+                    note: added.map(|added| added.to_string()),
+                },
+                Err(e) => tracker(Err(e)),
+            },
+            ControlRequest::TrackerDisconnect { workspace } => tracker(
+                Self::agreement_place(&workspace)
+                    .map_err(Into::into)
+                    .and_then(|place| self.disconnect_tracker(&place)),
+            ),
             ControlRequest::Stop { session } => {
                 let Some(handle) = self.find(&session) else {
                     return ControlResponse::Error {

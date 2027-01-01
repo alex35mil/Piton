@@ -50,6 +50,7 @@ mod stages;
 mod status_publishing;
 mod titles;
 mod tracker;
+mod tracker_connections;
 mod watch;
 mod worker_deletions;
 mod workers;
@@ -90,6 +91,7 @@ pub use self::{
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
+    tracker_connections::{Named, Said, Stands, TrackerStatus},
     worker_deletions::{
         Accepted as DeletionAccepted, AskedFolder, DeleteConsent, DeleteSeen, Deleted, NotCleared, folder_at,
     },

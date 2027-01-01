@@ -1,4 +1,4 @@
-//! `[workflows.tracker]`: where workflow items live (a GitHub Project or a Linear team), how lifecycle and Priority map
+//! `[tracker]`: where workflow items live (a GitHub Project or a Linear team), how lifecycle and Priority map
 //! to the tracker's own fields, and the label groups workflows apply. Off when missing, or with `provider = "none"`.
 //!
 //! Keys are snake_case; the keys of `labels.groups` and of each group's `values` are names, kept as written.
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::config::model::key::{Issue, Key};
 
-/// `[workflows.tracker]` as written.
+/// `[tracker]` as written.
 pub type TrackerTable = RoleTable<TrackerProvider>;
 
 /// The tracker's provider and its configuration.

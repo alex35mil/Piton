@@ -251,7 +251,7 @@ CREATE TABLE blockers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     item INTEGER NOT NULL REFERENCES items (id),
     by_item INTEGER REFERENCES items (id),
-    by_remote INTEGER REFERENCES known_issues (id),
+    by_remote INTEGER REFERENCES remote_items (id),          -- never one that's an item's copy: that item blocks then
     waived_at INTEGER,                                       -- the user said to go on without waiting, until the blocker finishes
     CHECK ((by_item IS NULL) <> (by_remote IS NULL)),
     CHECK (by_item IS NULL OR by_item <> item),
@@ -261,13 +261,42 @@ CREATE TABLE blockers (
 CREATE INDEX blockers_by_item ON blockers (by_item);
 CREATE INDEX blockers_by_remote ON blockers (by_remote);
 
--- The trackers' issues that items wait for and that aren't items, until a connected tracker's have rows (`remote_items`, #1147).
-CREATE TABLE known_issues (
+-- A project's connection to one tracker (`trackers.rs`, `tracker::connection`). A project that switches keeps the old row, and
+-- connecting the same place again uses it. Preferences are in the user's files, never here: `yes` is only what was shown
+-- when they connected, compared with what the files say now.
+CREATE TABLE trackers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tracker_item TEXT NOT NULL UNIQUE REFERENCES tracker_items (id), -- its title and reference
-    finished INTEGER NOT NULL CHECK (finished IN (0, 1)),    -- Done or Canceled, or closed there with no Status that says so
-    read_at INTEGER NOT NULL
+    project INTEGER NOT NULL REFERENCES projects (id),
+    provider TEXT NOT NULL CHECK (provider IN ('github', 'linear')),
+    place TEXT NOT NULL,                                     -- github:github.com/owner/name, or linear:<team id>; projects may share one
+    yes TEXT,                                                -- what the user's newest yes was to: JSON `tracker::connection::Yes`. No token is in it
+    connected_at INTEGER NOT NULL,
+    times INTEGER NOT NULL DEFAULT 1,                        -- how often it was connected: what was read in an earlier time is dropped
+    disconnected_at INTEGER,
+    UNIQUE (project, place),
+    UNIQUE (id, project),
+    CHECK ((yes IS NULL) = (disconnected_at IS NOT NULL))
 ) STRICT;
+CREATE UNIQUE INDEX one_tracker ON trackers (project) WHERE disconnected_at IS NULL;
+
+-- An issue on a tracker, or a Linear Project: an item's other copy, or one Piton only knows about.
+CREATE TABLE remote_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tracker INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    item INTEGER,                                            -- NULL: only known about
+    remote_id TEXT NOT NULL REFERENCES tracker_items (id),   -- its title and reference
+    finished INTEGER NOT NULL CHECK (finished IN (0, 1)),    -- Done or Canceled, or closed there with no Status that says so
+    read_at INTEGER NOT NULL,
+    gone_at INTEGER,                                         -- deleted there, or no longer readable
+    retired TEXT CHECK (retired IN ('replaced', 'disconnected')), -- by another copy of the item, or with its tracker, which brings it back
+    UNIQUE (tracker, remote_id),
+    FOREIGN KEY (tracker, project) REFERENCES trackers (id, project),
+    FOREIGN KEY (item, project) REFERENCES items (id, project)
+) STRICT;
+CREATE UNIQUE INDEX one_copy ON remote_items (item) WHERE item IS NOT NULL AND retired IS NULL;
+CREATE UNIQUE INDEX one_owner ON remote_items (remote_id) WHERE item IS NOT NULL; -- an issue is one item, also when projects share a place, and while a tracker is disconnected
+CREATE INDEX remote_items_issue ON remote_items (remote_id);
 
 -- The user's trust decisions, per source checkout: the answer, the grants it was given for (JSON), and when (RFC 3339).
 CREATE TABLE trust (

@@ -93,7 +93,7 @@ fn explained(error: HttpError, config: &GitHubTracker) -> TrackerError {
             PriorityScope::Project => "3.20 or newer",
             PriorityScope::Issue => {
                 "3.21 or newer for a Priority that's an issue field (3.20 with `scope = \"project\"` in \
-                 `[workflows.tracker.fields.priority]`)"
+                 `[tracker.fields.priority]`)"
             }
         };
         return TrackerError::NotFound(format!(

@@ -23,8 +23,8 @@ use crate::config::{
         paths::{Scope, Sharing},
         tables::{
             BranchesTable, ChatsTable, Files, ForgeTable, Levels, ModelsTable, ProjectAppsTable, ReadError, Rule,
-            RulesTable, SandboxTable, SessionsTable, ShippingTable, Table, TableValue, ToolsTable, TrackerTable,
-            TrustTable, WebSearchTable, WorkersTable, WorkflowsTable, integration::GitHubHost,
+            RulesTable, SandboxTable, SessionsTable, ShippingTable, SyncTable, Table, TableValue, ToolsTable,
+            TrackerTable, TrustTable, WebSearchTable, WorkersTable, WorkflowsTable, integration::GitHubHost,
         },
     },
 };
@@ -244,6 +244,12 @@ impl ConfigDoc {
         Ok(Some(value))
     }
 
+    /// Whether the file has `table`, whatever is in it: for a table that isn't read when the file isn't the user's own.
+    pub fn has(&self, table: Table) -> bool {
+        self.document()
+            .is_ok_and(|document| !matches!(self.find(document.get_ref(), table), Ok(None)))
+    }
+
     /// The server `table`, an integration role's, names as its `host`: read on its own, so it's known also when the rest of the
     /// table is broken. `None` when the file doesn't have the table.
     pub fn role_server(&self, table: Table) -> Option<RoleServer> {
@@ -291,14 +297,26 @@ impl ConfigDoc {
                 path,
                 key: key.to_string(),
             }),
-            (Files::UsersOwn, Sharing::Shared, Owner::Repository(_)) => Err(ConfigError::NotInProjectConfig {
+            (Files::UsersOwn | Files::KnownUsersOwn, Sharing::Shared, Owner::Repository(_)) => {
+                Err(ConfigError::NotInProjectConfig {
+                    path,
+                    key: key.to_string(),
+                })
+            }
+            (Files::UsersOwn | Files::KnownUsersOwn, Sharing::Local, Owner::Repository(_)) => {
+                Err(ConfigError::NotTheUsersOwn {
+                    path,
+                    key: key.to_string(),
+                })
+            }
+            (Files::KnownUsersOwn, _, Owner::Unverified | Owner::Folder(_)) => Err(ConfigError::invalid(
                 path,
-                key: key.to_string(),
-            }),
-            (Files::UsersOwn, Sharing::Local, Owner::Repository(_)) => Err(ConfigError::NotTheUsersOwn {
-                path,
-                key: key.to_string(),
-            }),
+                format!(
+                    "`{key}` can't be set there, since Piton can't tell that the file is yours: it's a link, in no Git project, or \
+                     in a folder that's in a repository. Set it in your global config.toml"
+                ),
+            )),
+            (Files::KnownUsersOwn, _, Owner::User) => Ok(()),
             (Files::Either, Sharing::Shared | Sharing::Local, _)
             | (Files::Local, Sharing::Local, _)
             | (Files::UsersOwn, Sharing::Shared | Sharing::Local, Owner::User | Owner::Unverified | Owner::Folder(_)) => {
@@ -327,6 +345,7 @@ impl ConfigDoc {
                 Table::Chats => self.part::<ChatsTable>(table).map(drop_value)?,
                 Table::Apps => self.part::<ProjectAppsTable>(table).map(drop_value)?,
                 Table::Shipping => self.part::<ShippingTable>(table).map(drop_value)?,
+                Table::Sync => self.part::<SyncTable>(table).map(drop_value)?,
             }
         }
         Ok(())
@@ -366,6 +385,7 @@ pub fn validate_table(table: &str, value: &serde_json::Value) -> Result<serde_js
         Table::Chats => back::<ChatsTable>(&doc, table),
         Table::Apps => back::<ProjectAppsTable>(&doc, table),
         Table::Shipping => back::<ShippingTable>(&doc, table),
+        Table::Sync => back::<SyncTable>(&doc, table),
     }
 }
 
@@ -584,7 +604,7 @@ mod tests {
             let d = doc(text, LevelKind::Repository, Sharing::Shared).unwrap();
             assert!(d.part::<ToolsTable>(Table::Tools).is_err(), "{text}");
         }
-        let d = doc("workflows.tracker = 1\n", LevelKind::Repository, Sharing::Shared).unwrap();
+        let d = doc("tracker = 1\n", LevelKind::Repository, Sharing::Shared).unwrap();
         assert!(d.part::<TrackerTable>(Table::Tracker).is_err());
     }
 
@@ -593,8 +613,6 @@ mod tests {
     fn earlier_keys_are_unknown() {
         for (text, key) in [
             ("[branches]\nformat = \"tracker\"\n", "branches"),
-            ("[tracker]\nprovider = \"github\"\n", "tracker"),
-            ("[tracker.labels.groups.kind]\n", "tracker"),
             ("[web_search]\napi_key = \"k\"\n", "web_search"),
         ] {
             for (level, sharing) in [
@@ -607,15 +625,13 @@ mod tests {
                 assert!(err.contains(&format!("unknown key `{key}`")), "{text:?}: {err}");
             }
         }
-        // The forge moved out of `[workflows]`, which refuses it there.
-        let d = doc(
-            "[workflows.forge]\nprovider = \"none\"\n",
-            LevelKind::Repository,
-            Sharing::Shared,
-        )
-        .unwrap();
-        let err = d.part::<WorkflowsTable>(Table::Workflows).unwrap_err().to_string();
-        assert!(err.contains("workflows.forge"), "{err}");
+        // The forge and the tracker moved out of `[workflows]`, which refuses them there.
+        for name in ["workflows.forge", "workflows.tracker"] {
+            let text = format!("[{name}]\nprovider = \"none\"\n");
+            let d = doc(&text, LevelKind::Repository, Sharing::Shared).unwrap();
+            let err = d.part::<WorkflowsTable>(Table::Workflows).unwrap_err().to_string();
+            assert!(err.contains(name), "{err}");
+        }
     }
 
     /// A table's error names its key and the line that sets it; a syntax error keeps toml's own message.
@@ -634,18 +650,18 @@ mod tests {
         // A schema error: an unknown key, a wrong value.
         assert_eq!(
             located(
-                "[workflows.branches]\nformat = \"x\"\n\n[workflows.tracker]\nprovider = \"github\"\nmcp_servr = \"g\"\n",
+                "[workflows.branches]\nformat = \"x\"\n\n[tracker]\nprovider = \"github\"\nmcp_servr = \"g\"\n",
                 &tracker
             ),
-            ("workflows.tracker.mcp_servr".into(), Some(6))
+            ("tracker.mcp_servr".into(), Some(6))
         );
         assert_eq!(
             located("[workflows.branches]\n\nformat = \"x\"\n", &branches),
             ("workflows.branches.format".into(), Some(3))
         );
         assert_eq!(
-            located("[workflows.tracker]\nprovider = \"jira\"\n", &tracker),
-            ("workflows.tracker.provider".into(), Some(2))
+            located("[tracker]\nprovider = \"jira\"\n", &tracker),
+            ("tracker.provider".into(), Some(2))
         );
         // A check's issue, inside an array.
         assert_eq!(
@@ -667,7 +683,7 @@ mod tests {
     #[test]
     fn tables_are_parsed_on_their_own() {
         let d = doc(
-            "[workflows.tracker]\nprovider = 1\n[workflows.branches]\nformt = \"x\"\n[tools.permissions]\nallow = [\"read\"]\n[sandbox]\npresets = [\"rust\"]\n",
+            "[tracker]\nprovider = 1\n[workflows.branches]\nformt = \"x\"\n[tools.permissions]\nallow = [\"read\"]\n[sandbox]\npresets = [\"rust\"]\n",
             LevelKind::Repository,
             Sharing::Shared,
         )
@@ -690,9 +706,8 @@ mod tests {
     #[test]
     fn a_table_inside_another_is_read_on_its_own() {
         let read = |text: &str| doc(text, LevelKind::Repository, Sharing::Local).unwrap();
-        let d = read(
-            "[workflows]\nenabled = false\n[workflows.tracker]\nprovider = 1\n[workflows.branches]\nformat = \"tracker\"\n",
-        );
+        let d =
+            read("[workflows]\nenabled = false\n[tracker]\nprovider = 1\n[workflows.branches]\nformat = \"tracker\"\n");
         let workflows = d.part::<WorkflowsTable>(Table::Workflows).unwrap().unwrap();
         assert_eq!(workflows.enabled, Some(false));
         assert!(d.part::<BranchesTable>(Table::Branches).unwrap().is_some());
@@ -704,13 +719,13 @@ mod tests {
         assert!(d.part::<WebSearchTable>(Table::WebSearch).is_err());
 
         // Only the tables inside are set: the file sets nothing of the outer one's own.
-        let d = read("[workflows.tracker]\nprovider = \"none\"\n[tools.web_search]\napi_key = \"k\"\n");
+        let d = read("[tracker]\nprovider = \"none\"\n[tools.web_search]\napi_key = \"k\"\n");
         assert!(d.part::<WorkflowsTable>(Table::Workflows).unwrap().is_none());
         assert!(d.part::<ToolsTable>(Table::Tools).unwrap().is_none());
 
         for (text, at) in [
             (
-                "[workflows.tracker]\nprovider = \"none\"\n[workflows]\nenabld = true\n",
+                "[tracker]\nprovider = \"none\"\n[workflows]\nenabld = true\n",
                 "line 4, workflows.enabld",
             ),
             (
@@ -733,7 +748,7 @@ mod tests {
         let d = read("workflows = 1\n");
         assert!(d.part::<WorkflowsTable>(Table::Workflows).is_err());
         assert!(d.part::<BranchesTable>(Table::Branches).is_err());
-        assert!(d.part::<TrackerTable>(Table::Tracker).is_err());
+        assert!(d.part::<TrackerTable>(Table::Tracker).unwrap().is_none());
     }
 
     /// Each key's rule, per level and file.
@@ -755,6 +770,7 @@ mod tests {
                 Table::Chats => d.part::<ChatsTable>(table).map(drop),
                 Table::Apps => d.part::<ProjectAppsTable>(table).map(drop),
                 Table::Shipping => d.part::<ShippingTable>(table).map(drop),
+                Table::Sync => d.part::<SyncTable>(table).map(drop),
                 Table::Workers | Table::Tools => Ok(()),
             }
         };
@@ -821,6 +837,20 @@ mod tests {
         ));
         for (level, sharing) in [(Repository, Local), (Parent, Shared), (Global, Shared)] {
             assert!(part(lands, level, sharing, Table::Shipping).is_ok());
+        }
+        // What's shared: refused where a write would put it into a repository's file. Reading ignores it there.
+        let sync = "[sync]\nshare_new_items = true\n";
+        assert!(matches!(
+            part(sync, Repository, Shared, Table::Sync),
+            Err(ConfigError::NotInProjectConfig { .. })
+        ));
+        assert!(part(sync, Repository, Local, Table::Sync).is_ok());
+        // Nor into one Piton can't tell about: it would be ignored there. Another setting of the user's own is taken.
+        for owner in [Owner::Unverified, Owner::Folder(crate::config::GrantFilter::All)] {
+            let owned = |text: &str| doc(text, Repository, Local).unwrap().owned_by(owner.clone()).unwrap();
+            let refused = owned(sync).validate().unwrap_err().to_string();
+            assert!(refused.contains("can't tell that the file is yours"), "{refused}");
+            assert!(owned(name).validate().is_ok());
         }
         // Base rule switches: any file at any level.
         let switch = "[rules]\ncode-structure = false\n";

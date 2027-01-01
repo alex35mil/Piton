@@ -43,9 +43,9 @@ public enum TrackerListing: Sendable, Hashable, Decodable {
 
 /// Why a workspace with workflows on has no tracker.
 public enum TrackerOff: Sendable, Hashable, Decodable {
-    /// No `[workflows.tracker]` in its configuration chain.
+    /// No `[tracker]` in its configuration chain.
     case absent
-    /// `provider = "none"` in the nearest `[workflows.tracker]`, at `path`.
+    /// `provider = "none"` in the nearest `[tracker]`, at `path`.
     case disabled(path: String)
 
     private enum Keys: String, CodingKey { case reason, path }

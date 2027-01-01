@@ -1,4 +1,4 @@
-//! `workflows.tracker.labels`: the label groups workflows manage, and the labels outside them the user keeps or has retired.
+//! `tracker.labels`: the label groups workflows manage, and the labels outside them the user keeps or has retired.
 //!
 //! Workflows apply labels by name, so every managed name must be unique where an item sees it (case-insensitive): the
 //! repository on GitHub; each Linear catalog (issues, Projects), workspace and team labels together.
@@ -497,7 +497,7 @@ fn check_lists<'a, E>(
     Ok(())
 }
 
-/// `workflows.tracker.labels` of a GitHub tracker.
+/// `tracker.labels` of a GitHub tracker.
 pub fn check_github(labels: Option<&GitHubLabels>, at: &Key) -> Result<(), Issue> {
     let Some(labels) = labels else {
         return Ok(());
@@ -528,7 +528,7 @@ pub fn check_github(labels: Option<&GitHubLabels>, at: &Key) -> Result<(), Issue
     )
 }
 
-/// `workflows.tracker.labels` of a Linear tracker.
+/// `tracker.labels` of a Linear tracker.
 pub fn check_linear(labels: Option<&LinearLabels>, at: &Key) -> Result<(), Issue> {
     let Some(labels) = labels else {
         return Ok(());

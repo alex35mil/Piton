@@ -59,6 +59,8 @@ pub enum SettingTrust {
     Applies,
     /// These grants under the key are left out until the user trusts the repository or the folder (`piton trust`).
     LeftOut { grants: Vec<String> },
+    /// It doesn't count, whatever the user trusts: only their own files may set it.
+    Ignored { why: String },
 }
 
 /// The value in effect.
@@ -124,6 +126,14 @@ pub fn explain(
                     .unwrap_or_default();
                 if !grants.is_empty() {
                     setting.trust = SettingTrust::LeftOut { grants };
+                }
+            }
+            let ignored = resolved.sync.as_ref().map_or(&[][..], |sync| &sync.ignored);
+            for setting in set_in.iter_mut().filter(|_| table == Table::Sync) {
+                if let Some(ignored) = ignored.iter().find(|ignored| ignored.path == setting.path) {
+                    setting.trust = SettingTrust::Ignored {
+                        why: ignored.to_string(),
+                    };
                 }
             }
             let effective = match part_json(resolved, table) {
@@ -244,7 +254,7 @@ fn part_json(resolved: &Resolved, table: Table) -> Result<serde_json::Value, Str
 }
 
 /// A resolved part in the file's shape: the parts that resolve to something else (`[tools]` to its merged and per-file
-/// rules, `[workflows.tracker]` and `[forge]` to the role's state) map back to what the file's keys mean.
+/// rules, `[tracker]` and `[forge]` to the role's state) map back to what the file's keys mean.
 fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
     match table {
         Table::Tools => {
@@ -262,6 +272,12 @@ fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
             let lands_by = part.pointer("/proposed/lands_by").or_else(|| part.get("lands_by"));
             serde_json::json!({ "lands_by": lands_by })
         }
+        // Every answer, an unset one as what it means.
+        Table::Sync => serde_json::json!({
+            "bring_in": part["exchange"]["comes_in"]["what"],
+            "share_new_items": part["exchange"]["share_new_items"],
+            "others_issues": part["exchange"]["comes_in"]["others_issues"],
+        }),
         Table::Sandbox
         | Table::Workers
         | Table::Branches
@@ -299,6 +315,10 @@ fn merge_rule(table: Table) -> &'static str {
         Table::Shipping => {
             "the global tier's lands_by applies; the nearest other file's is a proposal, which counts once the user agreed \
              (`piton agreements`)"
+        }
+        Table::Sync => {
+            "per key: the nearest of the user's own files wins; any other file's is ignored. It counts once the project is \
+             connected with it (`piton tracker`)"
         }
         Table::Branches | Table::WebSearch | Table::Trust | Table::Chats | Table::Apps => {
             "per key: the nearest level that sets it wins"
@@ -440,6 +460,28 @@ mod tests {
         // A key the left-out grant isn't under applies as written.
         let other = run(&tree, "chats.assistant.idle_gap", &GrantFilter::None);
         assert!(other.set_in.iter().all(|s| s.trust == SettingTrust::Applies));
+    }
+
+    /// A repository's `[sync]` is listed as ignored, trusted or not, and isn't in effect.
+    #[test]
+    fn an_ignored_answer_says_so() {
+        let tree = tree();
+        let global = tree.paths.global.join("config.toml");
+        let committed = tree.workspace.checkout.join(".piton/config.toml");
+        for (path, shared) in [(&global, "false"), (&committed, "true")] {
+            let text = std::fs::read_to_string(path).unwrap();
+            std::fs::write(path, format!("{text}\n[sync]\nshare_new_items = {shared}\n")).unwrap();
+        }
+        let explained = run(&tree, "sync.share_new_items", &GrantFilter::All);
+        let [own, theirs] = explained.set_in.as_slice() else {
+            panic!("{:?}", explained.set_in)
+        };
+        assert_eq!((&own.path, &own.trust), (&global, &SettingTrust::Applies));
+        assert!(matches!(&theirs.trust, SettingTrust::Ignored { why } if why.contains("the repository's file")));
+        assert!(matches!(&explained.effective, Effective::Value { value } if value == false));
+        // Unset everywhere, it says what that means.
+        let unset = run(&tree, "sync.bring_in", &GrantFilter::All);
+        assert!(matches!(&unset.effective, Effective::Value { value } if value == "picked"));
     }
 
     #[test]

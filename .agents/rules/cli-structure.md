@@ -12,7 +12,9 @@ every new file.
   `state`, `trust`, `agreements` (what a project's files propose and only the user can agree to: another server for its token,
   another way for work to land; `remotes.rs` the clone's remotes as they're written, never taken apart; `address.rs`, beside it, is the only
   reader of an address where it decides which agreed server gets a project's text; `daemon/agreements.rs` asks and records,
-  `state/agreements.rs` the table, `agent/agreement_question.rs` the question, `commands/agreements.rs` the command), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
+  `state/agreements.rs` the table, `agent/agreement_question.rs` the question, `commands/agreements.rs` the command; connecting a
+  tracker asks the same way, and is `tracker/connection.rs`'s: the place, what's exchanged, and whether a connection may be used now,
+  with `daemon/tracker_connections.rs`, `state/trackers.rs` (connections and the issues known through them), and `commands/tracker.rs`), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
   them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for; `state/items.rs`,

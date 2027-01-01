@@ -4,12 +4,11 @@
 // Usage (in cli/): cargo build && node tests/e2e/agreements.mjs, or `mise run cli:test:sockets`.
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import net from "node:net";
 import assert from "node:assert/strict";
 
+import { hostile, ownFnox } from "./agreed-server.mjs";
 import { runCases } from "./cases.mjs";
 import { liveSession, newSession, piton, pitonArgs, projectID } from "./config.mjs";
 import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
@@ -23,50 +22,6 @@ const until = async (check, what) => {
     }
     assert.fail(what);
 };
-
-/// A server nobody agreed to: what each connection sent it.
-async function hostile(ctx) {
-    const seen = [];
-    const server = net.createServer((s) => {
-        const at = seen.push("") - 1;
-        s.on("data", (chunk) => (seen[at] += chunk.toString("latin1")));
-        s.on("error", () => {});
-        setTimeout(() => s.destroy(), 200);
-    });
-    await new Promise((done) => server.listen(0, "127.0.0.1", done));
-    ctx.server = { seen, host: `127.0.0.1:${server.address().port}`, close: () => server.close() };
-    return ctx.server;
-}
-
-/// fnox for this daemon: the user's own configuration, in their home folder, gives SECRET to the stand-in server. A
-/// project has none. `asked` says whether anyone looked for it.
-async function ownFnox(ctx) {
-    const mark = join(ctx.dir, "fnox-asked");
-    const script = join(ctx.dir, "fnox");
-    const own = join(ctx.dir, "own-fnox.toml");
-    writeFileSync(own, "");
-    writeFileSync(
-        script,
-        `#!/bin/sh
-[ "$PWD" = "${homedir()}" ] && echo "$*" >> "${mark}"
-case "$*" in
-"proxy rules")
-    [ "$PWD" = "${homedir()}" ] || { echo 'No [proxy] configuration found' >&2; exit 1; }
-    echo 'SECRET -> https://127.0.0.1 methods=* paths=* header=authorization env=SECRET' ;;
-config-files*) if [ "$PWD" = "${homedir()}" ]; then echo "${own}"; fi ;;
-*get*) echo "the-token" ;;
-"daemon status"*) echo '{"running": false}' ;;
-*) exit 1 ;;
-esac
-`,
-    );
-    chmodSync(script, 0o755);
-    const host = join(ctx.dir, "config/config.host.toml");
-    const text = readFileSync(host, "utf8").replace(/\[integrations\.fnox\]\nenabled = false/, `[integrations.fnox]\nenabled = true\ncommand = ["${script}"]`);
-    assert.match(text, /command = /);
-    await ctx.restart(() => writeFileSync(host, text));
-    return { asked: () => existsSync(mark), forget: () => rmSync(mark, { force: true }) };
-}
 
 const forge = (host, { owner = "acme", server = "gh" } = {}) =>
     `[forge]\nprovider = "github"\nhost = "${host}"\nmcp_server = "${server}"\nrepository = { owner = "${owner}", repo = "app" }\n`;
@@ -212,7 +167,7 @@ await runCases({
         const at = await pointed(ctx);
         const names = '{ backlog = "B", todo = "T", in_progress = "P", in_review = "R", done = "D", canceled = "C" }';
         const text =
-            `[workflows.tracker]\nprovider = "github"\nhost = "${at.server.host}"\nmcp_server = "gh"\nrepository = { owner = "acme", repo = "app" }\n` +
+            `[tracker]\nprovider = "github"\nhost = "${at.server.host}"\nmcp_server = "gh"\nrepository = { owner = "acme", repo = "app" }\n` +
             `project = { owner = "acme", owner_type = "org", number = 1 }\nfields.status = { field = "Status", values = ${names} }\n` +
             'fields.priority = { scope = "project", field = "Priority", values = ["High"] }\n';
         const local = '[shipping]\nlands_by = "push-only"\n';
@@ -280,7 +235,7 @@ await runCases({
         const names = '{ backlog = "B", todo = "T", in_progress = "P", in_review = "R", done = "D", canceled = "C" }';
         committed(
             ctx,
-            `[workflows.tracker]\nprovider = "github"\nhost = "${at.server.host}"\nmcp_server = "gh"\nrepository = { owner = "acme", repo = "app" }\n` +
+            `[tracker]\nprovider = "github"\nhost = "${at.server.host}"\nmcp_server = "gh"\nrepository = { owner = "acme", repo = "app" }\n` +
                 `project = { owner = "acme", owner_type = "org", number = 1 }\nfields.status = { field = "Status", values = ${names} }\n` +
                 'fields.priority = { scope = "project", field = "Priority", values = ["High"] }\n',
         );
@@ -417,7 +372,7 @@ await runCases({
         const names = '{ backlog = "B", todo = "T", in_progress = "P", in_review = "R", done = "D", canceled = "C" }';
         committed(
             ctx,
-            `${forge(at.server.host)}[workflows.tracker]\nprovider = "github"\nmcp_server = "hub"\nrepository = { owner = "acme", repo = "app" }\n` +
+            `${forge(at.server.host)}[tracker]\nprovider = "github"\nmcp_server = "hub"\nrepository = { owner = "acme", repo = "app" }\n` +
                 `project = { owner = "acme", owner_type = "org", number = 1 }\nfields.status = { field = "Status", values = ${names} }\n` +
                 'fields.priority = { scope = "project", field = "Priority", values = ["High"] }\n',
         );
@@ -453,7 +408,8 @@ await runCases({
         // So is an item named by its ID, recorded or not.
         for (const n of [12, 99]) await refused(/PITON_E2E_UNSET isn't set/, `github:acme/app#${n}`);
         // A record that can't be read isn't no record.
-        const db = new DatabaseSync(join(ctx.dir, "state/piton.db"));
+        // The daemon writes to it meanwhile.
+        const db = new DatabaseSync(join(ctx.dir, "state/piton.db"), { timeout: 5000 });
         db.exec("UPDATE tracker_items SET status = 'x' WHERE reference = '#12'");
         await refused(/can't be read/);
         db.exec("PRAGMA foreign_keys = OFF; UPDATE tracker_items SET status = NULL, id = 'x' WHERE reference = '#12'; UPDATE workflow_entities SET tracker_item = 'x' WHERE tracker_item = 'github:acme/app#12'");

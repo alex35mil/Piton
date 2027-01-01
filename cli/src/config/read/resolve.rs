@@ -24,11 +24,13 @@ use crate::{
             paths::{FilePair, PITON_DIR, Paths, Sharing},
             tables::{
                 BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, ProjectAppsTable, RoleTable,
-                RulesTable, SandboxSettings, SandboxTable, SessionsTable, Shipping, ShippingTable, Table, TableValue,
-                ToolsTable, TrustTable, WebSearchTable, WorkersTable, Workflows, WorkflowsTable,
+                RulesTable, SandboxSettings, SandboxTable, SessionsTable, Shipping, ShippingTable, SyncSettings,
+                SyncTable, Table, TableValue, ToolsTable, TrustTable, WebSearchTable, WorkersTable, Workflows,
+                WorkflowsTable,
                 bash::{self, BashTable},
                 forge::ForgeProvider,
                 sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
+                sync::{Ignored, NotYours},
                 tracker::TrackerProvider,
             },
         },
@@ -37,7 +39,7 @@ use crate::{
     project::Workspace,
 };
 
-/// An integration role (`[workflows.tracker]` or `[forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
+/// An integration role (`[tracker]` or `[forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
 /// "config"}`, `{"state": "off", "reason": "absent"}`, or `{"state": "off", "reason": "disabled", "path"}`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -64,7 +66,7 @@ pub struct RoleServers {
 }
 
 /// One part of a workspace's configuration: its merged value, or why its files can't be used. Each consumer fails only
-/// on the parts it reads, so a broken `[workflows.tracker]` never stops permission checks. Serialized as `{"ok": value}` or
+/// on the parts it reads, so a broken `[tracker]` never stops permission checks. Serialized as `{"ok": value}` or
 /// `{"error": {"message": ...}}`.
 pub type Section<T> = Result<T, ConfigError>;
 
@@ -90,9 +92,9 @@ pub struct Resolved {
     #[serde(serialize_with = "section")]
     #[serde(rename = "workflows.branches")]
     pub branches: Section<BranchesTable>,
-    /// The tracker: the nearest `[workflows.tracker]`, whole and validated.
+    /// The tracker: the nearest `[tracker]`, whole and validated.
     #[serde(serialize_with = "section")]
-    #[serde(rename = "workflows.tracker")]
+    #[serde(rename = "tracker")]
     pub tracker: Section<Role<TrackerProvider>>,
     /// The forge: the nearest `[forge]`, likewise.
     #[serde(serialize_with = "section")]
@@ -121,6 +123,9 @@ pub struct Resolved {
     /// `[shipping]`: how work lands, and what a file near the project proposes instead.
     #[serde(serialize_with = "section")]
     pub shipping: Section<Shipping>,
+    /// `[sync]` of the user's own files, and the files where it's ignored.
+    #[serde(serialize_with = "section")]
+    pub sync: Section<SyncSettings>,
     /// Every level's servers.
     #[serde(serialize_with = "section")]
     pub mcp: Section<ResolvedMcp>,
@@ -156,7 +161,7 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// One part by its name in the output (`sandbox`, `tools`, `workflows.tracker`, …): its value, or why its files can't be used.
+    /// One part by its name in the output (`sandbox`, `tools`, `tracker`, …): its value, or why its files can't be used.
     /// `None` for a name that isn't a part.
     pub fn part(&self, part: &str) -> Option<Result<serde_json::Value, String>> {
         let mut json = serde_json::to_value(self).ok()?;
@@ -175,12 +180,12 @@ impl Resolved {
     }
 
     /// Every part's name, for messages.
-    pub const PARTS: [&'static str; 20] = [
+    pub const PARTS: [&'static str; 21] = [
         "sandbox",
         "workers",
         "tools",
         "workflows.branches",
-        "workflows.tracker",
+        "tracker",
         "forge",
         "tools.web_search",
         "trust",
@@ -189,6 +194,7 @@ impl Resolved {
         "chats",
         "apps",
         "shipping",
+        "sync",
         "mcp",
         "mcp_global",
         "policies",
@@ -216,6 +222,7 @@ impl Resolved {
             chats,
             apps,
             shipping,
+            sync,
             mcp,
             mcp_global,
             policies,
@@ -240,7 +247,7 @@ impl Resolved {
             ("workers", workers.as_ref().err()),
             ("tools", tools.as_ref().err()),
             ("workflows.branches", branches.as_ref().err()),
-            ("workflows.tracker", tracker.as_ref().err()),
+            ("tracker", tracker.as_ref().err()),
             ("forge", forge.as_ref().err()),
             ("tools.web_search", web_search.as_ref().err()),
             ("trust", trust.as_ref().err()),
@@ -249,6 +256,7 @@ impl Resolved {
             ("chats", chats.as_ref().err()),
             ("apps", apps.as_ref().err()),
             ("shipping", shipping.as_ref().err()),
+            ("sync", sync.as_ref().err()),
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
@@ -417,7 +425,12 @@ fn built_in_mcp(binary: &Path) -> McpServer {
 /// as text so every part that reads the file can report it.
 enum Doc {
     Read(ConfigDoc),
-    Failed { path: PathBuf, error: FailedRead },
+    Failed {
+        path: PathBuf,
+        owner: Owner,
+        sharing: Sharing,
+        error: FailedRead,
+    },
 }
 
 enum FailedRead {
@@ -449,7 +462,7 @@ impl Doc {
     fn get(&self) -> Result<&ConfigDoc, ConfigError> {
         match self {
             Doc::Read(doc) => Ok(doc),
-            Doc::Failed { path, error } => Err(match error {
+            Doc::Failed { path, error, .. } => Err(match error {
                 FailedRead::Io(kind, message) => ConfigError::Read {
                     path: path.clone(),
                     source: std::io::Error::new(*kind, message.clone()),
@@ -489,7 +502,7 @@ impl Docs {
             for (sharing, path) in pair.paths() {
                 let path = path.to_path_buf();
                 let owner = kept.owner(level, &path, sharing);
-                match read_config(&path, level.kind, sharing, owner) {
+                match read_config(&path, level.kind, sharing, owner.clone()) {
                     Ok(None) => {}
                     Ok(Some(doc)) => {
                         files.push(FileOrigin {
@@ -500,6 +513,8 @@ impl Docs {
                     }
                     Err(error) => docs.push(Doc::Failed {
                         path,
+                        owner,
+                        sharing,
                         error: error.into(),
                     }),
                 }
@@ -628,6 +643,37 @@ impl Docs {
             .into_iter()
             .map(|(table, doc)| (table, doc.origin.level, doc.origin.path.as_path()));
         Shipping::decide(parts, forge).map_err(|e| invalid(e.to_string()))
+    }
+
+    /// What's exchanged with the tracker, by the user's own files. Any other file isn't read for it, so nothing in one can
+    /// make the user's answers fail.
+    fn sync(&self) -> Section<SyncSettings> {
+        let mut parts = Vec::new();
+        let mut ignored = Vec::new();
+        for doc in &self.docs {
+            let (path, owner, sharing) = match doc {
+                Doc::Read(doc) => (&doc.origin.path, &doc.owner, doc.sharing),
+                Doc::Failed {
+                    path, owner, sharing, ..
+                } => (path, owner, *sharing),
+            };
+            match NotYours::of(owner, sharing) {
+                Some(why) => {
+                    if doc.get().is_ok_and(|doc| doc.has(Table::Sync)) {
+                        ignored.push(Ignored {
+                            path: path.clone(),
+                            why,
+                        });
+                    }
+                }
+                None => {
+                    if let Some(table) = doc.get()?.part::<SyncTable>(Table::Sync)? {
+                        parts.push((table, path.clone()));
+                    }
+                }
+            }
+        }
+        Ok(SyncSettings::decide(parts, ignored))
     }
 
     /// Where an integration role is, by the nearest file that has its table, or that can't be read.
@@ -1104,6 +1150,7 @@ fn read_chain(
             forge: docs.role_server(Table::Forge),
         },
         shipping: docs.shipping(&forge, &chain.source),
+        sync: docs.sync(),
         forge,
         web_search: docs.merged(Table::WebSearch),
         trust: docs.merged(Table::Trust),
@@ -1650,7 +1697,7 @@ default_mode = "ask"
         write(&t.global.join("agents/rules/a.md"), "rule\n");
         write(
             &parent.join(".piton/config.toml"),
-            "[sandbox.filesystem]\n\"~/Projects/work/.pi\" = \"write\"\n[workflows.tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+            "[sandbox.filesystem]\n\"~/Projects/work/.pi\" = \"write\"\n[tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
         );
         write(
             &repo.join(".piton/config.toml"),
@@ -1668,18 +1715,18 @@ default_mode = "ask"
 timeout = "30m"
 [workflows.branches]
 format = "username/identifier-title"
-[workflows.tracker]
+[tracker]
 provider = "linear"
 mcp_server = "linear"
 team = "ENG"
-[workflows.tracker.statuses.issues]
+[tracker.statuses.issues]
 backlog = "Backlog"
 todo = "Todo"
 in_progress = "In Progress"
 in_review = "In Review"
 done = "Done"
 canceled = "Canceled"
-[workflows.tracker.statuses.projects]
+[tracker.statuses.projects]
 backlog = "Backlog"
 todo = "Planned"
 in_progress = "In Progress"
@@ -1792,7 +1839,7 @@ canceled = "Canceled"
         assert!(resolve_workflows(&source(repo.clone()), &t.paths).is_err());
         std::fs::remove_file(parent.join(".piton/config.local.toml")).unwrap();
 
-        // [workflows.tracker] is replaced whole by the nearer level (the parent's turns it off); [forge] comes from the parent.
+        // [tracker] is replaced whole by the nearer level (the parent's turns it off); [forge] comes from the parent.
         let tracker = serde_json::to_value(r.tracker.as_ref().unwrap()).unwrap();
         assert_eq!(tracker["state"], "on");
         assert_eq!(tracker["path"], repo.join(".piton/config.toml").to_str().unwrap());
@@ -1860,19 +1907,13 @@ canceled = "Canceled"
         write(&repo.join(".piton/config.toml"), "[trust]\nreconfirm = \"on-change\"\n");
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.trust, Err(ConfigError::NotInProjectConfig { .. })));
-        // Integrations are project only: a global [workflows.tracker] fails its part.
-        write(
-            &t.global.join("config.toml"),
-            "[workflows.tracker]\nprovider = \"none\"\n",
-        );
+        // Integrations are project only: a global [tracker] fails its part.
+        write(&t.global.join("config.toml"), "[tracker]\nprovider = \"none\"\n");
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.tracker, Err(ConfigError::ProjectOnly { .. })));
         std::fs::remove_file(t.global.join("config.toml")).unwrap();
         // No table anywhere: the role is off, absent; `provider = "none"` turns it off with its file.
-        write(
-            &repo.join(".piton/config.toml"),
-            "[workflows.tracker]\nprovider = \"none\"\n",
-        );
+        write(&repo.join(".piton/config.toml"), "[tracker]\nprovider = \"none\"\n");
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert_eq!(r.forge.unwrap(), Role::Off(RoleOff::Absent));
         assert_eq!(
@@ -2100,7 +2141,7 @@ deny = ["bash(rm *)"]
         // One role's broken table says nothing about the other's, whichever it is.
         write(
             &shared,
-            &format!("[workflows.tracker]\nprovider = \"github\"\n[forge]\nhost = \"ghe.acme.com\"\n{whole}"),
+            &format!("[tracker]\nprovider = \"github\"\n[forge]\nhost = \"ghe.acme.com\"\n{whole}"),
         );
         assert_eq!(
             (servers().tracker, servers().forge),
@@ -2108,7 +2149,7 @@ deny = ["bash(rm *)"]
         );
         write(
             &shared,
-            &format!("[forge]\n{whole}[workflows.tracker]\n\"h\\u006fst\" = \"ghe.acme.com\"\n"),
+            &format!("[forge]\n{whole}[tracker]\n\"h\\u006fst\" = \"ghe.acme.com\"\n"),
         );
         assert_eq!(
             (servers().tracker, servers().forge),
@@ -2219,6 +2260,8 @@ deny = ["bash(rm *)"]
             };
             let kept = Doc::Failed {
                 path: "/c".into(),
+                owner: Owner::User,
+                sharing: Sharing::Shared,
                 error: error().into(),
             };
             assert_eq!(kept.get().err().map(|e| e.to_string()), Some(error().to_string()));

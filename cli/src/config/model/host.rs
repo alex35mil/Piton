@@ -219,7 +219,7 @@ pub struct McpServerTable {
     /// Whether the server may change settings outside a session. `false` (the default): it only reads. `true`: it may also
     /// change settings that don't decide what an agent may do (`[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`,
     /// `[tools.web_search]`, the client file); never `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`,
-    /// `[sessions]`, `[models]`, `[workflows.tracker]`, `[forge]`, or this file.
+    /// `[sessions]`, `[models]`, `[tracker]`, `[forge]`, or this file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_configuration_changes: Option<bool>,
 }
