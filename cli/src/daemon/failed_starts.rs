@@ -43,6 +43,15 @@ pub enum RetryRefusal {
     Route { error: RouteError },
 }
 
+/// What came of keeping something about a session's failed start.
+enum Keeping {
+    Kept,
+    /// The session was deleted meanwhile: there's nothing to keep, and nothing to tell anyone.
+    SessionGone,
+    /// The database didn't take it: a later restart or retry won't know of it, so the user is told now.
+    Failed,
+}
+
 impl Daemon {
     /// The agent that may retry session `record`'s failed start, one at most, so two never compete for it. A session an
     /// agent started is that agent's until it has run, and no one's once that agent is gone. The user's own, and one
@@ -80,7 +89,11 @@ impl Daemon {
         let Some(handling) = handling else { return };
         let start = FailedStart::handled(handling, session::now_ms());
         // Before the agent hears it, so its retry finds it.
-        let kept = self.keep_failed_start(key, start);
+        let kept = match self.keep_failed_start(key, start) {
+            Keeping::Kept => true,
+            Keeping::Failed => false,
+            Keeping::SessionGone => return,
+        };
         let tell = |to: Recipient| {
             let event = ChildEvent::StartFailed {
                 error: error.to_string(),
@@ -95,10 +108,7 @@ impl Daemon {
         }
         match (start, kept && agent_told) {
             (FailedStart::WithAgent { tell_at }, true) => self.tell_unless_retried(key, tell_at),
-            (FailedStart::WithAgent { .. }, false) => {
-                self.keep_failed_start(key, FailedStart::WithUser);
-                self.tell_failed_start(key, error);
-            }
+            (FailedStart::WithAgent { .. }, false) => self.hand_to_user(key, error),
             (FailedStart::WithUser | FailedStart::Retried, _) => self.tell_failed_start(key, error),
         }
     }
@@ -217,9 +227,16 @@ impl Daemon {
                 return;
             };
             crate::log!("session {key}: no agent retried it: telling the user");
-            daemon.keep_failed_start(key, FailedStart::WithUser);
-            daemon.tell_failed_start(key, error);
+            daemon.hand_to_user(key, error);
         });
+    }
+
+    /// Session `key`'s failed start, which an agent had, is the user's now.
+    fn hand_to_user(self: &Arc<Self>, key: SessionKey, error: &StepError) {
+        match self.keep_failed_start(key, FailedStart::WithUser) {
+            Keeping::Kept | Keeping::Failed => self.tell_failed_start(key, error),
+            Keeping::SessionGone => {}
+        }
     }
 
     fn tell_failed_start(self: &Arc<Self>, key: SessionKey, error: &StepError) {
@@ -233,13 +250,13 @@ impl Daemon {
         })
     }
 
-    /// Whether it was kept.
-    fn keep_failed_start(&self, key: SessionKey, start: FailedStart) -> bool {
+    fn keep_failed_start(&self, key: SessionKey, start: FailedStart) -> Keeping {
         match lock(&self.state).put_failed_start(key, start) {
-            Ok(()) => true,
+            Ok(true) => Keeping::Kept,
+            Ok(false) => Keeping::SessionGone,
             Err(e) => {
                 crate::log!("session {key}: can't keep its failed start: {e}");
-                false
+                Keeping::Failed
             }
         }
     }

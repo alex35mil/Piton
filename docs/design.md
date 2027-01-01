@@ -890,7 +890,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
     one isn't used up.
   - **A session a client stopped before it was ready** is `failed` with `stopped`, and no one is told.
   - What's kept (`failed_starts`: when the user is told, that they were, or that it was retried) lasts until
-    the session is live or discarded, so a daemon restart neither forgets to tell the user nor gives a second retry.
+    the session is live or discarded, so a daemon restart neither forgets to tell the user nor gives a second retry. It refers to its
+    session, so nothing is kept for one that's gone, and no one is told when the session is deleted as its start fails.
 - **pi ends** (a stop, an exit, a crash): `live` becomes `stopped`. A run still going fails at `launch`.
 - **The daemon shuts down:** its pis end, but each record keeps its state. At the next start, a `live` session resumes
   on its own (a resume run on its pi file; a failure shows as a failed resume), as does one that was still resuming, and
@@ -4103,7 +4104,8 @@ with its source and time), `session_tracker_items` (the tracker items each sessi
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
 resumed: a local Task has no item to find it by); and `devices` (the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
 where something happened the user hasn't seen, with when), `session_flags` (the sessions the user flagged, each
-with who set it, its kind's key, and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, each preview with
+with who set it, its kind's key, and its note), `failed_starts` (the sessions whose start failed and that don't run yet, each with
+who has it, as JSON; "Failed starts" under "Sessions"), `previews` and `preview_revisions` (what sessions' agents showed the user, each preview with
 its session's project and a place for the item it's for, which nothing fills in yet; the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
 on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
