@@ -43,7 +43,7 @@ Apply this bar when planning, implementing, and handling review findings. Review
 
 - Handle an edge case, race, or failure mode only when one line can state its real trigger in supported use, the harm, its likelihood, and why handling costs less than that harm.
 - Base each part on the code path or documented behavior. Async code isn't proof of a race; overlapping operations aren't proof of harmful ordering.
-- Security, data loss, and corrupted persisted data need only a reachable trigger. When that trigger is uncertain, ask the user.
+- Security, data loss, and corrupted persisted data follow the same bar: ordinary use, or a hostile repository, agent, or input, must cause it without the user's unusual help. Otherwise leave it out, without asking.
 - Handling that shapes the core design, such as new state, a queue, or a protocol change, goes in the plan highlights.
 - When unsure, leave the case out and list it under `## Unhandled cases` in `plan.md`, or in `result.md` when found during implementation: one line with the case and why. List only cases you or a reviewer seriously considered.
 
