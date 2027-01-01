@@ -280,6 +280,9 @@ needs its cache cleared and every session behind the proxy restarted. The apps' 
   fnox (program and base environment): `fnox daemon status --json`, then `fnox daemon clear [KEYS]` only while it
   runs (fnox 1.50's `clear` fails when none runs, and starts nothing). A failed clear refuses the refresh before
   anything restarts. Sessions started from then on read the new values and aren't part of it.
+- The daemon's own tokens ("Tracker issues") are forgotten with any refresh, also when clearing fails, and the fnox they
+  were read with is cleared too. While the daemon keeps one, or knows a fnox it read one with in the last 8 h, a refresh
+  needs no session: the list is `ready` without secrets, and the refresh ends at once.
 - The refresh is one daemon state machine (`Refresh`: none, waiting, restarting, ended, canceled), changed only by
   its transition function. It restarts the sessions together once every one of them is idle at the same moment
   (checked on every session-list change); a session that ends drops out. One refresh runs at a time; a waiting one is
@@ -359,9 +362,25 @@ to gets the user's own instead ("Agreements"). Behind fnox, when a `[[proxy.rule
 tracker's API host (`api.github.com`, `api.linear.app`) fills that variable, `fnox get <secret>` resolves it, run as
 the launch runs fnox; a variable fnox fills only for other hosts or from a lease holds a placeholder, which is an error
 naming the missing rule. Otherwise the variable comes from the environment a sandboxed session gets there (prepared only
-then: fnox's rules are read first). The value lives only for the request: never cached, stored, logged, or in an error
-or reply. With fnox, each request pays fnox's own read of the secret (about 2 s from 1Password; fnox's daemon caches it
-if the user enables it).
+then: fnox's rules are read first).
+
+**The value is kept in the daemon's memory** (`tracker/tokens.rs`), and never stored, logged, or in an error or reply. A read can
+take 2 s (1Password) and count against the store's daily limit. A kept token never allows anything:
+
+- **Every request decides as if none was kept,** from the files and the user's answers, what it needs a token for (`Purpose`: the
+  project, the checkout's repository, the host, the repository there, the variable) and how it would be read (`Way`: fnox with
+  its rules and a hash of the files it loads, or the environment's settings, with the trust that decided them). Only the same
+  purpose and way find it.
+- **A request that waited for a read starts over,** also when the read failed, up to three rounds, so a token is used only right after all checks. A role
+  whose read failed isn't tried again in that request.
+- **HTTP 401 makes the daemon forget it.** For Linear, when neither header form is taken and either is answered with it. One that was kept is then read anew past
+  fnox's daemon, whose copy is cleared, and the request is done once more, unless another token was refused right after it was read, or couldn't be read. So no request
+  reads a role's token twice, but for one that finds what another request read at the same moment. One that was just read isn't read again: a token that's wrong
+  for good would otherwise ask the store each time.
+- **It's forgotten** after 8 h without use, by a credential refresh, at every answer about trust, an agreement, or a connection,
+  and when the global files are read again. A read that began before that isn't kept.
+- **A token for an agreed server goes with the login shell's environment it was found with:** the checks run in that one, and the
+  shell isn't started for it again. When it isn't found so any more, and for every token that isn't kept, the shell is started.
 
 ### Session runtime: sandbox or host
 
@@ -2010,8 +2029,8 @@ arrive out of request order.
 | `queue.edit {session, message, draft}`, `queue.cancel_edit {session, draft}` | As `draft.save`: the session's prompt box (its draft, under `draft`) with the message's text and images, or, on cancel, what the box had (and, while idle, what's next goes). `{refused: {code}, message}` as above, or `other_editing` |
 | `session.answer {session, question, answer}` | `{}`; `answer` is `{answer, fields?, reason?}`: one of the answers the question offers, the value of every field that shows, and why, for a denial that takes a reason. Refused, with why, when it doesn't fit (the question stays), or when the question was answered or ended. See "A question on the wire" |
 | `session.approve {session, question}` | `{}`: a plain yes from a notification, the question's first answer with what its fields open with. Refused when the question needs more than a yes, or was answered or ended. See "Notifications" |
-| `credentials.list` | `{state: "fnox_off"}`, or `{state: "ready", secrets: [{secret, sessions}], sessions: [{session, title?, status}]}`: the secrets the live sessions' fnox proxies use. See "Credential proxy" |
-| `credentials.refresh {secrets, wait?}` | `secrets` is `{kind: "all"}` or `{kind: "named", names}`. `{state: "busy", sessions}` (some are busy and `wait` is false: nothing changed), `{state: "waiting", sessions}` (the daemon state shows it), or `{state: "done", restarted, failed}`. Refused when no session runs behind the proxy, none uses those secrets, another refresh waits or restarts, or clearing fnox's daemon fails |
+| `credentials.list` | `{state: "fnox_off"}`, or `{state: "ready", secrets: [{secret, sessions}], sessions: [{session, title?, status}]}`: the secrets the live sessions' fnox proxies use, none when only the daemon's own tokens can be refreshed. See "Credential proxy" |
+| `credentials.refresh {secrets, wait?}` | `secrets` is `{kind: "all"}` or `{kind: "named", names}`. `{state: "busy", sessions}` (some are busy and `wait` is false: nothing changed), `{state: "waiting", sessions}` (the daemon state shows it), or `{state: "done", restarted, failed}`. Without a session that it's for, it's `done` at once when the daemon keeps tokens of its own. Refused when it keeps none and no session runs behind the proxy or none uses those secrets, when another refresh waits or restarts, or clearing fnox's daemon fails |
 | `credentials.cancel` | `{}`; the waiting refresh is canceled. Refused when none waits |
 
 A session's `project` is `{id, name, path}`, absent for the Assistant's, whose folder is no project's, and its `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (not createdyet), or `{kind: "worker", name}` for a worker `<repo>.workers/<name>`. The daemon decides it the way it does for the

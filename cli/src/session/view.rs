@@ -5447,6 +5447,7 @@ mod tests {
                             },
                         ],
                     },
+                    "own": crate::daemon::CredentialListing::Ready { secrets: vec![], sessions: vec![] },
                     "off": crate::daemon::CredentialListing::FnoxOff,
                     "busy": crate::daemon::CredentialReply::Busy {
                         sessions: vec![crate::daemon::CredentialSession {

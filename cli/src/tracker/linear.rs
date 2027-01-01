@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::{
     Item, ItemKind, LIST_LIMIT, Lifecycle, List, Parent, SEARCH_LIMIT, TrackerError,
-    http::{Authorization, Client, HttpError, Posted, at},
+    http::{Authorization, Client, HttpError, at},
 };
 use crate::{
     config::tables::tracker::{LinearTracker, StatusValues},
@@ -120,23 +120,16 @@ pub fn filters(config: &LinearTracker, active: &[TrackerItemId]) -> (Value, Valu
 
 /// Sends `query`, as a key first and with `Bearer` after a 400 or 401.
 async fn data(client: &Client, query: &str, variables: Value) -> Result<Value, TrackerError> {
-    let url = client.graphql();
-    let mut refused = Vec::new();
-    for authorization in [Authorization::Key, Authorization::Bearer] {
-        match client.post(authorization, query, variables.clone()).await? {
-            Posted::Ok(data) => return Ok(data),
-            Posted::Unauthorized { status, message } => refused.push(format!("HTTP {status}: {message}")),
-        }
+    let mut answer = client.data(Authorization::KeyOrBearer, query, variables).await;
+    if let Err(HttpError::Status {
+        status: 400 | 401,
+        message,
+        ..
+    }) = &mut answer
+    {
+        *message = format!("Linear rejected the credential as a key and as a Bearer token ({message})");
     }
-    Err(HttpError::Status {
-        url: url.into(),
-        status: 401,
-        message: format!(
-            "Linear rejected the credential as a key and as a Bearer token ({})",
-            refused.join("; ")
-        ),
-    }
-    .into())
+    Ok(answer?)
 }
 
 /// One list, from one round trip.

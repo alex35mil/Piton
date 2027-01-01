@@ -5,15 +5,17 @@
 // folder stands for a daemon started from a terminal with other variables.
 //
 // Usage (in cli/): cargo build && node tests/e2e/fnox-sandbox.mjs, or `mise run cli:test:host` (sandboxes don't nest).
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
-import { execFileSync } from "node:child_process";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
+import { holding, tokenProject } from "./agreed-server.mjs";
 import { piton, pitonArgs } from "./config.mjs";
 import { attach, away, decline, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
+import { viewClient } from "./worker-fixture.mjs";
 
 const fakeFnox = resolve(import.meta.dirname, "../fixtures/fake-fnox.sh");
 const refusal = /Operation not permitted|PermissionError|EPERM|The sandbox blocked/;
@@ -31,8 +33,12 @@ async function prepare() {
             ".piton/config.local.toml":
                 '[sandbox]\nprofile = "standard"\n\n[sandbox.network.unix_socket_connections]\n"$TMPDIR" = "allow"\n',
         },
-        integrations: { fnox: { enabled: true, command: [fakeFnox] } },
+        integrations: { fnox: { enabled: true, command: ["fnox"] } },
     });
+    copyFileSync(fakeFnox, join(ctx.dir, "fnox"));
+    const host = join(ctx.dir, "config/config.host.toml");
+    const settings = readFileSync(host, "utf8").replace('command = ["fnox"]', `command = ["${join(ctx.dir, "fnox")}"]`);
+    writeFileSync(host, `${settings}\n[projects]\nfolders = ["${ctx.dir}"]\n`);
     // Short names: a Unix socket path holds at most 103 bytes.
     ctx.daemonDir = join(ctx.dir, "d");
     ctx.elsewhere = join(ctx.dir, "e");
@@ -66,7 +72,69 @@ answer = json.loads(s.makefile().readline())
 print("answered", answer["type"], answer.get("reason"))
 `;
 
+/// Sends argv[1] to agent.sock as a request of the session's own; prints the answer.
+const ASK = `import os, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.environ["PITON_AGENT_SOCKET"])
+s.sendall(('{"token": "' + os.environ["PITON_AGENT_TOKEN"] + '", "request": ' + sys.argv[1] + '}\\n').encode())
+print("answer", s.makefile().readline())
+`;
+
 const tests = {
+    async "the daemon keeps its own token to itself"(ctx) {
+        const TOKEN = "ghp_1146canary";
+        const { c, file, list, gets, server } = await tokenProject(ctx, viewClient(join(ctx.dir, "state/piton.sock")), TOKEN);
+        const pid = Number(/listening on .* \(pid (\d+)\)/.exec(readFileSync(file("piton.log"), "utf8"))[1]);
+        const programs = () => execFileSync("/bin/ps", ["-Aww", "-E", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 1 << 28 });
+        // While it's read, and while it's kept.
+        writeFileSync(file("fake-fnox-get"), "");
+        const reading = list();
+        for (let i = 0; i < 400 && gets() === 0; i++) await sleep(25);
+        assert.ok(programs().includes(ctx.dir) && !programs().includes(TOKEN));
+        rmSync(file("fake-fnox-get"));
+        await reading;
+        writeFileSync(join(ctx.ws, "ask.py"), ASK);
+        const a = await attach(ctx, { onRecord: decline });
+        try {
+            await list();
+            assert.equal(gets(), 1, "it's kept");
+            assert.ok(!programs().includes(TOKEN));
+            for (const type of ["credentials.list", "credentials_list", "credentials.refresh", "tracker.issues", "tracker_issues", "token", "secret"]) {
+                const answer = await run(a, `python3 -I ask.py '{"type": "${type}"}'`);
+                assert.match(answer, /answer .*refused.*invalid/s, answer);
+            }
+            const control = await run(a, `nc -U ${join(ctx.dir, "state/piton.sock")} </dev/null; echo "exit=$?"`);
+            assert.match(control, /exit=1/, control);
+            const look = ["/usr/bin/vmmap", ["--summary", String(pid)]];
+            const outside = spawnSync(...look, { encoding: "utf8", timeout: 60000 });
+            console.log(`      outside: exit ${outside.status}`);
+            const inside = await run(a, `/usr/bin/vmmap --summary ${pid}; echo "exit=$?"`);
+            assert.doesNotMatch(inside, /exit=0|Physical footprint/, inside);
+            assert.ok(!JSON.stringify(a.records).includes(TOKEN));
+        } finally {
+            await a.close();
+        }
+        assert.ok(!JSON.stringify(c.lines).includes(TOKEN));
+        // It ends at once: macOS writes a report.
+        const folder = join(homedir(), "Library/Logs/DiagnosticReports");
+        const reports = () => (existsSync(folder) ? readdirSync(folder) : []).filter((name) => name.startsWith("piton"));
+        const earlier = new Set(reports());
+        process.kill(pid, "SIGABRT");
+        // Of this daemon alone: an earlier one's, with the same number, is the user's.
+        const mine = () => reports().filter((name) => !earlier.has(name)).map((name) => join(folder, name))
+            .find((path) => readFileSync(path, "utf8").includes(`"pid" : ${pid},`));
+        for (let i = 0; i < 80 && !mine(); i++) await sleep(250);
+        const report = mine();
+        console.log(`      ${report ? "macOS wrote a report" : "macOS wrote no report, so none was checked"}`);
+        if (report) {
+            assert.ok(!readFileSync(report).includes(TOKEN));
+            rmSync(report);
+        }
+        assert.deepEqual(holding(ctx.dir, TOKEN), [file("fake-fnox-secret")], "only where it comes from");
+        c.close();
+        server.close();
+    },
+
     async "a sandboxed command can't use another session's launch token, and that session starts"(ctx) {
         await trust(ctx);
         writeFileSync(join(ctx.ws, "present.py"), PRESENT);

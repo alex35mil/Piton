@@ -53,6 +53,14 @@ impl Reading {
     }
 }
 
+/// Whether a read may take what fnox's daemon kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cache {
+    Use,
+    /// What it has was refused: the secret store is asked.
+    Skip,
+}
+
 /// How one try to start something behind fnox went.
 pub enum Attempt<T> {
     Done(T),
@@ -97,12 +105,24 @@ impl FnoxDaemon {
 
     /// Runs `attempt`, which starts something behind fnox and waits at most [`Reading::wait`] for its secrets; when that
     /// stalls through fnox's daemon, once more directly. A direct read that stalls too is an error.
-    pub async fn read<T, E, F>(&self, mut attempt: impl FnMut(Reading) -> F) -> Result<T, E>
+    pub async fn read<T, E, F>(&self, attempt: impl FnMut(Reading) -> F) -> Result<T, E>
     where
         E: From<FnoxError>,
         F: Future<Output = Result<Attempt<T>, E>>,
     {
-        let mut reading = self.reading();
+        self.read_past(Cache::Use, attempt).await
+    }
+
+    /// [`FnoxDaemon::read`], directly from the start when what the daemon kept isn't wanted.
+    pub async fn read_past<T, E, F>(&self, cache: Cache, mut attempt: impl FnMut(Reading) -> F) -> Result<T, E>
+    where
+        E: From<FnoxError>,
+        F: Future<Output = Result<Attempt<T>, E>>,
+    {
+        let mut reading = match cache {
+            Cache::Use => self.reading(),
+            Cache::Skip => Reading::Direct,
+        };
         loop {
             let stall = match attempt(reading).await? {
                 Attempt::Done(done) => return Ok(done),

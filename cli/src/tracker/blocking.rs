@@ -102,7 +102,9 @@ pub(super) async fn blocking(
 }
 
 async fn linear(client: &Client, query: &str, id: &str) -> Result<Value, TrackerError> {
-    Ok(client.data(Authorization::Key, query, json!({ "id": id })).await?)
+    Ok(client
+        .data(Authorization::KeyOrBearer, query, json!({ "id": id }))
+        .await?)
 }
 
 fn nodes<'a>(data: &'a Value, at: &str) -> &'a [Value] {

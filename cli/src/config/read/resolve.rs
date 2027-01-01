@@ -1074,7 +1074,7 @@ impl McpHosts {
 }
 
 /// What a launch or a new worker needs from a workspace's configuration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LaunchConfig {
     /// The `[sandbox]` of the `.piton/` chain, each entry with the file it came from.
     pub sandbox: SandboxSettings,

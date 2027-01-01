@@ -28,16 +28,20 @@ pub async fn publish(
     item: &TrackerItemId,
     lifecycle: Lifecycle,
 ) -> Result<Published, TrackerError> {
-    let roles = match super::target(context, workspace, &mut super::Timings::default()).await? {
-        Target::Roles(roles) => *roles,
-        Target::WorkflowsOff(_) | Target::NoTracker(_) => return Ok(Published::NoTracker),
-    };
-    match roles.tracker {
-        Some(connection) => {
-            let connection = connection?;
-            write(&connection.client, &connection.tracker, item, lifecycle).await
+    let mut tries = super::Tries::new(context, workspace);
+    loop {
+        let roles = match tries.target(&mut super::Timings::default()).await? {
+            Target::Roles(roles) => *roles,
+            Target::WorkflowsOff(_) | Target::NoTracker(_) => return Ok(Published::NoTracker),
+        };
+        let Some(connection) = roles.tracker else {
+            return Ok(Published::NoTracker);
+        };
+        let connection = connection?;
+        let written = write(&connection.client, &connection.tracker, item, lifecycle).await;
+        if tries.answered().await {
+            return written;
         }
-        None => Ok(Published::NoTracker),
     }
 }
 
@@ -162,7 +166,7 @@ async fn linear_project(client: &Client, id: &str, wanted: &str) -> Result<(), T
 }
 
 async fn linear(client: &Client, query: &str, variables: Value) -> Result<Value, TrackerError> {
-    Ok(client.data(Authorization::Key, query, variables).await?)
+    Ok(client.data(Authorization::KeyOrBearer, query, variables).await?)
 }
 
 fn succeeded(data: &Value, pointer: &str) -> Result<(), TrackerError> {

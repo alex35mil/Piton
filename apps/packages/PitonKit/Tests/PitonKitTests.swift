@@ -604,6 +604,7 @@ private let decoder = JSONDecoder()
     }
     #expect(secrets == [CredentialInUse(secret: "GITHUB_TOKEN", sessions: [1, 2])])
     #expect(sessions.map(\.status) == [.idle, .needsInput])
+    #expect(try #require(json["own"]).decode(CredentialListing.self) == .ready(secrets: [], sessions: []))
     #expect(try #require(json["off"]).decode(CredentialListing.self) == .fnoxOff)
     #expect(
         try #require(json["busy"]).decode(CredentialReply.self)

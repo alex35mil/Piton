@@ -4,7 +4,8 @@ import SwiftUI
 /// Refresh Credentials, in the window's dialog: choose the secrets the live sessions' fnox proxies use (or all), confirm
 /// when some of their sessions are busy, then watch the host restart them once they're all idle. The host decides and
 /// keeps the wait (`daemon.state`'s `credential_refresh`), so another device sees it too and can cancel it. Restarts keep
-/// the conversation. Each step is the same dialog: its title, buttons, and sections follow the host's refresh and the
+/// the conversation. The host's own tracker and forge tokens are read again with any refresh, and are reason enough for
+/// one. Each step is the same dialog: its title, buttons, and sections follow the host's refresh and the
 /// dialog's own (`Step`).
 struct CredentialRefreshDialog: View {
     let store: Store
@@ -126,13 +127,10 @@ struct CredentialRefreshDialog: View {
             if failed == nil { PitonSpinner(.header, tone: .accent, label: "Loading") }
         case .fnoxOff?:
             PitonSection {
-                PitonSettingRow("No session runs behind fnox's credential proxy, so there's nothing to refresh.")
+                PitonSettingRow(Self.nothing)
             }
         case .ready(let secrets, let sessions)?:
-            PitonSection(
-                footer: "Clears them from fnox's cache, then restarts the sessions that use them so they read the new "
-                    + "values. Conversations are kept."
-            ) {
+            PitonSection(footer: Self.footer(restarting: sessions)) {
                 PitonSettingRow("All Secrets", trailing: .control(toggle("All Secrets", isOn: $all)))
                 ForEach(secrets) { secret in
                     PitonSettingRow(
@@ -156,11 +154,40 @@ struct CredentialRefreshDialog: View {
 
     private func result(_ outcome: CredentialOutcome) -> some View {
         PitonSection {
-            PitonSettingRow(
-                outcome.restarted.count == 1 ? "1 session restarted" : "\(outcome.restarted.count) sessions restarted")
+            PitonSettingRow(Self.summary(outcome))
             ForEach(outcome.failed, id: \.session) { failed in
                 PitonSettingRow("Session \(failed.session)", notes: [.warning(failed.message)])
             }
+        }
+    }
+
+    static let nothing =
+        "No session runs behind fnox's credential proxy, and Piton keeps no token, so there's nothing to refresh."
+
+    /// What a refresh does, with the `sessions` behind fnox's proxy: also one whose rules name no secret is there.
+    static func footer(restarting sessions: [CredentialSession]) -> String {
+        switch sessions.isEmpty {
+        case true:
+            "Piton reads its own tracker and forge tokens again when it next needs them. No session runs behind "
+                + "fnox's proxy, so none restarts."
+        case false:
+            "Clears them from fnox's cache, then restarts the sessions that use them so they read the new values. "
+                + "Conversations are kept. Piton reads its own tracker and forge tokens again too."
+        }
+    }
+
+    static func summary(_ outcome: CredentialOutcome) -> String {
+        switch (outcome.restarted.count, outcome.failed.isEmpty) {
+        case (0, true): "Piton reads its tokens again when it next needs them"
+        case (1, _): "1 session restarted"
+        case (let count, _): "\(count) sessions restarted"
+        }
+    }
+
+    static func canRefresh(_ listing: CredentialListing?, all: Bool, chosen: Set<String>) -> Bool {
+        switch listing {
+        case .ready?: all || !chosen.isEmpty
+        case .fnoxOff?, nil: false
         }
     }
 
@@ -170,12 +197,7 @@ struct CredentialRefreshDialog: View {
             .labelsHidden()
     }
 
-    private var canRefresh: Bool {
-        switch listing {
-        case .ready?: all || !chosen.isEmpty
-        case .fnoxOff?, nil: false
-        }
-    }
+    private var canRefresh: Bool { Self.canRefresh(listing, all: all, chosen: chosen) }
 
     private var secrets: CredentialSecrets { all ? .all : .named(chosen.sorted()) }
 

@@ -34,7 +34,7 @@ use tokio::process::{Child, Command};
 use super::{
     Env, LaunchError,
     basis::Basis,
-    fnox_daemon::{Attempt, FnoxDaemon, Reading, Stall},
+    fnox_daemon::{Attempt, Cache, FnoxDaemon, Reading, Stall},
     fnox_files::{Fnox, FnoxFiles, Folder, Place},
     sandbox::{Access, Policy, Provenance, Source},
 };
@@ -336,20 +336,23 @@ impl Proxy {
     /// The value of `secret`, as fnox resolves it for this launch with the environment its checks ran with:
     /// `fnox --non-interactive get <secret>`. An unresolved secret is an error with fnox's message, never an empty
     /// value. `basis`, with this proxy, says what it's for: each try looks again.
-    pub async fn get(&self, secret: &str, basis: &Arc<Basis>) -> Result<String, LaunchError> {
+    pub async fn get(&self, secret: &str, basis: &Arc<Basis>, cache: Cache) -> Result<String, LaunchError> {
         let attempt = async |reading| {
             let mut command = self.get_command(secret, reading);
             let fresh = basis.look().await?;
             let child = fresh.start(own_session(&mut command), &self.folder)?;
             Ok::<_, LaunchError>(self.read_secret(secret, reading, child).await?)
         };
-        Ok(Self::secret_value(secret, self.daemon.read(attempt).await?)?)
+        Ok(Self::secret_value(
+            secret,
+            self.daemon.read_past(cache, attempt).await?,
+        )?)
     }
 
     /// The value of `secret` from the user's own setup alone, which [`prepare`] found for their home folder: for a server they
     /// agreed to (`tracker/credential.rs`). It's for no checkout, so there's no [`Basis`]: each try decides again that only
     /// their own files count.
-    pub async fn get_own(&self, secret: &str) -> Result<String, FnoxError> {
+    pub async fn get_own(&self, secret: &str, cache: Cache) -> Result<String, FnoxError> {
         let (workspace, home) = (&self.decided.workspace, &self.decided.home);
         match &self.decided.approval {
             Approval::Own if workspace == home => {}
@@ -368,7 +371,7 @@ impl Proxy {
                 .map_err(FnoxError::Spawn)?;
             self.read_secret(secret, reading, child).await
         };
-        Self::secret_value(secret, self.daemon.read(attempt).await?)
+        Self::secret_value(secret, self.daemon.read_past(cache, attempt).await?)
     }
 
     fn secret_value(secret: &str, out: Output) -> Result<String, FnoxError> {
@@ -623,6 +626,8 @@ impl Rules {
 pub struct Found {
     /// `None` when no `[proxy]` applies: the launch goes without fnox.
     pub proxy: Option<Proxy>,
+    /// The files fnox loads for the proxy: what says which value a secret's name stands for.
+    pub loads: Vec<PathBuf>,
     /// What a sandbox closes, with or without the proxy: another session's fnox, started with the user's yes, may use the
     /// files a repository's name.
     pub closed: Vec<PathBuf>,
@@ -667,6 +672,11 @@ fn prepare_now(
     let found = FnoxFiles::find(fnox, place)?;
     let contents = found.contents(place)?;
     let Folder { folder, files } = found.folder(fnox, place, approval, contents.as_ref())?;
+    // In the workspace itself it loads every file there is.
+    let loads = match folder == place.workspace {
+        true => found.all.clone(),
+        false => files.clone(),
+    };
     let named = contents.map(|contents| contents.named).unwrap_or_default();
     let mut closed = [files, found.all, named].concat();
     closed.sort();
@@ -678,6 +688,7 @@ fn prepare_now(
             let used = folder != place.workspace && Rules::read(fnox, place.workspace)? != Rules::NoProxy;
             return Ok(Found {
                 proxy: None,
+                loads,
                 closed: if used { closed } else { Vec::new() },
             });
         }
@@ -715,6 +726,7 @@ fn prepare_now(
                 approval: approval.clone(),
             },
         }),
+        loads,
         closed,
     })
 }
@@ -1066,7 +1078,7 @@ mod tests {
             }
             meanwhile(&disk);
         };
-        let (got, ()) = tokio::join!(proxy.get("TOKEN", &basis), replaced);
+        let (got, ()) = tokio::join!(proxy.get("TOKEN", &basis, Cache::Use), replaced);
         (got, nix::unistd::Pid::from_raw(waiting().unwrap()))
     }
 
@@ -1106,7 +1118,7 @@ mod tests {
                 }
                 meanwhile(&own);
             };
-            tokio::join!(proxy.get_own("TOKEN"), changed).0
+            tokio::join!(proxy.get_own("TOKEN", Cache::Use), changed).0
         };
         let (same, theirs) = tokio::join!(
             get(|_| {}),
@@ -1128,7 +1140,7 @@ mod tests {
             decided: Decided::for_tests(Path::new("/h/app")),
         };
         assert!(matches!(
-            checkout.get_own("TOKEN").await,
+            checkout.get_own("TOKEN", Cache::Use).await,
             Err(FnoxError::Changed { .. })
         ));
     }

@@ -190,6 +190,8 @@ pub struct Daemon {
     preview_files: crate::previews::Files,
     /// Held while a preview's drafts go to an agent (`preview_comments`).
     comment_sends: tokio::sync::Mutex<()>,
+    /// The tracker's and forge's tokens, in memory only (`tracker/tokens.rs`).
+    tokens: crate::tracker::Tokens,
     /// The credential refresh (`credentials`): waiting for its sessions, restarting them, or how the last one ended.
     refresh: Mutex<credentials::Refresh>,
     /// The newest rate limits per account, and each live session's accounts (`limits`).
@@ -420,6 +422,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         attachments,
         preview_files,
         comment_sends: tokio::sync::Mutex::default(),
+        tokens: crate::tracker::Tokens::default(),
         refresh: Mutex::new(credentials::Refresh::default()),
         limits: Mutex::new(limits::Store::default()),
         kept: Mutex::default(),
@@ -460,6 +463,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.start_indexing();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
+    tokio::spawn(credentials::forget_unused_tokens(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));
     tokio::spawn(notifications::gone_sessions_watch(daemon.clone()));
     crate::daemon::watch::spawn(daemon.clone());
@@ -692,6 +696,8 @@ impl Daemon {
                 if let Some(verbs) = verbs {
                     self.verbs_changed(&verbs);
                 }
+                // They may say another way to read one.
+                self.tokens.forget();
                 // A new favorite's chat, so the list has it.
                 self.ensure_listed_chats();
                 crate::log!("config: reloaded the global files");
@@ -1702,6 +1708,7 @@ impl Daemon {
         let inputs = decided.inputs;
         let state =
             crate::trust::record(&lock(&self.state), &inputs, row, decision, shown).map_err(TrustError::Decide)?;
+        self.tokens.forget();
         let _ = self.list_changed.send(());
         self.status_of(crate::trust::Decided { inputs, state })
     }
@@ -1717,6 +1724,7 @@ impl Daemon {
         lock(&self.state)
             .claim_local_files(&claim.files, &claim.source)
             .map_err(|e| TrustError::Decide(e.into()))?;
+        self.tokens.forget();
         crate::log!("trust: the local files of {} are the user's", place.source().display());
         let _ = self.list_changed.send(());
         self.status_of(claim.trust.repository)
@@ -1746,6 +1754,7 @@ impl Daemon {
                 crate::log!("trust: {} reset", source.display());
             }
         }
+        self.tokens.forget();
         let _ = self.list_changed.send(());
         self.trust_status(target)
     }

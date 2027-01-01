@@ -1,6 +1,7 @@
 #!/bin/sh
 # Fake `fnox` for tests (set as `[integrations.fnox] command`), mimicking fnox 1.48's output. What it does is decided by files
-# in `FAKE_FNOX_DIR` (the daemon's environment), which its daemon's commands also read and write:
+# in `FAKE_FNOX_DIR` (the daemon's environment; without it, the script's own folder), which its daemon's commands also read
+# and write:
 # - `fake-fnox-no-proxy`: no `[proxy]` applies (`proxy rules` fails with fnox's message);
 # - `fake-fnox-broken`: the config is invalid (`proxy rules` and `proxy run` fail);
 # - `fake-fnox-missing`: one secret name per line that fnox can't read: `proxy run` warns about each, as fnox does,
@@ -17,12 +18,15 @@
 #   its child, in a session of its own. Its pid goes to `fake-fnox-daemon-pid`; it ends when the file is gone.
 # - `fake-fnox-hands-token`: `proxy run` puts its launch token in `fake-fnox-launch-token`, before it reads anything.
 # - `fake-fnox-loses-token`: `proxy run` starts the command with a launch token the daemon never made.
+# - `fake-fnox-rules`: more lines for `proxy rules`.
+# - `fake-fnox-secret`: the value of every secret, instead of `secret`.
 # `proxy rules` lists one secret rule, GITHUB_TOKEN for api.github.com.
 # `proxy run` sets FAKE_FNOX=1 and a placeholder in GITHUB_TOKEN, records its arguments in `fake-fnox-args`, and
 # whether it saw PITON_WORKSPACE_MARKER in `fake-fnox-env`; each start appends a line to `fake-fnox-starts`: how it reads
 # its secrets, `daemon` or `direct`; and its pid to `fake-fnox-pids`.
 # `daemon clear` appends its arguments to `fake-fnox-cleared`. Every call appends its command to `fake-fnox-commands`.
 # `config-files` lists `fake-fnox-imported` too while it's there, and fails while it or the folder's `fnox.toml` says `broken`.
+: "${FAKE_FNOX_DIR:=$(cd "$(dirname "$0")" && pwd)}"
 reading=daemon
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -56,6 +60,8 @@ case "$1 $2" in
     echo 'egress: Permissive'
     echo 'audit: true'
     echo 'GITHUB_TOKEN -> https://api.github.com methods=* paths=* header=authorization env=GITHUB_TOKEN'
+    cat "$FAKE_FNOX_DIR/fake-fnox-rules" 2>/dev/null
+    true
     ;;
 "daemon status")
     if [ -e "$FAKE_FNOX_DIR/fake-fnox-daemon" ]; then
@@ -78,7 +84,7 @@ case "$1 $2" in
     echo "$reading" >> "$FAKE_FNOX_DIR/fake-fnox-gets"
     pwd >> "$FAKE_FNOX_DIR/fake-fnox-got-in"
     hang_while fake-fnox-get
-    echo secret
+    cat "$FAKE_FNOX_DIR/fake-fnox-secret" 2>/dev/null || echo secret
     ;;
 "daemon serve")
     hang_while fake-fnox-starts-daemon

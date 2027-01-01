@@ -208,6 +208,7 @@ impl Daemon {
     pub fn reset_agreements(&self, place: &CheckoutPlace) -> Result<Agreements, AgreementError> {
         let project = self.agreement_project(place)?;
         let forgotten = lock(&self.state).forget_agreements(project)?;
+        self.tokens.forget();
         crate::log!("agreements of {}: {forgotten} forgotten", place.source().display());
         self.agreements(place)
     }
@@ -220,6 +221,7 @@ impl Daemon {
         answer: Answer,
     ) -> Result<(), StateError> {
         lock(&self.state).keep_agreement(project, subject, answer, now_ms())?;
+        self.tokens.forget();
         crate::log!(
             "agreements of {}: {} {}",
             place.source().display(),

@@ -2,11 +2,23 @@
 //! timeout per request. The daemon talks to the API directly (no proxy from the environment), and follows no redirect: a
 //! token goes to the server it's for and nowhere else.
 
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use serde_json::Value;
 
-use super::credential::{Access, Secret};
+use super::{
+    credential::{Access, Secret},
+    tokens::Token,
+};
+
+/// The status GitHub and Linear answer a token with that isn't valid.
+const UNAUTHORIZED: u16 = 401;
 
 /// How long one request may take.
 pub const TIMEOUT: Duration = Duration::from_secs(20);
@@ -34,15 +46,33 @@ pub enum HttpError {
 pub enum Authorization {
     /// `Bearer <value>`: GitHub, and Linear OAuth tokens.
     Bearer,
-    /// The value as is: Linear API keys.
-    Key,
+    /// The value as is, a Linear API key, or with `Bearer` when that's refused, a Linear OAuth token.
+    KeyOrBearer,
+}
+
+/// The token one client sends, and whether that very client was refused with it: others may send the same one.
+#[derive(Debug)]
+pub struct Sent {
+    pub token: Arc<Token>,
+    refused: AtomicBool,
+}
+
+impl Sent {
+    fn refuse(&self) {
+        self.token.refuse();
+        self.refused.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
+    }
 }
 
 /// A client of one service, for the token it was made with. In Piton it's made only from an [`Access`], so for GitHub from a
 /// server the user agreed to, and a request can't name another address.
 pub struct Client {
     http: reqwest::Client,
-    secret: Secret,
+    sent: Arc<Sent>,
     endpoints: Endpoints,
 }
 
@@ -69,16 +99,20 @@ impl From<&Access> for Endpoints {
     }
 }
 
-/// A POST's outcome before GraphQL errors are read: Linear's key form is retried on 400 and 401.
-#[derive(Debug)]
-pub enum Posted {
-    Ok(Value),
-    Unauthorized { status: u16, message: String },
-}
-
 impl Client {
-    pub fn new(access: &Access, secret: Secret) -> Result<Self, HttpError> {
-        Self::at(Endpoints::from(access), secret)
+    pub fn new(access: &Access, token: Arc<Token>) -> Result<Self, HttpError> {
+        let endpoints = Endpoints::from(access);
+        #[cfg(test)]
+        let endpoints = tests::stand_ins(endpoints);
+        Self::at(endpoints, token)
+    }
+
+    pub fn sent(&self) -> &Arc<Sent> {
+        &self.sent
+    }
+
+    fn secret(&self) -> &Secret {
+        self.sent.token.secret()
     }
 
     /// A client of a stand-in: `at` turns the service's real addresses into its own.
@@ -89,10 +123,10 @@ impl Client {
             graphql: at(&real.graphql),
             rest: real.rest.as_deref().map(at),
         };
-        Self::at(endpoints, secret).unwrap()
+        Self::at(endpoints, Token::new(secret)).unwrap()
     }
 
-    fn at(endpoints: Endpoints, secret: Secret) -> Result<Self, HttpError> {
+    fn at(endpoints: Endpoints, token: Arc<Token>) -> Result<Self, HttpError> {
         let http = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .no_proxy()
@@ -100,11 +134,11 @@ impl Client {
             .user_agent(concat!("piton/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| HttpError::Client(e.to_string()))?;
-        Ok(Self {
-            http,
-            secret,
-            endpoints,
-        })
+        let sent = Arc::new(Sent {
+            token,
+            refused: AtomicBool::new(false),
+        });
+        Ok(Self { http, sent, endpoints })
     }
 
     /// Its service's GraphQL endpoint, for messages.
@@ -112,9 +146,9 @@ impl Client {
         &self.endpoints.graphql
     }
 
-    /// POSTs `query` with `variables`; HTTP 400 and 401 come back as [`Posted::Unauthorized`] so the caller
-    /// can try another header form. Every other failure, including GraphQL errors, is an error.
-    pub async fn post(&self, authorization: Authorization, query: &str, variables: Value) -> Result<Posted, HttpError> {
+    /// POSTs `query` with `variables`: the `data` of a successful response. Every other one, GraphQL errors included, is
+    /// an error.
+    pub async fn data(&self, authorization: Authorization, query: &str, variables: Value) -> Result<Value, HttpError> {
         let (status, body) = self.send(authorization, query, variables).await?;
         read(self.graphql(), status, body)
     }
@@ -140,16 +174,45 @@ impl Client {
         query: &str,
         variables: Value,
     ) -> Result<(u16, Value), HttpError> {
+        let request = serde_json::json!({"query": query, "variables": variables});
+        let secret = self.secret().expose();
+        match authorization {
+            Authorization::Bearer => {
+                let answer = self.send_with(format!("Bearer {secret}"), &request).await?;
+                self.look_at(answer.0);
+                Ok(answer)
+            }
+            Authorization::KeyOrBearer => {
+                let as_key = self.send_with(secret.to_string(), &request).await?;
+                let (400 | UNAUTHORIZED) = as_key.0 else {
+                    return Ok(as_key);
+                };
+                let as_bearer = self.send_with(format!("Bearer {secret}"), &request).await?;
+                let (400 | UNAUTHORIZED) = as_bearer.0 else {
+                    return Ok(as_bearer);
+                };
+                // Neither form is taken: either answer can say that it's the token.
+                self.look_at(as_key.0);
+                self.look_at(as_bearer.0);
+                Ok(as_key)
+            }
+        }
+    }
+
+    /// Notes when `status` says that the token isn't valid. Nothing else does: GitHub's 403 is about rights and limits.
+    fn look_at(&self, status: u16) {
+        if status == UNAUTHORIZED {
+            self.sent.refuse();
+        }
+    }
+
+    async fn send_with(&self, header: String, request: &Value) -> Result<(u16, Value), HttpError> {
         let url = self.graphql();
-        let header = match authorization {
-            Authorization::Bearer => format!("Bearer {}", self.secret.expose()),
-            Authorization::Key => self.secret.expose().to_string(),
-        };
         let response = self
             .http
             .post(url)
             .header(reqwest::header::AUTHORIZATION, header)
-            .json(&serde_json::json!({"query": query, "variables": variables}))
+            .json(request)
             .send()
             .await
             .map_err(|e| match e.is_timeout() {
@@ -160,10 +223,10 @@ impl Client {
                     message: e.without_url().to_string(),
                 },
             })?;
-        redirected(url, &response, &self.secret)?;
+        redirected(url, &response, self.secret())?;
         let status = response.status().as_u16();
         let body: Value = match response.bytes().await {
-            Ok(bytes) => body_of(&bytes, &self.secret),
+            Ok(bytes) => body_of(&bytes, self.secret()),
             Err(e) => {
                 return Err(match e.is_timeout() {
                     true => HttpError::TimedOut { url: url.into() },
@@ -175,18 +238,6 @@ impl Client {
             }
         };
         Ok((status, body))
-    }
-
-    /// Like [`Client::post`], with an unauthorized reply as an error: the `data` of a successful response.
-    pub async fn data(&self, authorization: Authorization, query: &str, variables: Value) -> Result<Value, HttpError> {
-        match self.post(authorization, query, variables).await? {
-            Posted::Ok(data) => Ok(data),
-            Posted::Unauthorized { status, message } => Err(HttpError::Status {
-                url: self.graphql().into(),
-                status,
-                message,
-            }),
-        }
     }
 }
 
@@ -205,7 +256,7 @@ impl Client {
             .get(&url)
             .header(
                 reqwest::header::AUTHORIZATION,
-                format!("Bearer {}", self.secret.expose()),
+                format!("Bearer {}", self.secret().expose()),
             )
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .send()
@@ -217,13 +268,14 @@ impl Client {
                     message: e.without_url().to_string(),
                 },
             })?;
-        redirected(&url, &response, &self.secret)?;
+        redirected(&url, &response, self.secret())?;
         let status = response.status().as_u16();
+        self.look_at(status);
         let bytes = response.bytes().await.map_err(|e| HttpError::Request {
             url: url.clone(),
             message: e.without_url().to_string(),
         })?;
-        let body = body_of(&bytes, &self.secret);
+        let body = body_of(&bytes, self.secret());
         match status {
             200 => Ok(Some(body)),
             404 => Ok(None),
@@ -286,10 +338,9 @@ fn hidden(value: Value, secret: &Secret) -> Value {
 }
 
 /// A GraphQL response's `data`, or why there's none.
-fn read(url: &str, status: u16, body: Value) -> Result<Posted, HttpError> {
+fn read(url: &str, status: u16, body: Value) -> Result<Value, HttpError> {
     let message = errors(&body);
     match status {
-        400 | 401 => return Ok(Posted::Unauthorized { status, message }),
         200 => {}
         _ => {
             return Err(HttpError::Status {
@@ -309,7 +360,7 @@ fn read(url: &str, status: u16, body: Value) -> Result<Posted, HttpError> {
         });
     }
     match body.get("data") {
-        Some(data @ Value::Object(_)) => Ok(Posted::Ok(data.clone())),
+        Some(data @ Value::Object(_)) => Ok(data.clone()),
         Some(_) | None => Err(HttpError::Shape {
             url: url.into(),
             message: "no data".into(),
@@ -422,15 +473,36 @@ pub fn at<'a>(url: &str, value: &'a Value, path: &[&str]) -> Result<&'a Value, H
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    type At = Box<dyn Fn(&str) -> String>;
+
+    thread_local! {
+        static STAND_INS: std::cell::RefCell<Option<At>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// From now on in this thread, every client asks where `at` turns its service's real addresses into.
+    pub fn stand_in_for_all(at: impl Fn(&str) -> String + 'static) {
+        STAND_INS.with_borrow_mut(|set| *set = Some(Box::new(at)));
+    }
+
+    pub(super) fn stand_ins(real: Endpoints) -> Endpoints {
+        STAND_INS.with_borrow(|at| match at {
+            Some(at) => Endpoints {
+                graphql: at(&real.graphql),
+                rest: real.rest.as_deref().map(at),
+            },
+            None => real,
+        })
+    }
 
     #[test]
     fn reads_responses() {
         let url = "https://api.example.com/graphql";
         assert!(matches!(
             read(url, 200, serde_json::json!({"data": {"x": 1}})),
-            Ok(Posted::Ok(data)) if data["x"] == 1
+            Ok(data) if data["x"] == 1
         ));
         let failed = read(
             url,
@@ -443,7 +515,7 @@ mod tests {
         );
         assert!(matches!(
             read(url, 401, serde_json::json!({"message": "Bad credentials"})),
-            Ok(Posted::Unauthorized { status: 401, message }) if message == "Bad credentials"
+            Err(HttpError::Status { status: 401, message, .. }) if message == "Bad credentials"
         ));
         assert!(matches!(
             read(url, 502, Value::String("bad gateway".into())),

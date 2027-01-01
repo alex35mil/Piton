@@ -70,8 +70,9 @@ public struct CredentialInUse: Decodable, Sendable, Hashable, Identifiable {
 
 /// `credentials.list`.
 public enum CredentialListing: Sendable, Hashable {
-    /// No live session runs behind fnox's proxy.
+    /// No live session runs behind fnox's proxy, and the host keeps no token of its own.
     case fnoxOff
+    /// Without secrets, it's only for the host's own tokens.
     case ready(secrets: [CredentialInUse], sessions: [CredentialSession])
 }
 

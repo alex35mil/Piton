@@ -240,6 +240,7 @@ impl Daemon {
             return Err(ConnectError::NotInEffect(yes.exchange.lines().join("; ")));
         }
         let period = lock(&self.state).connect_tracker(now.project, &yes, now_ms())?;
+        self.tokens.forget();
         crate::log!(
             "tracker of {}: connected to {} (connection {}): {}",
             now.source.display(),
@@ -293,6 +294,7 @@ impl Daemon {
         let now = self.tracker_now(place)?;
         let no = now.subject();
         let had = lock(&self.state).disconnect_tracker(now.project, no.as_ref(), now_ms())?;
+        self.tokens.forget();
         crate::log!(
             "tracker of {}: {}",
             now.source.display(),
@@ -317,6 +319,7 @@ impl Daemon {
         over: Option<&KeptConnection>,
     ) -> Result<Declined, StateError> {
         let declined = lock(&self.state).decline_tracker(project, proposal, over, now_ms())?;
+        self.tokens.forget();
         crate::log!(
             "tracker of {}: {} declined{}",
             place.source().display(),
