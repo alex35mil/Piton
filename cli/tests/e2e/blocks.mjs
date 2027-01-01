@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 
 import { piton, pitonArgs } from "./config.mjs";
 import { attach, away, runSuite, setup, sleep } from "./sandboxed.mjs";
+import { agentRequest } from "./worker-fixture.mjs";
 
 // A command's question in either runtime.
 const QUESTION = /^Run this (again )?(in a wider sandbox|on the host, outside the sandbox)\?/;
@@ -49,6 +50,23 @@ const tests = {
         assert.match(blocked, /The sandbox blocked: file-write-create/);
         assert.match(blocked, /declined.*use the workspace/);
         assert.ok(!existsSync(`${ctx.outside}-plain`), "outside the grants it's refused");
+        await a.close();
+    },
+
+    // The request and pi's report of its call reach the daemon on two ways, so either can be read first.
+    async "a call asked for before pi's report of it runs; one pi never reports doesn't"(ctx) {
+        const a = await attach(ctx);
+        const late = await a.bash("late-report 500 bash echo ran-late");
+        assert.match(late, /ran-late/);
+        assert.doesNotMatch(late, /Not run/);
+
+        const ended = a.waitNew((r) => r.type === "tool_execution_end" && r.toolName === "faux_env");
+        a.send({ type: "prompt", message: "env" });
+        const { token, relay } = JSON.parse((await ended).result.content[0].text);
+        const origin = { kind: "bash_call", call_id: "never-reported", command: "touch never.txt" };
+        const answer = await agentRequest(relay, token, { type: "run", origin, cwd: ctx.ws });
+        assert.deepEqual(answer, { type: "not_run", reason: "no such bash call is running" });
+        assert.ok(!existsSync(join(ctx.ws, "never.txt")), "it never ran");
         await a.close();
     },
 

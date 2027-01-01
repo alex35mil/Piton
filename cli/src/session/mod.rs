@@ -464,7 +464,9 @@ pub enum SessionCmd {
     /// A bash call the agent asks the daemon to run (agent.sock): with a per-command grant, or after the user approves.
     RunCommand {
         request: crate::agent::RunRequest,
-        reply: oneshot::Sender<crate::agent::RunDecision>,
+        /// The last look: pi's report of the call had its time.
+        last: bool,
+        reply: oneshot::Sender<crate::agent::Received>,
     },
     /// A call the daemon ran in the session's own sandbox failed: ask the user when a block it recorded is liftable.
     RunFailed {

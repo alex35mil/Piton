@@ -159,6 +159,15 @@ pub enum RunDecision {
     NotRun { reason: String },
 }
 
+/// What the session says to a request when it gets it.
+#[derive(Debug)]
+pub enum Received {
+    /// It names a bash call pi hasn't reported: ask again shortly.
+    NotReported,
+    /// Taken: the decision comes at once, or once the user answered.
+    Taken(tokio::sync::oneshot::Receiver<RunDecision>),
+}
+
 /// What the session says about a call that failed in its own sandbox.
 #[derive(Debug)]
 pub enum Failed {
@@ -291,6 +300,14 @@ pub enum RunLine {
     },
 }
 
+/// How long a request waits for pi's report of its bash call. The report comes on pi's output and the request on
+/// `agent.sock`, so the request can be read first: pi sends the report before it runs the call, but doesn't always wait
+/// until it's written (docs/pi-findings.md), and a busy Mac makes either late. Only a request for a call that pi never
+/// reports waits this long.
+const REPORT_WAIT: Duration = Duration::from_secs(5);
+/// How often a request looks for its call while it waits.
+const REPORT_POLL: Duration = Duration::from_millis(10);
+
 /// How long a failed call waits for the kernel's record of its blocks: it usually comes within ~5 ms
 /// (docs/pi-findings.md), and the wait ends at the first look that finds one.
 const BLOCK_WAIT: Duration = Duration::from_millis(50);
@@ -308,14 +325,13 @@ pub async fn serve(daemon: &Daemon, session: SessionKey, request: RunRequest, wr
         send(write, &ended()).await;
         return;
     };
-    let (reply, decision) = tokio::sync::oneshot::channel();
-    let asked_for = request.clone();
-    if handle.tx.send(SessionCmd::RunCommand { request, reply }).is_err() {
-        send(write, &ended()).await;
-        return;
-    }
     // Wakes the session when the agent stops waiting, so it closes the question at once.
     let _wake = WakeOnDrop(handle.tx.clone());
+    let Some(decision) = taken(&handle.tx, &request).await else {
+        send(write, &ended()).await;
+        return;
+    };
+    let asked_for = request;
     let unanswered = || RunLine::Error {
         message: "the session ended before the user answered".into(),
     };
@@ -399,6 +415,28 @@ pub async fn serve(daemon: &Daemon, session: SessionKey, request: RunRequest, wr
             if send(write, &RunLine::NotRerun { reason }).await {
                 send(write, &first_exit).await;
             }
+        }
+    }
+}
+
+/// Gives `request` to its session, again until pi reported the call it names or had its time to ([`REPORT_WAIT`]):
+/// where the decision comes. `None` when the session ended.
+async fn taken(
+    session: &mpsc::UnboundedSender<SessionCmd>,
+    request: &RunRequest,
+) -> Option<tokio::sync::oneshot::Receiver<RunDecision>> {
+    let started = tokio::time::Instant::now();
+    loop {
+        let (reply, received) = tokio::sync::oneshot::channel();
+        let asked = SessionCmd::RunCommand {
+            request: request.clone(),
+            last: started.elapsed() >= REPORT_WAIT,
+            reply,
+        };
+        session.send(asked).ok()?;
+        match received.await.ok()? {
+            Received::NotReported => tokio::time::sleep(REPORT_POLL).await,
+            Received::Taken(decision) => return Some(decision),
         }
     }
 }
@@ -1063,6 +1101,67 @@ mod tests {
             // `printf '[%s]' '$HOME; x'`: one argument, unexpanded, and no `;` splitting it.
             assert!(out.ends_with("[$HOME; x]"), "{out}");
         }
+    }
+
+    /// A session that takes a request once it looked `looks` times, or at the last look: how long the request waited.
+    async fn waited(looks: usize) -> Duration {
+        let (session, mut asked) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut seen = 0;
+            while let Some(SessionCmd::RunCommand { last, reply, .. }) = asked.recv().await {
+                seen += 1;
+                let (decide, decision) = tokio::sync::oneshot::channel();
+                let answer = match last || seen >= looks {
+                    true => Received::Taken(decision),
+                    false => Received::NotReported,
+                };
+                let _ = reply.send(answer);
+                let _ = decide.send(RunDecision::NotRun {
+                    reason: "decided".into(),
+                });
+            }
+        });
+        let request = RunRequest {
+            origin: Origin::BashCall {
+                call_id: "1".into(),
+                command: "ls".into(),
+                env: Env::new(),
+                rerun: None,
+            },
+            cwd: "/".into(),
+            timeout: None,
+            reason: None,
+        };
+        let started = tokio::time::Instant::now();
+        let decision = taken(&session, &request).await.expect("the session runs");
+        assert!(matches!(decision.await, Ok(RunDecision::NotRun { .. })));
+        started.elapsed()
+    }
+
+    /// A request that comes before pi's report of its call waits for it, and no longer than its time when there's none.
+    #[tokio::test(start_paused = true)]
+    async fn an_early_request_waits_for_its_call_a_bounded_time() {
+        assert!(waited(1).await < REPORT_POLL, "reported already: at once");
+        let late = waited(5).await;
+        assert!(late >= REPORT_POLL * 4 && late < REPORT_WAIT, "{late:?}");
+        let never = waited(usize::MAX).await;
+        assert!(never >= REPORT_WAIT && never < REPORT_WAIT * 2, "{never:?}");
+    }
+
+    #[tokio::test]
+    async fn a_request_to_an_ended_session_has_no_decision() {
+        let (session, asked) = mpsc::unbounded_channel();
+        drop(asked);
+        let request = RunRequest {
+            origin: Origin::Typed {
+                command: "ls".into(),
+                env: Env::new(),
+            },
+            cwd: "/".into(),
+            timeout: None,
+            reason: None,
+        };
+        assert!(taken(&session, &request).await.is_none());
     }
 
     #[test]

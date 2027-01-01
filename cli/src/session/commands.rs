@@ -2,7 +2,8 @@
 //! request to run one through the daemon gets, and the block question while the user decides.
 //!
 //! A request over `agent.sock` is only a request. The daemon accepts one for a bash call pi reported running
-//! (`tool_execution_start`) with exactly that command, once per call; a rerun only when that call's arguments asked for
+//! (`tool_execution_start`) with exactly that command, once per call (one that comes before pi's report waits for it
+//! a moment, `agent/run.rs`); a rerun only when that call's arguments asked for
 //! it (`rerun`, hinting the side the question opens on). It decides where it runs (a per-command entry it matched itself, or, once the user
 //! approves, `all` in the sandbox or the host), the shell and its prefix (pi's settings files), and the environment
 //! (the session's launch environment). A rerun of a command the user already granted runs by that grant, and asks only
@@ -504,17 +505,14 @@ impl Calls {
 
     /// Takes the call a request names: it must be running, with the same command, and not taken before. Returns it with
     /// the tag its sandbox carries.
-    fn take(&mut self, call_id: &str, command: &str) -> Result<(&mut BashCall, String), String> {
+    fn take(&mut self, call_id: &str, command: &str) -> Result<(&mut BashCall, String), NotTaken> {
         let prefix = self.tag_prefix.clone();
-        let call = self
-            .calls
-            .get_mut(call_id)
-            .ok_or_else(|| "no such bash call is running".to_string())?;
+        let call = self.calls.get_mut(call_id).ok_or(NotTaken::NotReported)?;
         if call.command != command {
-            return Err("the command isn't the running call's".into());
+            return Err(NotTaken::Refused("the command isn't the running call's"));
         }
         if call.used {
-            return Err("that call was already handled".into());
+            return Err(NotTaken::Refused("that call was already handled"));
         }
         call.used = true;
         let tag = format!("{prefix}-{}", call.number);
@@ -583,6 +581,14 @@ impl Calls {
     }
 }
 
+/// Why a request doesn't get the call it names.
+enum NotTaken {
+    /// pi hasn't reported a bash call with that id as running: its report may still come.
+    NotReported,
+    /// The call is there, and the request isn't for it.
+    Refused(&'static str),
+}
+
 /// Whose sandbox a refusal came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagOwner {
@@ -612,8 +618,10 @@ enum Saved {
 }
 
 /// What the daemon does with a request, before any question: run it (at the session's policy or a grant), ask, or
-/// refuse.
+/// refuse, once pi reported the call it names.
 pub enum First {
+    /// Nothing yet: pi hasn't reported a running bash call with its id.
+    NotReported,
     Decided(RunDecision),
     /// Ask the user; the refusals recorded for the call so far, the tag its sandbox gets, what `open` would do, and what
     /// the sandbox side opens.
@@ -684,7 +692,8 @@ impl Commands {
         };
         let (call, tag) = match calls.take(call_id, command) {
             Ok(taken) => taken,
-            Err(reason) => return not_run(reason),
+            Err(NotTaken::NotReported) => return First::NotReported,
+            Err(NotTaken::Refused(reason)) => return not_run(reason.into()),
         };
         match rerun {
             Some(asked) => match call.rerun {
@@ -1671,6 +1680,7 @@ mod tests {
 
     fn kind(first: &First) -> &'static str {
         match first {
+            First::NotReported => "not reported",
             First::Decided(RunDecision::Run(_)) => "run",
             First::Decided(RunDecision::NotRun { .. }) => "refused",
             First::Ask { .. } => "ask",
@@ -1687,6 +1697,7 @@ mod tests {
 
     fn run(first: First) -> Box<Approved> {
         match first {
+            First::NotReported => panic!("not reported"),
             First::Decided(RunDecision::Run(approved)) => approved,
             First::Decided(RunDecision::NotRun { reason }) => panic!("refused: {reason}"),
             First::Ask { .. } => panic!("asked"),
@@ -1704,8 +1715,8 @@ mod tests {
         let mut calls = Calls::new("7-ab");
         assert_eq!(
             kind(&c.decide(&mut calls, &request(&dir, "1", "git push", false))),
-            "refused",
-            "not running"
+            "not reported",
+            "it came before pi's report, which takes nothing from the call"
         );
 
         start(&mut calls, "1", "git push", false);
@@ -1988,6 +1999,7 @@ mod tests {
         let ask = |c: &Commands, calls: &mut Calls, grants: &str| {
             let grants: crate::config::GrantEntries = toml::from_str(grants).unwrap();
             match c.decide(calls, &pi_request(&dir, &["x"], Asked::Widened { grants })) {
+                First::NotReported => panic!("a run from pi's process names no call"),
                 First::Decided(RunDecision::NotRun { reason }) => Err(reason),
                 First::Decided(RunDecision::Run(_)) => Ok("run"),
                 First::Ask { .. } => Ok("ask"),
@@ -2101,6 +2113,7 @@ mod tests {
                 let id = next.to_string();
                 start(&mut calls, &id, command, rerun);
                 let by_grant = match c.decide(&mut calls, &request(&dir, &id, command, rerun)) {
+                    First::NotReported => panic!("{command}: it started"),
                     First::Ask { .. } => false,
                     decided @ First::Decided(_) => match run(decided).runtime {
                         Runtime::Widened { by, .. } => matches!(by, Why::Grant(_) | Why::Session),

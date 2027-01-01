@@ -7,22 +7,38 @@ use crate::session::question::Asker;
 impl SessionTask {
     /// A run the agent or pi's process asks the daemon for: a bash call is refused unless it's a sandboxed session's
     /// running call; anything a per-command grant matches runs with it; a rerun, or a widened or host run from pi's
-    /// process, is asked of the user.
+    /// process, is asked of the user. A bash call pi hasn't reported is refused only at the `last` look.
     pub(super) fn run_command(
         &mut self,
         request: crate::agent::RunRequest,
-        reply: oneshot::Sender<crate::agent::RunDecision>,
+        last: bool,
+        received: oneshot::Sender<crate::agent::Received>,
     ) {
-        use crate::agent::RunDecision;
+        use crate::agent::{Received, RunDecision};
         let key = lock(&self.shared).key;
+        let (reply, decided) = oneshot::channel();
         let Some(commands) = &self.commands else {
             let _ = reply.send(RunDecision::NotRun {
                 reason: "only a sandboxed session runs commands through the daemon".into(),
             });
+            let _ = received.send(Received::Taken(decided));
             return;
         };
         match commands.decide(&mut self.calls, &request) {
+            commands::First::NotReported => {
+                let answer = match last {
+                    false => Received::NotReported,
+                    true => {
+                        let reason = "no such bash call is running".to_string();
+                        crate::log!("session {key}: command request refused: {reason}");
+                        let _ = reply.send(RunDecision::NotRun { reason });
+                        Received::Taken(decided)
+                    }
+                };
+                let _ = received.send(answer);
+            }
             commands::First::Decided(decision) => {
+                let _ = received.send(Received::Taken(decided));
                 match &decision {
                     // Every call runs here; only a widened or host one is worth a line in the daemon log.
                     RunDecision::Run(approved) => match &approved.runtime {
@@ -45,6 +61,7 @@ impl SessionTask {
                 note,
                 widen,
             } => {
+                let _ = received.send(Received::Taken(decided));
                 let reason = request.reason.clone();
                 let asker = match &request.origin {
                     crate::agent::run::Origin::Pi { .. } => Asker::Extension { reason },
