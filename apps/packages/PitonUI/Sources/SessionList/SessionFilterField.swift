@@ -61,7 +61,7 @@ final class SessionFilterModel: OverlayKeys {
     func choices(_ filter: SessionFilter) -> SessionFilterChoices {
         SessionFilterChoices(
             store.projects, filter: filter, labels: store.statusLabels, flags: store.flagKinds,
-            current: handler?.shownProject.flatMap { store.project(at: $0) }?.id)
+            current: handler?.shownProject?.id)
     }
 
     var flagKinds: [SessionFlagKind] { store.flagKinds }

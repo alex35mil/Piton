@@ -214,7 +214,7 @@ impl Daemon {
             message,
             text,
             session::SendMode::Prompt,
-            draft,
+            draft.map(crate::daemon::SentDraft::ParentsFirst),
             first,
             by,
             Some(asked),

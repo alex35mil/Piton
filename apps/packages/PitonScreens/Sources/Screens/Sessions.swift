@@ -260,10 +260,15 @@ let sessionScreens: [Screen] = [
 ]
 
 /// A new session's prompt, sandboxed or on the host.
-private func newSession(_ name: String, _ about: String, _ runtime: SessionRuntime) -> Screen {
-    Screen("session/\(name)", about, .both(860, 800)) {
+private func newSession(
+    _ name: String, _ about: String, _ runtime: SessionRuntime, refused: String? = nil, steps: [String] = []
+) -> Screen {
+    var data = Fixtures.app()
+    data.refusals["session.create"] = refused
+    return Screen("session/\(name)", about, .both(860, 800), data: data, steps: steps) {
         NewSessionView(
-            store: $0.store, prompt: NewPrompt(session: NewSession(project: Fixtures.project, runtime: runtime))
+            store: $0.store,
+            prompt: NewPrompt(session: NewSession(project: .at(Fixtures.project), runtime: runtime))
         ) { _ in }.inAppWindow($0)
     }
 }
@@ -280,7 +285,7 @@ private func promptSettings(_ name: String, _ about: String, place: Bool, gates:
 
         var body: some View {
             let models = ModelSetting(
-                source: .draft(NewSession(project: Fixtures.project).target),
+                source: .draft(NewSession(project: .at(Fixtures.project)).target),
                 project: ProjectRef.at(Fixtures.project).id,
                 choice: choice, choose: { choice = $0.choice })
             ModelListReader(store: store, setting: models) { read in
@@ -303,6 +308,9 @@ private func promptSettings(_ name: String, _ about: String, place: Bool, gates:
 let promptSettingsScreens: [Screen] = [
     newSession("new", "A new session's prompt", .sandbox),
     newSession("new-host", "A new session's prompt, on the host", .host),
+    newSession(
+        "new-refused", "A new session that can't start: why, with its prompt kept", .sandbox,
+        refused: "the worker 12-fix-login is gone", steps: ["type Fix the login page", "key return", "wait 400"]),
     promptSettings("settings-new", "A new session's settings, as its sheet has them", place: true, gates: .defaults),
     promptSettings("settings", "A session's settings, as its sheet has them", place: false, gates: .defaults),
     promptSettings("settings-chat", "A chat's settings, as its sheet has them", place: false, gates: nil),

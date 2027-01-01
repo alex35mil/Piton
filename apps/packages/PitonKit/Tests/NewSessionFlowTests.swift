@@ -11,7 +11,8 @@ private func opened(_ path: String, firstOpen: Bool = false) throws -> ProjectOp
         "project": .object([
             "id": .integer(Int64(ProjectRef.at(path).id)), "path": .string(path),
             "name": .string(ProjectRef.at(path).name),
-            "workflows": .string("ready"), "tracker": .string("available"), "first_open": .bool(firstOpen),
+            "host": .string("h"), "workflows": .string("ready"), "tracker": .string("available"),
+            "first_open": .bool(firstOpen),
             "defaults": .object([
                 "checkout": .object(["kind": .string("source")]), "runtime": .string("host"),
                 "choice": .object([

@@ -893,16 +893,25 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   doesn't take is a typed `WrongState` refusal.
 - **Drafts** are the unsent text and images of every prompt box, each its own record (`session/draft.rs`,
   `daemon/drafts.rs`, the state database's `drafts`): `{key, text, images, target, updated_at}`, `target` a new session (`{kind: "new_session",
-  project, checkout: source | new_worker | worker {name}, runtime, item?, choice?}`, `choice` the model roles and thinking
+  project: {id, host}, checkout: source | new_worker | worker {name}, runtime, item?, choice?}`, `choice` the model roles and thinking
   level it launches with, see "Models") or a session (`{kind: "session", session}`:
   a live session's composer, a failed first run's prompt). `draft.save {draft, target, text, at}` creates one (the
   key is the client's id for its prompt box, so saves racing the first never make two), saves its text, or, empty,
   deletes it; a save typed (`at`) before the kept one loses, and the reply carries the kept draft. A draft exists only
   while it has text (at most 256 KiB as the agent gets it, `DraftTooLarge`) or images. `draft.retarget` changes a new session's choices,
-  checked as a new one is. The box serializes these changes separately from text saves, including changes while
+  checked as a new one is, never its project. The box serializes these changes separately from text saves, including changes while
   a save or image creates the draft. A text edit follows the host's target unless a local choice is pending.
   The box won't submit with an unconfirmed change. New-session drafts are in the session list's `drafts`; a session's in its entry's `draft`.
   A message sent from a session's box ends its draft; a session's draft goes with it.
+- **A draft's project** is its number with the host that counts it (`project::identity::ProjectOnHost`), which the apps have from
+  `project.open` and from the draft. A request names it so, or by a folder, `{path}` (`DraftProject`): the CLI, the daemon's own
+  callers, and an app's queue from before projects had numbers ("Client storage"). `daemon/places.rs` finds its source (`target_source`), and
+  what's listed, looked up, or created for it goes on with that one look (`drafts::NewTarget`). Another host's number is refused.
+  A draft goes only with a message of its own box, or, a new session's, to its item's parent's chat as the first prompt that the daemon
+  sends there itself (`drafts::SentDraft`, `goes_to`).
+  A queue's folder gets its project at the first save: the only one that had the path, else who is there now. With several, or with
+  nothing there, it's a project of its own, whose source row is `unplaced`: no repository found at the path takes that row, and it
+  doesn't count as a project that had the path. Its drafts can be read and deleted, not sent. That goes with the queue's conversion (#1191).
 - **The order of drafts' changes** is the host's: it counts them (`drafts::Kept`, from zero at each start), so no device's
   clock decides which of two copies is newer. Every request that changes a draft answers what became of it, `{draft, revision}` (as the list has it, a new
   session's with its `project`) or
@@ -4301,7 +4310,7 @@ was given for, when; see "Repository trust"); `sessions` (Piton's sessions: proj
 runtime, title, tracker item, state, who started it, times) and `conversations` (the pi files they're on or left; see
 "Sessions and conversations" below); `drafts` (every prompt box's unsent text, at
 most 256 KiB, its images' listing as JSON (`images`; the files are in the state folder's `attachments/`),
-its target as a JSON sum type, at most one per session); `machines` and `scopes` (one of each: the host, and the default
+its target as a JSON sum type, a new session's with its project's number, at most one per session); `machines` and `scopes` (one of each: the host, and the default
 scope), `projects` (name, and when the user last started a session there, for the recent list), and `project_folders` (a
 project's source, its workers' clones, and the Assistant's folder: path, state, and a clone's item and base, the only record
 of them; see "Projects and folders" below); and the work relations (`relations/`): `tracker_items` (a tracker item's stable ID, its
@@ -4333,8 +4342,8 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - A project is recognized by its source's folder: the one whose source is at that path, made the first time it's seen. Only
   this module turns a path into a number. **Each repository that was at a path has a source row of its own**, told by which
   one it is ("Repository trust"), and at most one of them is present. One that's new there is the same project's when it
-  shares a first commit or its Git folder with one that was, or when they can't be compared (no commit yet, a shallow clone,
-  no Git); else it's a new project's. So a fresh clone keeps the project's sessions, and an unrelated repository starts its own.
+  shares a first commit or its Git folder with one that was, or when it and the last one can't be compared (no commit yet, a
+  shallow clone, no Git) and no other one of that project there says otherwise; else it's a new project's. So a fresh clone keeps the project's sessions, and an unrelated repository starts its own.
   That decides whose sessions, never what's trusted. The Assistant's folder has a row for each repository too, and no project.
 - **What belongs to a project** by its number, such as a session, is refused while another project's repository is at its
   path (`Daemon::belongs`), and lists it under its own project. A chat is kept only by a path: once two projects'
@@ -4347,8 +4356,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - A deleted clone's row stays, and a clone made later at its path is another row. So a session, which keeps its folder, still
   names the clone it ran in after that was deleted. A clone listed while it's being made keeps that number.
 - A row answers only for its own kind and project: a repository put where a worker's clone was is a project of its own. Only
-  a checkout just found at a path takes the place of what the rows have there, never a path that's only kept, such as an
-  old draft's.
+  a checkout just found at a path takes the place of what the rows have there, never a path that's only kept.
 
 **Sessions and conversations** (`state/sessions.rs`, `state/conversations.rs`):
 
@@ -4376,7 +4384,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 
 - **A path from outside** (what the user opens, the CLI's folder) is looked up now and made canonical once, so `/var` and
   `/private/var` are one place.
-- **A path Piton kept** (a session's, a draft's, a chat's, a number's) has to be exactly what it was: the project's own
+- **A path Piton kept** (a session's, a chat's, a number's, and so a draft's) has to be exactly what it was: the project's own
   source, or its worker by that name while the source is still there too. A link anywhere in it, another checkout, or a
   folder or Git configuration that can't be read is refused, and nothing is changed or deleted for it.
 - **A project the user moved, leaving a link** in its place or above it, keeps its sessions and chats: they're followed when
@@ -4421,7 +4429,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   unrecorded: no item, and no parent's work claims it.
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git
   configuration, read when it's needed. A deletion is kept under its folder's number, and still removes only the folder on disk
-  it was agreed to for. Host answers for project apps, chats, drafts, and relations still
+  it was agreed to for. Host answers for project apps, chats, and relations still
   refer to a project by its path.
 
 **Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Nothing calls it yet:
@@ -4534,10 +4542,29 @@ and images are written when they're made, before they're sent; text only while t
 app leaves the foreground (iOS, in a background task) or quits (the Mac app waits for the write). Writes happen off the
 main thread, and the newest always wins. Answered entries leave the file, and an empty queue removes the folder. A
 file that doesn't decode or has another version is moved aside with its images, and the app starts with none. Before
-that, one from before reviewers were a list is converted as it's read, so no unsent text is lost; that goes once the user
-keeps the Piton with the new database (#1191). There's
-no host check: session keys are never reused, so a kept message for a session the host doesn't have is refused and
-stays in its conversation, refused, for Retry or Delete.
+that, one from before reviewers were a list, or from before projects had numbers, is converted as it's read, so no unsent text is lost; that goes once the user
+keeps the Piton with the new database (#1191). A message has no host check: session keys are never reused, so one for a session
+the host doesn't have is refused and stays in its conversation, refused, for Retry or Delete. A new session's text and images wait until the
+host has said who it is, and go only to their project's (`UnsentWork.takes`), from the queue and from an open box alike. What another
+host's project is for stays on the device. So does what a converted queue has only a folder for, when the host refuses it: each
+entry by itself, tried again on the next connection. Any other refusal settles an entry (`UnsentWork.refused`, one rule for the queue
+and an open box), and so does an image whose data is gone. A text that's in the file stays there until it's answered, replaced, or cleared, also
+while it waits behind an upload.
+
+What becomes of a prompt box's text on the device, by what became of its save:
+
+| Save | On the device | The box says | Tried again |
+| --- | --- | --- | --- |
+| no connection, or its reply was lost | kept | nothing: the link does | next connection |
+| the host hasn't said who it is | kept | nothing | once it has |
+| another host is at the address | kept | why | once its own is back |
+| refused by its own host | dropped | why, at the box's own save | no |
+| taken | dropped | nothing | no |
+
+Clearing wins in every row: the earlier text goes from the device at once, and the emptiness takes its place until the host heard it or refused it.
+A box changed and saved again while a save is on its way saves that too, whatever became of the first (`PromptDraft`).
+
+
 
 The hosts are one list in the same shape on every device (`hostConnections`, PitonKit's `HostConnections`):
 

@@ -485,7 +485,7 @@ struct IntegrationTests {
 
         // A draft, saved as it's typed and listed with its text; submitted, it goes live and its item names it.
         let target = NewSession(
-            project: daemon.workspace.path, checkout: .source, runtime: .host,
+            project: .path(daemon.workspace.path), checkout: .source, runtime: .host,
             item: SessionItem(id: "linear:issue:test-hello", reference: nil, title: "Hello")
         ).target
         let box = PromptDraft(store: store, target: target)
@@ -629,7 +629,7 @@ struct IntegrationTests {
             data: png
         ) { _ in }
         closed?.send(session, text: "with an image", draft: "relaunch-box", images: ["relaunch-img"])
-        let other = NewSession(project: daemon.workspace.path, checkout: .source, runtime: .host).target
+        let other = NewSession(project: .path(daemon.workspace.path), checkout: .source, runtime: .host).target
         await #expect(throws: Connection.RequestError.notSent) {
             try await closed?.saveDraft(key: "kept", target: other, text: "typed offline", at: 5)
         }
@@ -713,7 +713,7 @@ struct IntegrationTests {
         let awake = PromptDraft(
             store: mac,
             target: NewSession(
-                project: daemon.workspace.path, checkout: .source, runtime: .host,
+                project: .path(daemon.workspace.path), checkout: .source, runtime: .host,
                 item: SessionItem(id: "linear:issue:test-awake", reference: nil, title: "Awake")
             ).target)
         awake.edit("hi")

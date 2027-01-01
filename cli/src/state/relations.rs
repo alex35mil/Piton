@@ -2937,7 +2937,10 @@ pub(super) mod tests {
         };
         state
             .put_draft(&draft(crate::session::DraftTarget::NewSession {
-                project: SOURCE.into(),
+                project: crate::project::identity::ProjectOnHost {
+                    id: crate::project::identity::ProjectId(1),
+                    host: state.host_id().unwrap(),
+                },
                 checkout: crate::session::NewCheckout::Source,
                 runtime: crate::launch::SessionRuntime::Host,
                 item: Some(item(1)),

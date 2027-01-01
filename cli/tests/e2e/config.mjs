@@ -67,7 +67,11 @@ export function testEnv(extra = {}) {
 const COMPOSED = new Set(["draft.save", "session.create", "session.send", "chat.send"]);
 
 /// `args` as request `type` takes them: a message the user composes is sent as its parts, and a string stands for one text.
+/// A new session's project given as a string is its folder (the apps name it by number: `projectNow`).
 export function asParts(type, args) {
+    if (typeof args.target?.project === "string") {
+        args = { ...args, target: { ...args.target, project: { path: args.target.project } } };
+    }
     if (!COMPOSED.has(type) || typeof args.text !== "string") return args;
     return { ...args, text: args.text ? [{ text: args.text }] : [] };
 }
@@ -86,7 +90,11 @@ export async function liveSession(
     project,
     { runtime = "host", prompt = "hi", checkout = "source", title = "e2e session", item } = {},
 ) {
-    const reply = await client.reqRaw("session.create", { target: newSession(project, checkout, runtime, item), text: prompt, title });
+    // As the apps do it: the project is opened, which asks about its trust, and the session is for its number.
+    const { ok, data } = await client.reqRaw("project.open", { project });
+    if (ok && data.state === "trust_needed") return { trust_needed: data.needed };
+    const named = ok ? { id: data.project.id, host: data.project.host } : project;
+    const reply = await client.reqRaw("session.create", { target: newSession(named, checkout, runtime, item), text: prompt, title });
     if (!reply.ok) return { error: reply.error };
     if (reply.data.trust_needed) return { trust_needed: reply.data.trust_needed };
     return startedSession(client, reply.data.session.key);
@@ -147,6 +155,13 @@ export async function projectID(c, path) {
     const opened = await c.req("project.open", { project: path });
     if (opened.state !== "ready") throw new Error(`${path}: ${opened.state}`);
     return opened.project.id;
+}
+
+/// The project at `path` as a new session's target names it: whoever is there now.
+export async function projectNow(c, path) {
+    const opened = await c.req("project.open", { project: path });
+    if (opened.state !== "ready") throw new Error(`${path}: ${opened.state}`);
+    return { id: opened.project.id, host: opened.project.host };
 }
 
 /// A new session's draft target: `checkout` is `"source"`, `"new_worker"`, or `{worker: name}`.

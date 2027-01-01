@@ -44,8 +44,7 @@ public final class PromptDraft {
     /// Why the host refused the last save, to show. A save lost with the connection isn't one: the store sends it again
     /// after reconnecting, and the connection's state says what happened.
     public private(set) var refusal: DraftRefusal?
-    /// Whether the last save was lost with the connection: the store sends it again, and an empty box still saves its
-    /// emptiness so the lost text isn't brought back.
+    /// Whether the store still has the last save, lost with the connection or kept for another host: it sends it again, and an empty box still saves its emptiness so that text isn't brought back.
     private var lost = false
     /// The text was replaced by a newer save from another device: the box shows it.
     public private(set) var replaced = false
@@ -159,12 +158,15 @@ public final class PromptDraft {
             } catch let error as Connection.RequestError where error.isLost {
                 // The store sends it again after reconnecting; the box keeps the text, with no error of its own.
                 lost = true
+                if sending.isEmpty { refusal = nil }
+                if changed(since: sending) { continue }
                 state = .edited(onHost: onHost)
                 return .lost
             } catch {
                 let refused = DraftRefusal(error)
                 refusal = refused
-                lost = false
+                lost = error is Store.KeptSave
+                if changed(since: sending) { continue }
                 // The text stays typed: the next commit saves it.
                 state = .edited(onHost: onHost)
                 return .refused(refused)
@@ -180,20 +182,24 @@ public final class PromptDraft {
                 state = .synced(onHost: true)
                 return .saved
             }
-            let again: Bool
-            switch state {
-            case .saving(_, let asked): again = asked
-            case .synced, .edited: again = false
-            }
             if text == sending {
                 state = .synced(onHost: onHost)
                 return .saved
             }
             // Typed while it was saving: saved now when asked, otherwise by the commit still to come.
-            guard again else {
+            guard changed(since: sending) else {
                 state = .edited(onHost: onHost)
                 return .pending
             }
+        }
+    }
+
+    /// Whether the box was changed, and asked to save that, while `sending` was on its way: it's saved now, whatever became of
+    /// that one.
+    private func changed(since sending: MessageText) -> Bool {
+        switch state {
+        case .saving(_, let again): again && text != sending
+        case .synced, .edited: false
         }
     }
 

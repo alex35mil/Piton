@@ -289,7 +289,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     }
     #expect(past.stopped == .archived && past.title == "Test builds")
     #expect(actions.watched == WatchedConversation(session: 7, kind: .stopped))
-    #expect(actions.selectedSession == nil && actions.shownProject == "/p/app")
+    #expect(actions.selectedSession == nil && actions.shownProject?.path == "/p/app")
     #expect(!actions.canRun(.showSessionActions), "it can only be read")
     actions.open(result(.file("/s/a.jsonl", resumable: false)), words: [])
     #expect(!actions.canRun(.showSessionActions), "its checkout is gone")
@@ -417,7 +417,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     actions.store.sessions = [session]
     actions.store.chats = [ChatEntry(chat: 3, scope: .project(.at("/p/site")), name: "site")]
     #expect(!actions.canRun(.showSessionActions), "nothing selected")
-    actions.selected = .newSession(NewPrompt(session: NewSession(project: "/p/app", checkout: .source)))
+    actions.selected = .newSession(NewPrompt(session: NewSession(project: .at("/p/app"), checkout: .source)))
     #expect(!actions.canRun(.showSessionActions), "not created yet")
     actions.select(session.key)
     actions.float(.chat(3))

@@ -67,7 +67,7 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
     }
     let connection = try await connect(transport)
     let target = DraftTarget.newSession(
-        NewSession(project: "/p", checkout: .source, runtime: .host, item: nil))
+        NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host, item: nil))
     let outcome = try await connection.create(draft: "d1", expected: target)
     #expect(outcome == .chat(7))
     #expect(outcome.created == nil, "no session: the chat has it")

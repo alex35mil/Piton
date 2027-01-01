@@ -15,3 +15,18 @@ extension ProjectRef {
         .object(["id": .integer(Int64(id)), "name": .string(name), "path": .string(path)])
     }
 }
+
+extension DraftProject {
+    /// How a new session names `ProjectRef.at(path)`, on the host the daemon's own fixtures are from.
+    public static func at(_ path: String) -> DraftProject {
+        .known(ProjectRef.at(path).id, host: "0123456789abcdef0123456789abcdef")
+    }
+
+    /// As it's sent.
+    public var json: JSON {
+        switch self {
+        case .known(let id, let host): .object(["id": .integer(Int64(id)), "host": .string(host)])
+        case .path(let path): .object(["path": .string(path)])
+        }
+    }
+}

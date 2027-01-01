@@ -116,7 +116,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 
 @Test func checkoutAndRuntimeBelongOnlyToNewSessionPrompts() throws {
     let existing = KeymapContext.forPrompt(.session(1))
-    let creating = KeymapContext.forPrompt(NewSession(project: "/p", checkout: .source, runtime: .sandbox).target)
+    let creating = KeymapContext.forPrompt(
+        NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .sandbox).target)
     #expect(existing == .prompt)
     #expect(creating.path == existing.path + [.newSessionPrompt])
     let shortcuts: [(String, AppAction)] = [("shift+command+c", .changeCheckout), ("shift+command+r", .changeRuntime)]

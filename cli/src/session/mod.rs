@@ -62,7 +62,7 @@ use tokio::{
 };
 
 pub use self::{
-    draft::{Draft, DraftKey, DraftTarget, NewCheckout},
+    draft::{Draft, DraftKey, DraftProject, DraftTarget, NewCheckout},
     lifecycle::{
         Event, Lifecycle, Next, PendingWorkerStatus, Placement, Run, Step, StepError, TransitionError, WorkerPlacement,
         first as first_step, following as following_step,

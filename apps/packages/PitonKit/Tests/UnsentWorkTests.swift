@@ -58,11 +58,11 @@ private func image(_ id: String, draft: String = "box") -> UnsentImage {
     work.send(failed, at: 1)
     work.attach(image("i1"))
     work.send(message("m2"), at: 2)
-    #expect(work.next == .attach(image("i1")))
+    #expect(work.next(on: nil) == .attach(image("i1")))
     work.answered(.attach(image("i1")))
-    #expect(work.next == .message(message("m2")))
+    #expect(work.next(on: nil) == .message(message("m2")))
     work.answered(.message(message("m2")))
-    #expect(work.next == nil)
+    #expect(work.next(on: nil) == nil)
     #expect(work.messages.map(\.id) == ["m1"], "a failed message waits for Retry or Delete")
 }
 
@@ -110,14 +110,65 @@ private func image(_ id: String, draft: String = "box") -> UnsentImage {
         ])
 }
 
-/// Messages and images are kept on the device at once; text only when asked.
+/// Messages and images are kept on the device at once; text only when asked, or while it's there already.
 @Test func onlyTheRareKindsAreKeptAtOnce() {
     var work = UnsentWork()
     work.send(message("m1"), at: 1)
     work.attach(image("i1"))
     work.save(text("a", "t", at: 2))
-    #expect(work.persisted(withText: false).entries == [.message(message("m1")), .attach(image("i1"))])
-    #expect(work.persisted(withText: true) == work)
+    #expect(work.persisted(withText: false, filed: ["b"]).entries == [.message(message("m1")), .attach(image("i1"))])
+    #expect(work.persisted(withText: true, filed: []) == work)
+    #expect(work.persisted(withText: false, filed: ["a"]) == work)
+}
+
+/// A project's number counts on its own host: what's for another one waits.
+@Test func whatIsForAnotherHostWaits() {
+    var work = UnsentWork()
+    let target = NewSession(project: .known(1, host: "a")).target
+    let typed = UnsentEntry.text(UnsavedDraft(key: "new", target: target, text: "for a", at: 1))
+    let picture = UnsentEntry.attach(UnsentImage(id: "i", draft: "new", target: target, mimeType: "image/png", at: 2))
+    work.save(UnsavedDraft(key: "new", target: target, text: "for a", at: 1))
+    work.attach(UnsentImage(id: "i", draft: "new", target: target, mimeType: "image/png", at: 2))
+    work.send(message("m"), at: 3)
+    #expect(work.next(on: "b") == .message(message("m")))
+    #expect(work.next(on: nil) == .message(message("m")), "it hasn't said who it is")
+    #expect(work.next(on: "a") == typed)
+    work.answered(typed)
+    #expect(work.next(on: "a") == picture)
+}
+
+/// What an earlier run kept by a folder is only here: refused, it stays, each entry by itself, and is tried again. A refusal
+/// settles everything else, and removing an image waits for nothing.
+@Test func onlyWhatHasJustAFolderStaysWhenItsRefused() {
+    var work = UnsentWork()
+    let old = NewSession(project: .path("/p/app")).target
+    let typed = UnsavedDraft(key: "old", target: old, text: "typed before", at: 1)
+    let picture = UnsentImage(id: "i", draft: "old", target: old, mimeType: "image/png", at: 2)
+    work.attach(picture)
+    work.save(typed)
+    let stayed = work.refused(.attach(picture))
+    #expect(stayed && work.next(on: "h") == .text(typed), "its text goes on")
+    let textStayed = work.refused(.text(typed))
+    #expect(textStayed && work.next(on: "h") == nil && work.entries.count == 2)
+    let removal = work.remove(image: "hosted", from: "old")
+    #expect(removal == .queued && work.next(on: "h") == .detach(draft: "old", image: "hosted"))
+    work.answered(.detach(draft: "old", image: "hosted"))
+    work.release()
+    #expect(work.next(on: "h") == .attach(picture))
+
+    let new = UnsavedDraft(key: "n", target: NewSession(project: .known(1, host: "h")).target, text: "x", at: 1)
+    let mine = UnsentImage(id: "m", draft: "n", target: new.target, mimeType: "image/png", at: 2)
+    let sessions = text("a", "t", at: 3)
+    work.attach(mine)
+    work.attach(image("i1"))
+    work.save(new)
+    work.save(sessions)
+    let settled = [
+        work.refused(.attach(mine)), work.refused(.attach(image("i1"))), work.refused(.text(new)),
+        work.refused(.text(sessions)),
+    ]
+    #expect(settled == [false, false, false, false])
+    #expect(work.entries == [.attach(picture), .text(typed)], "they're gone")
 }
 
 // MARK: The file
@@ -142,7 +193,8 @@ private let endpoint = Endpoint.remote(url: URL(string: "ws://127.0.0.1:1")!)
     _ = work.remove(image: "gone", from: "box")
     work.save(
         UnsavedDraft(
-            key: "n", target: NewSession(project: "/p", checkout: .source, runtime: .host).target, text: "", at: 3))
+            key: "n", target: NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host).target,
+            text: "", at: 3))
     await writer.write(work, version: 1)
     let reader = UnsentWriter(.directory(root), endpoint: endpoint)
     #expect(await reader.load() == .work(work))
@@ -199,7 +251,7 @@ private let endpoint = Endpoint.remote(url: URL(string: "ws://127.0.0.1:1")!)
     #expect(aside.count == 2)
 }
 
-// MARK: A queue from before reviewers were a list
+// MARK: A queue from before reviewers were a list, and projects had numbers
 
 /// The entries as the app from before wrote them, each on its own.
 private enum OldQueue {
@@ -223,6 +275,10 @@ private enum OldQueue {
         #"{"checkout":{"kind":"source"},"choice":{"model":"p\/a","reviewer":\#(reviewer),"thinking":"high"},"gates":{"plan":false,"ship":true,"submit":true},"kind":"new_session","project":"\/p\/app","runtime":"host"}"#
     }
 
+    /// As written once reviewers were a list, still with the project's folder.
+    static let listText =
+        #"{"text":{"_0":{"at":7,"key":"later","target":{"checkout":{"kind":"source"},"choice":{"model":"p\/a","reviewers":[\#(fixed)],"thinking":"high"},"gates":{"plan":false,"ship":true,"submit":true},"kind":"new_session","project":"\/p\/app","runtime":"host"},"text":[{"text":"a later one"}]}}}"#
+
     static func file(_ entries: [String]) -> Data {
         Data(#"{"entries":[\#(entries.joined(separator: ","))],"version":2}"#.utf8)
     }
@@ -231,7 +287,7 @@ private enum OldQueue {
 private func newSession(_ reviewer: Reviewer) -> DraftTarget {
     .newSession(
         NewSession(
-            project: "/p/app", checkout: .source, runtime: .host,
+            project: .path("/p/app"), checkout: .source, runtime: .host,
             choice: ModelChoice(model: .pattern("p/a"), thinking: .high, reviewer: reviewer)))
 }
 
@@ -245,6 +301,7 @@ private let oldEntries: [UnsentEntry] = [
     .text(UnsavedDraft(key: "other", target: newSession(.follow(nil)), text: "another", at: 4)),
     .text(UnsavedDraft(key: "s", target: .session(4), text: "typed after", at: 5)),
     .detach(draft: "s", image: "gone"),
+    .text(UnsavedDraft(key: "later", target: newSession(fixedReviewer), text: "a later one", at: 7)),
 ]
 
 /// Puts a queue file and the image `i` where the app from before left them.
@@ -257,14 +314,14 @@ private func leave(_ queue: Data, in root: URL) throws -> URL {
     return folder
 }
 
-/// Nothing of it is lost: messages, images, texts, and the reviewer a new session was to have. Loading leaves the file as
+/// Nothing of it is lost: messages, images, texts, and the project and reviewer a new session was to have. Loading leaves the file as
 /// it was, so an app that quits before its next save finds the same again.
-@Test func aQueueWithOneReviewerIsConverted() async throws {
+@Test func aQueueFromBeforeIsConverted() async throws {
     let root = scratch()
     defer { try? FileManager.default.removeItem(at: root) }
     let queue = OldQueue.file([
         OldQueue.message, OldQueue.image, OldQueue.fixedText, OldQueue.followText, OldQueue.sessionText,
-        OldQueue.detach,
+        OldQueue.detach, OldQueue.listText,
     ])
     let folder = try leave(queue, in: root)
     for _ in 0..<2 {

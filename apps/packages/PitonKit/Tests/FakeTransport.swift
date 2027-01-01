@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 
 @testable import PitonKit
 
@@ -202,6 +203,17 @@ func until(
         }
         try await Task.sleep(for: .milliseconds(5))
     }
+}
+
+/// The daemon's state, as the host `host` sends it after the list.
+func stateLine(_ host: String) throws -> JSON {
+    let url = try #require(Bundle.module.url(forResource: "daemon.json", withExtension: nil, subdirectory: "Fixtures"))
+    guard case .object(var line) = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: url)),
+        case .object(var state)? = line["state"]
+    else { throw CancellationError() }
+    state["host_id"] = .string(host)
+    line["state"] = .object(state)
+    return .object(line)
 }
 
 /// An empty session list, as the daemon pushes after `sessions.subscribe`.

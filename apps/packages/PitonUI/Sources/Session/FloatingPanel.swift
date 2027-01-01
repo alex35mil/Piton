@@ -151,7 +151,7 @@ struct FloatingPanel: View {
                 project: chat.flatMap(SessionHeading.project(of:)), text: chat?.name ?? "Chat", scope: chat?.scope,
                 target: .chat(id))
         case .newSession(let prompt):
-            return Title(project: store.projectName(at: prompt.session.project), text: "New Session")
+            return Title(project: store.projectName(prompt.session.project), text: "New Session")
         case .past(let past):
             return Title(
                 project: past.project?.name, text: past.title,

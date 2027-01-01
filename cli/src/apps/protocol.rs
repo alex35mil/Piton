@@ -572,9 +572,15 @@ pub struct ResumePoint {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum PromptPlace {
-    Session { session: u64 },
-    Chat { chat: crate::chat::ChatId },
-    Target { target: crate::daemon::DraftTargetRequest },
+    Session {
+        session: u64,
+    },
+    Chat {
+        chat: crate::chat::ChatId,
+    },
+    Target {
+        target: Box<crate::daemon::DraftTargetRequest>,
+    },
 }
 
 /// What `models.list` lists for: a prompt box, or the settings of no project (`{settings: "models"}`: the defaults and the
@@ -762,7 +768,7 @@ mod tests {
         // Whichever way a list of several comes, its refusal has the reason.
         let several = serde_json::json!({"reviewers": [{"kind": "follow"}, {"kind": "follow"}]});
         let target = serde_json::json!({
-            "kind": "new_session", "project": "/p", "checkout": {"kind": "source"}, "runtime": "host", "choice": several
+            "kind": "new_session", "project": {"id": 1, "host": "h"}, "checkout": {"kind": "source"}, "runtime": "host", "choice": several
         });
         for request in [
             serde_json::json!({"id": "s1", "type": "session.create", "draft": "d", "expected": target}),
@@ -826,7 +832,7 @@ mod tests {
         );
         let request = parse(serde_json::json!({
             "id": "r4", "type": "models.list",
-            "target": {"kind": "new_session", "project": "/p", "checkout": {"kind": "new_worker"}}
+            "target": {"kind": "new_session", "project": {"path": "/p"}, "checkout": {"kind": "new_worker"}}
         }));
         assert!(
             matches!(

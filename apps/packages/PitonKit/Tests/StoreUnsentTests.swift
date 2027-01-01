@@ -9,12 +9,13 @@ import Testing
 private let endpoint = Endpoint.remote(url: URL(string: "ws://127.0.0.1:1")!)
 
 /// A daemon that pushes the session list after `sessions.subscribe`, keeps images by draft (repeat-safe, as the real
-/// one), and answers the rest with an empty reply.
-private func daemon() -> FakeConnector {
+/// one), and answers the rest with an empty reply. It refuses requests of the types `refusing`.
+private func daemon(refusing: Set<String> = []) -> FakeConnector {
     let hosted = HostedImages()
     return FakeConnector {
         let transport = FakeTransport()
         await transport.setAnswer { type, json in
+            if refusing.contains(type) { return .refused("no such project") }
             switch type {
             case "sessions.subscribe":
                 Task { await transport.push(emptySessions) }
@@ -73,9 +74,9 @@ private func scratch() -> URL {
 }
 
 @MainActor
-private func store(_ fake: FakeConnector, _ root: URL) -> Store {
+private func store(_ fake: FakeConnector, _ root: URL, _ liveness: Liveness = fastLiveness) -> Store {
     Store(
-        endpoint: endpoint, client: "test", device: .iphone, connector: fake.connector(fastLiveness),
+        endpoint: endpoint, client: "test", device: .iphone, connector: fake.connector(liveness),
         unsent: .directory(root))
 }
 
@@ -385,4 +386,390 @@ private func image(_ id: String, draft: String = "box") -> UnsentImage {
     next.start()
     defer { next.stop() }
     try await until { images.attached.map(\.id) == ["i1"] && images.waiting.isEmpty }
+}
+
+// MARK: New sessions' drafts
+
+/// Typed without a connection, a new session's text has its project's number and host from the start. It goes to that host
+/// only, and stays here while another one answers at the address.
+@Test @MainActor func aNewSessionsTextGoesToItsOwnHost() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .known(7, host: "mine"), checkout: .source).target
+    var typed: Store? = store(daemon(), root)
+    _ = try? await typed?.saveDraft(key: "new", target: target, text: "typed offline", at: 5)
+    typed?.attach(
+        UnsentImage(id: "i1", draft: "new", target: target, mimeType: "image/png", at: 6), data: Data([7])
+    ) { _ in }
+    try await until { await onDisk(root).entries.count == 2 }
+    #expect(await onDisk(root).texts.map(\.target) == [target])
+    typed = nil
+
+    let other = daemon()
+    let elsewhere = store(other, root)
+    elsewhere.start()
+    try await until { elsewhere.link == .connected }
+    try await other.last?.push(stateLine("another"))
+    try await until { elsewhere.daemon?.hostID == "another" }
+    // Something that does go shows that the queue was gone through.
+    elsewhere.send(1, text: "hello")
+    try await until { elsewhere.outbox.isEmpty && elsewhere.unsentWork.entries.count == 2 }
+    #expect(await other.last?.types().contains { $0.hasPrefix("draft.") } == false)
+    await elsewhere.flushUnsent()
+    elsewhere.stop()
+    #expect(await onDisk(root).entries.count == 2)
+    #expect(await UnsentWriter(.directory(root), endpoint: endpoint).image("i1") == Data([7]))
+
+    let fake = daemon()
+    let home = store(fake, root)
+    home.start()
+    defer { home.stop() }
+    try await until { home.link == .connected && home.unsentWork.entries.count == 2 }
+    try await fake.last?.push(stateLine("mine"))
+    try await until { home.unsentWork.isEmpty }
+    let sent = await fake.last?.received.filter { $0.type.hasPrefix("draft.") } ?? []
+    #expect(sent.map(\.type) == ["draft.save", "draft.attach"])
+    #expect(
+        sent.map { $0.json["target"]?["project"] }
+            == Array(repeating: .object(["id": .integer(7), "host": .string("mine")]), count: 2))
+}
+
+/// A prompt box that stays open while another host comes to the address: what's typed in it goes to neither, and stays on
+/// the device over a restart, until its own host is back.
+@Test @MainActor func anOpenBoxsTextWaitsForItsHost() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .known(7, host: "mine"), checkout: .source).target
+    let fake = daemon()
+    let store = store(fake, root)
+    let box = PromptDraft(store: store, target: target, key: "new")
+    box.edit("typed offline")
+    #expect(await box.commit() == .lost)
+    store.start()
+    try await until { store.link == .connected }
+    box.edit("typed offline, and before it said who it is")
+    #expect(await box.commit() == .lost)
+    try await fake.last?.push(stateLine("another"))
+    try await until { store.daemon?.hostID == "another" }
+    box.edit("typed offline, and more")
+    guard case .refused(let refusal) = await box.commit() else {
+        Issue.record("it isn't refused")
+        return
+    }
+    #expect(refusal.message.contains("another Mac"))
+    #expect(box.text == "typed offline, and more")
+    #expect(await fake.last?.count("draft.save") == 0, "it never left the device")
+    // Whatever else is saved meanwhile keeps it.
+    store.send(1, text: "hello")
+    try await until { store.outbox.isEmpty }
+    store.stop()
+    try await until { await onDisk(root).texts.map(\.text) == ["typed offline, and more"] }
+
+    let back = daemon()
+    let home = PitonKitTests.store(back, root)
+    home.start()
+    defer { home.stop() }
+    try await until { home.link == .connected && home.unsentWork.texts.count == 1 }
+    try await back.last?.push(stateLine("mine"))
+    try await until { await back.last?.count("draft.save") == 1 && home.unsentWork.isEmpty }
+}
+
+/// A refused text holds nothing back: the draft's image is removed from the host all the same.
+@Test @MainActor func removingAnImageDoesntWaitForARefusedText() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .known(7, host: "mine"), checkout: .source).target
+    let fake = daemon(refusing: ["draft.save"])
+    let store = store(fake, root)
+    store.start()
+    defer { store.stop() }
+    try await until { store.link == .connected }
+    try await fake.last?.push(stateLine("mine"))
+    try await until { store.daemon?.hostID == "mine" }
+    let box = PromptDraft(store: store, target: target, key: "new", existing: "short")
+    box.edit("far too long")
+    guard case .refused = await box.commit() else {
+        Issue.record("it isn't refused")
+        return
+    }
+    store.detach(image: "hosted", from: "new") { _ in }
+    try await until { await fake.last?.count("draft.detach") == 1 && store.unsentWork.isEmpty }
+}
+
+/// What becomes of a save on its way, while the box is changed and saved again.
+enum SaveOnItsWay: CaseIterable {
+    case taken, refused, lost
+}
+
+/// The box's newer text, or that it was cleared, is saved whatever became of the one before, also over a restart.
+@Test(arguments: SaveOnItsWay.allCases, ["", "newer"])
+@MainActor func aChangeDuringASaveIsSavedToo(_ first: SaveOnItsWay, then: String) async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .known(7, host: "mine"), checkout: .source).target
+    let fake = daemon()
+    let store = store(fake, root, patientLiveness)
+    store.start()
+    try await until { store.link == .connected }
+    let transport = try #require(fake.last)
+    try await transport.push(stateLine("mine"))
+    try await until { store.daemon?.hostID == "mine" }
+    await transport.setAnswer { type, _ in type == "draft.save" ? .none : .ok(.object([:])) }
+    let box = PromptDraft(store: store, target: target, key: "box")
+    box.edit("typed")
+    let saving = Task { await box.commit() }
+    try await until { await transport.count("draft.save") == 1 }
+    box.edit(MessageText(then))
+    #expect(await box.commit() == .pending)
+    let id = try #require(await transport.received.last { $0.type == "draft.save" }?.json["id"])
+    await transport.setAnswer { _, _ in .ok(.object([:])) }
+    switch first {
+    case .taken:
+        let kept: JSON = .object([
+            "key": .string("box"), "text": MessageText("typed").json, "updated_at": .integer(1), "target": target.json,
+        ])
+        await transport.push(
+            .object([
+                "type": .string("reply"), "id": id, "ok": .bool(true),
+                "data": .object(["draft": kept, "revision": .integer(1)]),
+            ]))
+    case .refused:
+        await transport.push(
+            .object(["type": .string("reply"), "id": id, "ok": .bool(false), "error": .string("no")]))
+    case .lost: await transport.reset()
+    }
+    _ = await saving.value
+    await store.flushUnsent()
+    store.stop()
+    #expect(await !onDisk(root).texts.contains { $0.text == "typed" })
+
+    // What the hosts heard last, on this connection, a later one, or after a restart, is the box's last text.
+    let back = daemon()
+    let next = PitonKitTests.store(back, root)
+    next.start()
+    defer { next.stop() }
+    try await until { next.link == .connected }
+    try await back.last?.push(stateLine("mine"))
+    try await until { next.daemon?.hostID == "mine" && next.unsentWork.isEmpty }
+    var heard: [JSON?] = []
+    for transport in fake.transports + back.transports {
+        heard += await transport.received.filter { $0.type == "draft.save" }.map { $0.json["text"] }
+    }
+    // A box that was refused and then cleared has nothing on the host to clear.
+    let nothingToClear = first == .refused && then.isEmpty
+    #expect(heard.last == (nothingToClear ? MessageText("typed") : MessageText(then)).json)
+}
+
+/// A text that's in the file, cleared over a live connection: it goes from there at once, before the host answers.
+@Test @MainActor func aClearedTextLeavesTheFileBeforeTheHostAnswers() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .known(7, host: "mine"), checkout: .source).target
+    let fake = daemon()
+    let store = store(fake, root, patientLiveness)
+    store.attach(
+        UnsentImage(id: "i1", draft: "new", target: target, mimeType: "image/png", at: 1), data: Data([7])
+    ) { _ in }
+    let box = PromptDraft(store: store, target: target, key: "new")
+    box.edit("typed offline")
+    #expect(await box.commit() == .lost)
+    try await until { await onDisk(root).entries.count == 2 }
+    store.start()
+    defer { store.stop() }
+    try await until { store.link == .connected }
+    let transport = try #require(fake.last)
+    await transport.setAnswer { type, _ in type.hasPrefix("draft.") ? .none : .ok(.object([:])) }
+    try await transport.push(stateLine("mine"))
+    try await until { await transport.count("draft.attach") == 1 }
+    box.edit("")
+    let clearing = Task { await box.commit() }
+    try await until { await transport.count("draft.save") == 1 }
+    try await until { await onDisk(root).texts.map(\.text) == [""] }
+    #expect(store.link == .connected, "nothing else wrote it")
+    await transport.reset()
+    _ = await clearing.value
+}
+
+/// Text that waits behind an upload stays in the file after a reconnect: the app can quit before its turn.
+@Test @MainActor func textBehindAnUploadStaysOnTheDevice() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .known(7, host: "mine"), checkout: .source).target
+    let fake = daemon()
+    let store = store(fake, root, patientLiveness)
+    store.attach(UnsentImage(id: "i1", draft: "new", target: target, mimeType: "image/png", at: 1), data: Data([7])) {
+        _ in
+    }
+    _ = try? await store.saveDraft(key: "new", target: target, text: "typed offline", at: 2)
+    try await until { await onDisk(root).entries.count == 2 }
+    store.start()
+    try await until { store.link == .connected }
+    let transport = try #require(fake.last)
+    await transport.setAnswer { type, _ in type == "draft.attach" ? .none : .ok(.object([:])) }
+    try await transport.push(stateLine("mine"))
+    try await until { await transport.count("draft.attach") == 1 }
+    // Something else is written meanwhile.
+    store.detach(image: "another", from: "box") { _ in }
+    try await until { await onDisk(root).entries.count == 3 }
+    #expect(await onDisk(root).texts.map(\.text) == ["typed offline"])
+    // As after a kill: nothing more is written.
+    let back = daemon()
+    let next = PitonKitTests.store(back, root)
+    next.start()
+    defer { next.stop() }
+    try await until { next.link == .connected && next.unsentWork.entries.count >= 2 }
+    try await back.last?.push(stateLine("mine"))
+    try await until { await back.last?.count("draft.save") == 1 && next.unsentWork.isEmpty }
+    store.stop()
+}
+
+/// The rows of "Client storage" in docs/design.md: what becomes of a box's text when its save isn't taken.
+enum UntakenSave: CaseIterable {
+    case notConnected, hostUnknown, anotherHost, refused, sessionsRefused
+
+    var target: DraftTarget {
+        switch self {
+        case .notConnected, .hostUnknown, .anotherHost, .refused:
+            NewSession(project: .known(7, host: "mine"), checkout: .source).target
+        case .sessionsRefused: .session(1)
+        }
+    }
+
+    /// The host that says who it is, if one does.
+    var host: String? {
+        switch self {
+        case .notConnected, .hostUnknown: nil
+        case .anotherHost: "another"
+        case .refused, .sessionsRefused: "mine"
+        }
+    }
+
+    var kept: Bool {
+        switch self {
+        case .notConnected, .hostUnknown, .anotherHost: true
+        case .refused, .sessionsRefused: false
+        }
+    }
+
+    /// Whether the box says why.
+    var says: Bool {
+        switch self {
+        case .notConnected, .hostUnknown: false
+        case .anotherHost, .refused, .sessionsRefused: true
+        }
+    }
+}
+
+/// In each row, over a restart of the app: kept text is there and reaches its host, and cleared text doesn't come back.
+@Test(arguments: UntakenSave.allCases, [false, true])
+@MainActor func whatIsntTakenIsKeptUntilItIsCleared(_ row: UntakenSave, cleared: Bool) async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fake = daemon(refusing: ["draft.save"])
+    let store = store(fake, root)
+    switch row {
+    case .notConnected: break
+    case .hostUnknown, .anotherHost, .refused, .sessionsRefused:
+        store.start()
+        try await until { store.link == .connected }
+    }
+    if let host = row.host {
+        try await fake.last?.push(stateLine(host))
+        try await until { store.daemon?.hostID == host }
+    }
+    let box = PromptDraft(store: store, target: row.target, key: "box")
+    box.edit("typed")
+    _ = await box.commit()
+    #expect((box.refusal != nil) == row.says)
+    if cleared {
+        box.edit("")
+        _ = await box.commit()
+    }
+    // As the app leaves the foreground, or quits.
+    await store.flushUnsent()
+    store.stop()
+    #expect(await onDisk(root).texts.contains { $0.text == "typed" } == (row.kept && !cleared))
+
+    let back = daemon()
+    let next = PitonKitTests.store(back, root)
+    next.start()
+    defer { next.stop() }
+    try await until { next.link == .connected }
+    try await back.last?.push(stateLine("mine"))
+    try await until { next.daemon?.hostID == "mine" && next.unsentWork.isEmpty }
+    let sent = await back.last?.received.filter { $0.type == "draft.save" }.map { $0.json["text"] } ?? []
+    #expect(sent.contains(MessageText("typed").json) == (row.kept && !cleared))
+}
+
+/// What the user clears doesn't come back: not where it was kept for its own host either.
+@Test @MainActor func aClearedTextKeptForItsHostIsGone() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .known(7, host: "mine"), checkout: .source).target
+    let fake = daemon()
+    let store = store(fake, root)
+    store.start()
+    try await until { store.link == .connected }
+    try await fake.last?.push(stateLine("another"))
+    try await until { store.daemon?.hostID == "another" }
+    let box = PromptDraft(store: store, target: target, key: "new")
+    box.edit("a secret")
+    guard case .refused = await box.commit() else {
+        Issue.record("it isn't refused")
+        return
+    }
+    box.edit("")
+    #expect(await box.commit() == .lost)
+    #expect(box.refusal == nil)
+    store.stop()
+    try await until { await onDisk(root).texts.map(\.text) == [""] }
+
+    let back = daemon()
+    let home = PitonKitTests.store(back, root)
+    home.start()
+    defer { home.stop() }
+    try await until { home.link == .connected && home.unsentWork.texts.count == 1 }
+    try await back.last?.push(stateLine("mine"))
+    try await until { home.unsentWork.isEmpty }
+    #expect(await back.last?.received.filter { $0.type == "draft.save" }.map { $0.json["text"] } == [.array([])])
+}
+
+/// What an app from before kept by a folder, and the host refuses, is only here: it stays with its image, also over a
+/// relaunch, and is tried again.
+@Test @MainActor func aRefusedEntryKeptByItsFolderStays() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = NewSession(project: .path("/gone/app"), checkout: .source).target
+    let writer = UnsentWriter(.directory(root), endpoint: endpoint)
+    try await writer.storeImage("i1", data: Data([7]))
+    await writer.write(
+        UnsentWork(entries: [
+            .attach(UnsentImage(id: "i1", draft: "old", target: target, mimeType: "image/png", at: 1)),
+            .text(UnsavedDraft(key: "old", target: target, text: "typed before", at: 2)),
+        ]), version: 1)
+    for _ in 0..<2 {
+        let fake = daemon(refusing: ["draft.attach", "draft.save"])
+        let store = store(fake, root)
+        store.start()
+        try await until { await fake.last?.count("draft.attach") == 1 }
+        store.send(1, text: "the rest goes on")
+        try await until { store.outbox.isEmpty && store.unsentWork.entries.count == 2 }
+        #expect(
+            await fake.last?.types().filter { $0.hasPrefix("draft.") } == ["draft.attach", "draft.save"],
+            "each once a connection")
+        store.stop()
+        // Without the message, which was sent.
+        try await until { await onDisk(root).messages.isEmpty }
+        #expect(await onDisk(root).entries.count == 2)
+        #expect(await UnsentWriter(.directory(root), endpoint: endpoint).image("i1") == Data([7]))
+    }
+    // An image whose data is gone goes for good, and holds nothing back. The host can place the text now.
+    try FileManager.default.removeItem(
+        at: #require(UnsentStorage.directory(root).folder(for: endpoint)).appending(path: "images/i1"))
+    let fake = daemon()
+    let store = store(fake, root)
+    store.start()
+    defer { store.stop() }
+    try await until { await fake.last?.count("draft.save") == 1 && store.unsentWork.isEmpty }
+    #expect(await fake.last?.count("draft.attach") == 0)
 }

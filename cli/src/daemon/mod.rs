@@ -79,7 +79,7 @@ pub use self::{
     conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     depots::folder as depot_folder,
-    drafts::TargetRequest as DraftTargetRequest,
+    drafts::{SentDraft, TargetRequest as DraftTargetRequest},
     failed_starts::RetryRefusal,
     merge_queue::MergeTurn,
     messages::Sent as MessageSent,

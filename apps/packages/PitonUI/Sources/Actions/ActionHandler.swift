@@ -870,14 +870,13 @@ public final class ActionHandler {
         }
     }
 
-    /// The project of what's on screen, by its folder, as the picker that starts on it lists them: a session's, a chat's, or
-    /// a new session's.
-    var shownProject: String? {
+    /// The project of what's on screen: a session's, a chat's, or a new session's.
+    var shownProject: ProjectRef? {
         switch selected {
-        case .session: selectedSession?.project?.path
-        case .chat: selectedChat?.scope.project?.path
-        case .past(let past): past.project?.path
-        case .newSession(let prompt): prompt.session.project
+        case .session: selectedSession?.project
+        case .chat: selectedChat?.scope.project
+        case .past(let past): past.project
+        case .newSession(let prompt): store.project(prompt.session.project)
         case nil: nil
         }
     }
@@ -965,7 +964,7 @@ public final class ActionHandler {
         case .chat(let chat): .chat(chat)
         case .session(let key): .session(key)
         case .past(let past): past.project.map(Store.ChatFocus.project) ?? .nothing
-        case .newSession(let prompt): store.project(at: prompt.session.project).map(Store.ChatFocus.project) ?? .nothing
+        case .newSession(let prompt): store.project(prompt.session.project).map(Store.ChatFocus.project) ?? .nothing
         case nil: .nothing
         }
     }
@@ -1150,14 +1149,14 @@ public final class ActionHandler {
         if !Self.keepsPromptExpanded(action) { closeExpandedPrompt() }
         switch action {
         case .startSession:
-            picking = PickerStart(goal: .defaults, start: .projects(selected: shownProject))
+            picking = PickerStart(goal: .defaults, start: .projects(selected: shownProject?.path))
         case .startSessionFromTracker:
-            picking = PickerStart(goal: .tracker, start: .projects(selected: shownProject))
+            picking = PickerStart(goal: .tracker, start: .projects(selected: shownProject?.path))
         case .startSessionInCurrentProject:
-            guard let project = shownProject else { return }
+            guard let project = shownProject?.path else { return }
             picking = PickerStart(goal: .defaults, start: .currentProject(project))
         case .startSessionFromTrackerInCurrentProject:
-            guard let project = shownProject else { return }
+            guard let project = shownProject?.path else { return }
             picking = PickerStart(goal: .tracker, start: .currentProject(project))
         case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,

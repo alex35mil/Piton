@@ -41,7 +41,7 @@ struct NewSessionView: View {
     }
 
     /// The prompt keeps its draft key so the sidebar's draft and this view stay one.
-    private var project: String { prompt.session.project }
+    private var project: DraftProject { prompt.session.project }
 
     var body: some View {
         // The layout a session keeps until it's live (`SessionStateView`): its project, checkout, and item centered with
@@ -50,7 +50,7 @@ struct NewSessionView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: theme.space.m) {
                 SessionHeader(
-                    project: store.projectName(at: project), checkout: checkoutLabel, runtime: prompt.session.runtime,
+                    project: store.projectName(project), checkout: checkoutLabel, runtime: prompt.session.runtime,
                     item: prompt.session.item
                 )
                 if busy {
@@ -87,7 +87,7 @@ struct NewSessionView: View {
         }
         .promptArea()
         .task {
-            guard let project = store.project(at: project) else { return }
+            guard let project = store.project(project) else { return }
             workers = (try? await store.projectWorkers(project.id)) ?? []
         }
         // Sent as it opens (a tracker item's Start): the same submit the user would make, so a failure leaves the text
@@ -154,7 +154,7 @@ struct NewSessionView: View {
     private var settings: PromptSettings {
         PromptSettings(
             model: ModelSetting(
-                source: .draft(listTarget), project: store.project(at: project)?.id, choice: prompt.session.choice,
+                source: .draft(listTarget), project: store.project(project)?.id, choice: prompt.session.choice,
                 choose: { change(\.choice, to: $0.choice) }),
             place: SessionPlaceSetting(
                 checkout: Binding(get: { prompt.session.checkout }, set: { change(\.checkout, to: $0) }),
@@ -209,6 +209,10 @@ struct NewSessionView: View {
 
     /// The project's trust question, over everything; trusted (or declined), the session is created.
     private func ask(_ needed: TrustNeeded, expected: DraftTarget) {
+        guard let workspace = store.project(project)?.path else {
+            error = needed.refusal
+            return
+        }
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }
@@ -216,7 +220,7 @@ struct NewSessionView: View {
                 busy = true
                 defer { busy = false }
                 do {
-                    try await store.decideTrust(workspace: project, needed, decision)
+                    try await store.decideTrust(workspace: workspace, needed, decision)
                 } catch {
                     self.error = String(describing: error)
                     return

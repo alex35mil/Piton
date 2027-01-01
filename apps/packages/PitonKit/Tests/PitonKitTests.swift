@@ -660,7 +660,7 @@ private let decoder = JSONDecoder()
                 "key": .string("d1"), "text": MessageText("later").json, "updated_at": .integer(9),
                 "project": ProjectRef.at("/p/new").json,
                 "target": .object([
-                    "kind": .string("new_session"), "project": .string("/p/new"),
+                    "kind": .string("new_session"), "project": DraftProject.at("/p/new").json,
                     "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
                     "gates": Gates.defaults.json,
                 ]),
@@ -849,7 +849,7 @@ private let decoder = JSONDecoder()
             "key": .string(key), "text": MessageText("later").json, "updated_at": .integer(at),
             "project": ProjectRef.at("/p/new").json,
             "target": .object([
-                "kind": .string("new_session"), "project": .string("/p/new"),
+                "kind": .string("new_session"), "project": DraftProject.at("/p/new").json,
                 "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
                 "gates": Gates.defaults.json,
             ]),
@@ -1058,7 +1058,7 @@ private let decoder = JSONDecoder()
     #expect(
         list.drafts[0].target
             == NewSession(
-                project: "/Users/me/Projects/app", checkout: .newWorker, runtime: .sandbox,
+                project: .known(1, host: "0123456789abcdef0123456789abcdef"), checkout: .newWorker, runtime: .sandbox,
                 item: SessionItem(id: "github:me/app#12", reference: "#12", title: "Fix login")
             ).target)
     // A draft's images are listed with it.
@@ -1233,7 +1233,7 @@ private let decoder = JSONDecoder()
     #expect(Request.draftDetach(key: "d1", image: "i1").json(id: "a")["image"]?.string == "i1")
     #expect(Request.draftImage(key: "d1", image: "i1").json(id: "a")["type"]?.string == "draft.image")
     let target = NewSession(
-        project: "/p/app", checkout: .worker("fix"), runtime: .host,
+        project: .at("/p/app"), checkout: .worker("fix"), runtime: .host,
         item: SessionItem(id: "github:o/r#1", reference: "#1", title: "T")
     ).target
     let save = Request.draftSave(key: "d1", target: target, text: "go", at: 5).json(id: "s")
@@ -1261,14 +1261,14 @@ private let decoder = JSONDecoder()
     #expect(update["reviewers"]?[0]?["model"]?["id"]?.string == "review")
     #expect(update["reviewers"]?[0]?["thinking"]?.string == "high")
     // A chosen model and level travel with the target, and back.
-    var chosen = NewSession(project: "/p/app")
+    var chosen = NewSession(project: .at("/p/app"))
     chosen.choice = ModelChoice(model: .exact(ModelRef(provider: "faux", id: "faux-2")), thinking: .low)
     let choice = Request.draftRetarget(key: "d1", target: chosen.target).json(id: "r")["target"]?["choice"]
     #expect(choice?["model"]?["id"]?.string == "faux-2")
     #expect(choice?["thinking"]?.string == "low")
     #expect(
         try JSON.object([
-            "kind": .string("new_session"), "project": .string("/p/app"),
+            "kind": .string("new_session"), "project": DraftProject.at("/p/app").json,
             "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
             "choice": choice ?? .null, "gates": Gates.defaults.json,
         ]).decode(DraftTarget.self) == chosen.target)
@@ -1314,7 +1314,7 @@ private let decoder = JSONDecoder()
     #expect(create["expected"] == chosen.target.json)
     #expect(Request.projectOpen(project: "/p").json(id: "o")["type"]?.string == "project.open")
     #expect(
-        Request.draftRetarget(key: "d1", target: NewSession(project: "/p").target).json(id: "r")["target"]?[
+        Request.draftRetarget(key: "d1", target: NewSession(project: .at("/p/app")).target).json(id: "r")["target"]?[
             "checkout"] == .object(["kind": .string("new_worker")]))
     let retry = Request.sessionRetry(3, approve: "abc").json(id: "r")
     #expect(retry["type"]?.string == "session.retry")

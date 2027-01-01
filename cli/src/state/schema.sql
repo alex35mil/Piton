@@ -50,14 +50,15 @@ CREATE TABLE project_folders (
     repository TEXT,                                         -- which one it is (`project::repository::RepositoryId`): a source's, once Piton looked, and that of a clone it made
     mark TEXT,                                               -- the newest `HEAD` log entry of a source when Piton last looked, hashed: tells it from what's copied into it, and once it's moved
     first_commits TEXT,                                      -- those a source's history begins with, separated by spaces: tells another project's repository from another clone of this one
-    state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
+    state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted', 'unplaced')), -- unplaced: only a path an earlier app kept, for unsent text nobody can tell the project of; no repository gets the row
     created_at INTEGER NOT NULL,
     deleted_at INTEGER,
     UNIQUE (id, project),
     CHECK ((project IS NULL) = (kind = 'assistant')),
     CHECK (kind = 'clone' OR (item IS NULL AND base IS NULL)),
     CHECK (state <> 'planned' OR path IS NULL),
-    CHECK (state NOT IN ('present', 'deleting') OR path IS NOT NULL),
+    CHECK (state <> 'unplaced' OR (kind = 'source' AND repository IS NULL)),
+    CHECK (state NOT IN ('present', 'deleting', 'unplaced') OR path IS NOT NULL),
     CHECK ((state = 'deleted') = (deleted_at IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX folder_paths ON project_folders (machine, path) WHERE state IN ('present', 'deleting');
@@ -435,11 +436,11 @@ CREATE INDEX conversations_session ON conversations (session);
 CREATE TABLE drafts (
     key TEXT PRIMARY KEY,
     text TEXT NOT NULL,                                      -- its parts: JSON `session::message_text::MessageText`
-    target TEXT NOT NULL,                                    -- a JSON sum type
+    target TEXT NOT NULL,                                    -- JSON `session::DraftTarget`: a new session's has its project's number
     session INTEGER UNIQUE REFERENCES sessions (id),
     updated_at INTEGER NOT NULL,
     images TEXT NOT NULL DEFAULT '[]'                        -- their listing (JSON, in order); the files are in the state folder's `attachments/`
-);
+) STRICT;
 
 -- Work relations (`relations.rs`, `crate::relations`): tracker items with their last-known Status (JSON `Kept`).
 CREATE TABLE tracker_items (id TEXT PRIMARY KEY, reference TEXT, title TEXT NOT NULL, url TEXT, status TEXT);

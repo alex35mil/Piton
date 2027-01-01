@@ -25,7 +25,10 @@ private final class Host {
             let transport = FakeTransport()
             await transport.setAnswer { type, json in
                 guard type == "sessions.subscribe" else { return answer(type, json) }
-                Task { await transport.push(first.json) }
+                Task {
+                    await transport.push(first.json)
+                    if let state = try? stateLine("h") { await transport.push(state) }
+                }
                 return ok([:])
             }
             return transport
@@ -34,7 +37,7 @@ private final class Host {
             endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "test", device: .iphone,
             connector: connector.connector(fastLiveness), unsent: .memory)
         store.start()
-        try await until { store.entry(1)?.title == "first" }
+        try await until { store.entry(1)?.title == "first" && store.daemon?.hostID == "h" }
         self.store = store
         self.connector = connector
     }
@@ -277,7 +280,7 @@ private final class Counter: @unchecked Sendable {
 
 /// A new session's box: its text and choices, then the session made from it.
 @Test @MainActor func aNewSessionsDraftNeverGoesBack() async throws {
-    let old = NewSession(project: "/p/app", checkout: .source, runtime: .host)
+    let old = NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host)
     var new = old
     new.runtime = .sandbox
     let (before, after) = (Fields(old.target.json), Fields(new.target.json))
@@ -302,9 +305,25 @@ private final class Counter: @unchecked Sendable {
     #expect(host.store.drafts.isEmpty, "sent: a list from before doesn't offer it again")
 }
 
+/// A project that's only listed for a draft: emptied in its open box, the box still says which project it's for.
+@Test @MainActor func anEmptiedDraftsBoxKeepsItsProject() async throws {
+    let only = NewSession(project: .known(9, host: "h"), checkout: .source, runtime: .host)
+    let host = try await Host(revision: 1) { type, _ in
+        type == "draft.save" ? ok(["gone": ["draft": "new"], "revision": 3]) : ok([:])
+    }
+    guard case .object(var listed) = draft("a", key: "new", for: Fields(only.target.json)).json else { return }
+    listed["project"] = .object(["id": .integer(9), "name": .string("site"), "path": .string("/p/site")])
+    try await host.push(drafts: [Fields(.object(listed))], revision: 2)
+    let box = PromptDraft(store: host.store, target: only.target, key: "new", existing: "a")
+    box.edit("")
+    #expect(await box.commit() == .saved)
+    #expect(host.store.drafts.isEmpty)
+    #expect(host.store.project(only.project)?.path == "/p/site" && host.store.projectName(only.project) == "site")
+}
+
 /// The list can have what came after its count: a session made from the draft keeps it.
 @Test @MainActor func aSubmittedDraftIsTheSessionsThoughItsAnswerIsNewerThanTheCount() async throws {
-    let new = Fields(NewSession(project: "/p/app", checkout: .source, runtime: .host).target.json)
+    let new = Fields(NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host).target.json)
     let host = try await Host(revision: 1) { type, _ in
         type == "draft.save" ? ok(["draft": draft("ab", key: "new", for: new), "revision": 2]) : ok([:])
     }

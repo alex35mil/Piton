@@ -46,7 +46,7 @@ pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Sta
         }
     };
     let target = || DraftTargetRequest::NewSession {
-        project: workspace.clone(),
+        project: crate::session::DraftProject::at(&workspace),
         checkout: checkout.clone(),
         runtime,
         item: None,

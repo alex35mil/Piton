@@ -393,7 +393,8 @@ await runCases({
         await refused(c, "draft.retarget", { draft: "kept", target: { ...kept, runtime: "sandbox" } });
         await refused(c, "session.create", { target: kept, text: "at once" });
         const late = await c.req("draft.save", { draft: "late", target: kept, text: "typed offline", at: 2 });
-        assert.equal(late.draft.target.project, path);
+        assert.deepEqual(late.draft.target, kept);
+        assert.equal(late.draft.project.path, path);
         await c.reqRaw("session.retry", { session: failed });
         await until(async () => replaced.test((await entry(c, failed)).message ?? ""), "the retry doesn't say why");
         assert.ok((await entry(c, failed)).draft, "its prompt is kept");
@@ -466,7 +467,7 @@ await runCases({
         assert.equal(project.path, ctx.source);
         await stopped(c, written);
         const target = { kind: "new_session", project: written, checkout: { kind: "source" }, runtime: "host" };
-        assert.equal((await c.req("draft.save", { draft: "a", target, text: "x", at: 1 })).draft.target.project, ctx.source);
+        assert.equal((await c.req("draft.save", { draft: "a", target, text: "x", at: 1 })).draft.project.path, ctx.source);
         // A folder inside a checkout, for what takes one.
         const inside = join(written, "sub/folder");
         mkdirSync(inside, { recursive: true });

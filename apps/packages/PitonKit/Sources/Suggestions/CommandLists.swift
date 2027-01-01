@@ -8,7 +8,7 @@ final class CommandLists {
     private enum Place: Hashable {
         case session(SessionKey)
         case chat(ChatID)
-        case newSession(project: String, checkout: CheckoutChoice, runtime: SessionRuntime)
+        case newSession(project: DraftProject, checkout: CheckoutChoice, runtime: SessionRuntime)
 
         init(_ place: PromptPlace) {
             switch place {
