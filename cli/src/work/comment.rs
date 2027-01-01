@@ -32,10 +32,11 @@ pub struct Comment {
 
 impl CommentAuthor {
     /// Whose the comment is once it was changed like that. The user may change their own and an agent's. An agent may
-    /// change only an agent's, whosever words it brings, so it never replaces what the user said. A person's is the
-    /// tracker's. An agent's comment that has only the user's words afterwards is the user's.
+    /// change only an agent's, whosever words it brings, so it never replaces what the user said. A person's changes only
+    /// on the tracker, where any can. An agent's comment that has only the user's words afterwards is the user's.
     pub fn after(&self, revision: Revision) -> Result<CommentAuthor, ItemRefusal> {
         match (self, revision) {
+            (_, Revision::Tracker) => Ok(self.clone()),
             (
                 CommentAuthor::Person { name },
                 Revision::UserEdit | Revision::UserRewrite | Revision::Agent(_) | Revision::Relayed,
@@ -74,6 +75,9 @@ mod tests {
         assert_eq!(agent("a/one").after(Revision::Relayed), Ok(CommentAuthor::User));
 
         let ann = CommentAuthor::Person { name: "ann".into() };
+        for author in [user, agent("a/one"), ann.clone()] {
+            assert_eq!(author.after(Revision::Tracker), Ok(author));
+        }
         for revision in [Revision::UserEdit, Revision::UserRewrite, Revision::Relayed, by_agent()] {
             assert_eq!(
                 ann.after(revision),

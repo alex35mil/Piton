@@ -14,7 +14,9 @@ every new file.
   reader of an address where it decides which agreed server gets a project's text; `daemon/agreements.rs` asks and records,
   `state/agreements.rs` the table, `agent/agreement_question.rs` the question, `commands/agreements.rs` the command; connecting a
   tracker asks the same way, and is `tracker/connection.rs`'s: the place, what's exchanged, and whether a connection may be used now,
-  with `daemon/tracker_connections.rs`, `state/trackers.rs` (connections and the issues known through them), and `commands/tracker.rs`), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
+  with `daemon/tracker_connections.rs`, `state/trackers.rs` (connections and the issues known through them), and `commands/tracker.rs`),
+  `sync` (what happens when an item and its issue on a tracker differ: the rules for each kind of field, and what's saved before it's sent, sealed until
+  it's checked; it reads and sends nothing, and `state/trackers/copies.rs` keeps what it needs), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
   them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for; `state/items.rs`,

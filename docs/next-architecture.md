@@ -160,7 +160,7 @@ The tracker's Status is worked out from these, as it is today:
 A Status changed on the tracker comes in by today's rule:
 
 - **Done or Canceled** finishes the item. Its attempt ends as kept or dropped, and its agent is told. Nothing is deleted.
-- **Any other move of an item Piton is working on** stays there, and is shown, until Piton's next stage change. Piton doesn't invent or undo work for it, and doesn't move it back.
+- **Any other move of an item Piton is working on** stays there, and is shown, until the Status Piton works out changes. A stage that leaves it the same, such as Planning that becomes Implementing, doesn't count. Piton doesn't invent or undo work for it, and doesn't move it back.
 - **A move of an item Piton isn't working on** moves the item. In Progress and In Review make it In Progress, with no attempt.
 - **Reopening** opens the item again.
 - **A Status that no state is set up for** is shown and changes nothing.
@@ -243,7 +243,7 @@ So Piton compares an item with the tracker when it's opened, and everything once
 For each field, Piton remembers the value both sides last agreed on, as a pair: its own, and what the tracker returned for it. The pair matters because Linear rewrites Markdown: comparing against its own version keeps that from looking like an edit.
 
 - **An automation isn't a person.** GitHub's Project automation changes a Status right after Piton does: when an issue was canceled and closed, its bot set Done one second later. The issue's events name who did it. So a minute after each Status write, Piton looks once whether it held, whichever board is open. When a bot changed it, Piton writes it once more, and then leaves it as it is. Its own state doesn't follow the bot, and what counts as agreed is the Status Piton sent, since the bot can be faster than Piton's next read. A person's change stands, however soon. Where the tracker doesn't say who it was, a change within that minute asks.
-- **A late answer isn't a change.** In the minute after a write, a read that still shows the value from before it is ignored.
+- **A late answer isn't a change.** In the minute after a write, a read that still shows the value from before it is ignored, unless the tracker says that it was changed after the write.
 - **Only one side changed:** that value goes to the other side.
 - **Both changed state, Priority, the parent, or a label of a group that allows one:** the newer change wins, by the time that field was changed. Piton keeps its own time for each field, and GitHub's board gives one for each value. Where the tracker gives none, the item asks instead of guessing. On Linear that was a new issue, whose history was still empty after four minutes. #1070 has to check which other fields have one.
 - **Other labels, and blockers:** each one added or removed is its own change.
@@ -271,7 +271,7 @@ The rule was simulated on 20,000 random cases, and both sides ended equal with n
 ### When things go wrong
 
 - **No connection:** changes wait and are tried again, less often each time. Several edits go out as one. The item shows what hasn't been sent.
-- **A crash after a write, before it's recorded:** what a write sends is saved before it's sent. The next check finishes that write first, the look at the edit history included, and nothing is sent twice.
+- **A crash after a write, before it's recorded:** what a write sends is saved before it's sent. The next check finishes that write first, the look at the edit history included, and nothing is sent twice. When nobody can tell whether it arrived, and someone changed the same field since, it asks.
 - **A crash or a lost answer while creating something:** each creation carries Piton's own ID, as a hidden comment on GitHub and as the real ID on Linear. That goes for issues, comments, and published plans. Piton looks through everything created since, and compares what it finds with what it had sent, so edits made meanwhile on either side follow the rules above. On Linear, which rewrites Markdown, a different text counts as untouched only when that issue's, comment's, or document's own change time is exactly its creation time. Otherwise it's a possible edit. A Status or Priority that a new issue doesn't get by itself counts as someone's change, and Piton asks before it changes it. If it finds nothing, it asks the user, and never creates it a second time by itself.
 - **Someone edits in the moment between Piton's read and its write:** neither tracker can refuse a write based on old data. On GitHub, Piton then finds the overwritten text in the edit history and merges it.
 - **The same on Linear** isn't dependable. Its history of a text merged edits that were up to five seconds apart into one, at least for the same user. So Piton waits while someone else changed the issue in the last minute, reads right before it writes, and checks the history after. An edit saved in that last moment can still be overwritten.

@@ -279,24 +279,53 @@ CREATE TABLE trackers (
 ) STRICT;
 CREATE UNIQUE INDEX one_tracker ON trackers (project) WHERE disconnected_at IS NULL;
 
--- An issue on a tracker, or a Linear Project: an item's other copy, or one Piton only knows about.
+-- An issue on a tracker, or a Linear Project: an item's other copy, or one Piton only knows about. What's from `token` on is
+-- an item's copy's (`trackers/copies.rs`, `crate::sync`). What still has to be sent isn't marked: it follows from `agreed`, the
+-- item, and `sending`.
 CREATE TABLE remote_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tracker INTEGER NOT NULL,
     project INTEGER NOT NULL,
     item INTEGER,                                            -- NULL: only known about
-    remote_id TEXT NOT NULL REFERENCES tracker_items (id),   -- its title and reference
+    remote_id TEXT REFERENCES tracker_items (id),            -- its title and reference; NULL until its creation is confirmed
     finished INTEGER NOT NULL CHECK (finished IN (0, 1)),    -- Done or Canceled, or closed there with no Status that says so
     read_at INTEGER NOT NULL,
     gone_at INTEGER,                                         -- deleted there, or no longer readable
     retired TEXT CHECK (retired IN ('replaced', 'disconnected')), -- by another copy of the item, or with its tracker, which brings it back
+    token TEXT UNIQUE,                                       -- Piton's own ID for it, sent with its creation; NULL: Piton didn't create it
+    creation TEXT CHECK (creation IN ('sending', 'unsure')), -- asked for and not confirmed; an unsure one wasn't found, and is never repeated by itself
+    sending TEXT,                                            -- the creation or write that was saved before it was sent: JSON `sync::Creation` or `sync::Write`
+    agreed TEXT NOT NULL DEFAULT '{}',                       -- each field's value both sides last had, as a pair: JSON `sync::Agreed`
+    edited TEXT NOT NULL DEFAULT '{}',                       -- when each field was last changed in Piton: JSON `sync::Edited`
+    status_written_at INTEGER,                               -- Piton's last Status write, until it's clear whether it held
+    status_repeated INTEGER NOT NULL DEFAULT 0 CHECK (status_repeated IN (0, 1)), -- it was written once more; after that it's left alone
     UNIQUE (tracker, remote_id),
+    UNIQUE (id, project),
+    CHECK (remote_id IS NOT NULL OR item IS NOT NULL),
+    CHECK ((remote_id IS NULL) = (creation IS NOT NULL)),
+    CHECK (creation IS NULL OR (token IS NOT NULL AND sending IS NOT NULL)),
+    CHECK (sending IS NULL OR item IS NOT NULL),
+    CHECK (status_repeated = 0 OR status_written_at IS NOT NULL),
     FOREIGN KEY (tracker, project) REFERENCES trackers (id, project),
     FOREIGN KEY (item, project) REFERENCES items (id, project)
 ) STRICT;
 CREATE UNIQUE INDEX one_copy ON remote_items (item) WHERE item IS NOT NULL AND retired IS NULL;
 CREATE UNIQUE INDEX one_owner ON remote_items (remote_id) WHERE item IS NOT NULL; -- an issue is one item, also when projects share a place, and while a tracker is disconnected
 CREATE INDEX remote_items_issue ON remote_items (remote_id);
+CREATE INDEX remote_items_item ON remote_items (item) WHERE item IS NOT NULL;
+
+-- A change on both sides that Piton won't settle by itself (`trackers/copies.rs`, `sync::Question`). Each version is JSON.
+CREATE TABLE sync_conflicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    remote_item INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    field TEXT NOT NULL CHECK (field IN ('title', 'text', 'status', 'priority')),
+    versions TEXT NOT NULL,                                  -- what both last had, Piton's, and the tracker's: JSON `sync::Versions`
+    found_at INTEGER NOT NULL,
+    settled_at INTEGER,                                      -- the user answered
+    FOREIGN KEY (remote_item, project) REFERENCES remote_items (id, project)
+) STRICT;
+CREATE UNIQUE INDEX one_open_conflict ON sync_conflicts (remote_item, field) WHERE settled_at IS NULL;
 
 -- The user's trust decisions, per source checkout: the answer, the grants it was given for (JSON), and when (RFC 3339).
 CREATE TABLE trust (

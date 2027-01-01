@@ -1098,8 +1098,8 @@ the tracker.
 Linear itself: In Progress; In Review while the pull request of Ready work is open; Done once it shipped; Canceled. It uses the
 token your tracker's MCP server authorizes with, which needs to be allowed to change items (on GitHub, Projects). Work you
 haven't started keeps the Status you give it. When you set Done or Canceled on the tracker, the work is finished in Piton too;
-any other move stays until the work's next step. A Status that couldn't be written shows as a warning in the Work widget, with
-why, and Piton tries again.
+any other move stays until Piton has another Status to write, such as In Review when the pull request opens. A Status that
+couldn't be written shows as a warning in the Work widget, with why, and Piton tries again.
 
 ### Models
 

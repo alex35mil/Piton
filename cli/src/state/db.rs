@@ -326,12 +326,17 @@ fn backup_path(path: &Path, version: i64) -> PathBuf {
 
 /// 128 random bits, hex.
 fn new_host_id(path: &Path) -> Result<String, StateError> {
+    Ok(random_bytes(path)?.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Random bytes for an ID nobody else has, kept in the database at `path`.
+pub(super) fn random_bytes(path: &Path) -> Result<[u8; 16], StateError> {
     use std::io::Read;
     let mut bytes = [0u8; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut random| random.read_exact(&mut bytes))
         .map_err(|source| io(path, source))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(bytes)
 }
 
 #[cfg(test)]

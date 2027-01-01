@@ -31,6 +31,8 @@ pub enum Revision {
     Agent(WrittenWith),
     /// An agent passed on the user's words, unchanged and in full.
     Relayed,
+    /// Someone changed it on the tracker. Like the user's edit, it leaves the mark: nobody can tell how much is new.
+    Tracker,
 }
 
 /// A text, and what it was written with.
@@ -55,7 +57,7 @@ impl AuthoredText {
     /// through an edit today.
     pub fn revised(&self, text: String, revision: Revision) -> Self {
         let written_with = match revision {
-            Revision::UserEdit => self.written_with.clone(),
+            Revision::UserEdit | Revision::Tracker => self.written_with.clone(),
             Revision::UserRewrite | Revision::Relayed => None,
             Revision::Agent(with) => Some(with),
         };
@@ -86,6 +88,7 @@ mod tests {
         let mark = |revision| agents.revised("A better plan.".into(), revision).written_with;
         assert_eq!(agents.written_with, Some(with("a/one")));
         assert_eq!(mark(Revision::UserEdit), Some(with("a/one")));
+        assert_eq!(mark(Revision::Tracker), Some(with("a/one")));
         assert_eq!(mark(Revision::Agent(with("b/two"))), Some(with("b/two")));
         assert_eq!(mark(Revision::UserRewrite), None);
         assert_eq!(mark(Revision::Relayed), None);
