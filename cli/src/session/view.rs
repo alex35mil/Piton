@@ -5828,6 +5828,17 @@ mod tests {
                 "remotes": {"source": {"kind": "origin", "remotes": [remote("fetch"), remote("push")]}}
             }))
             .unwrap(),
+            asks: crate::agent::agreement_question::Asks::Allow,
+            project: "/p/app".into(),
+            reply: tokio::sync::oneshot::channel().0,
+        };
+        let place = crate::tracker::connection::TrackerPlace::github("acme/app");
+        let connection = crate::agent::agreement_question::Asked {
+            subject: crate::agreements::Subject::Connection(crate::tracker::connection::Proposal::for_tests(place)),
+            asks: crate::agent::agreement_question::Asks::Connect {
+                shown: "x".into(),
+                over: None,
+            },
             project: "/p/app".into(),
             reply: tokio::sync::oneshot::channel().0,
         };
@@ -5839,6 +5850,7 @@ mod tests {
             form,
             save,
             agreement.question(),
+            connection.question(),
         ];
         let shown: Vec<Shown> = questions
             .into_iter()

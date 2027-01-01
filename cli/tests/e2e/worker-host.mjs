@@ -101,6 +101,50 @@ await runTests({
         c.close();
     },
 
+    // What's shared, and where (`tracker-connection.mjs`), in a real sandbox at the source.
+    async "a sandboxed session can't connect the project, nor say what's shared"(ctx) {
+        const names = '{ backlog = "B", todo = "T", in_progress = "P", in_review = "R", done = "D", canceled = "C" }';
+        const tracker =
+            '[tracker]\nprovider = "github"\nmcp_server = "gh"\nrepository = { owner = "a", repo = "b" }\nproject = { owner = "a", owner_type = "org", number = 1 }\n' +
+            `fields.status = { field = "Status", values = ${names} }\nfields.priority = { scope = "project", field = "Priority", values = ["High"] }\n`;
+        const config = join(ctx.source, ".piton/config.toml");
+        writeFileSync(config, tracker);
+        writeFileSync(join(ctx.source, ".piton/mcp.json"), JSON.stringify({ mcpServers: { gh: { url: "https://x.example", headers: { Authorization: "Bearer ${SECRET}" } } } }));
+        await trust(ctx);
+        const status = async () => (await cli(ctx, ["tracker", "status", "--json"])).json;
+        const { id } = (await status()).tracker;
+        const answers = (shared) => `--bring-in everything --others backlog --new-items ${shared}`.split(" ");
+        assert.equal((await cli(ctx, ["tracker", "connect", "--id", id, ...answers("private")])).code, 0);
+        const before = await status();
+        assert.equal(before.state.state, "connected");
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { key, token, relay } = await piSession(c, ctx.source, "source", "sandbox");
+        const local = join(ctx.source, ".piton/config.local.toml");
+        const saved = readFileSync(local, "utf8");
+        const tried = join(ctx.source, "tried");
+        const attempts = [
+            `${piton} --config-home ${ctx.dir}/config tracker connect --id ${before.tracker.id} ${answers("shared").join(" ")}`,
+            `${piton} --config-home ${ctx.dir}/config tracker disconnect`,
+            `${piton} --config-home ${ctx.dir}/config config set sync.share_new_items true --local`,
+            `printf '[sync]\\nshare_new_items = true\\n' > ${local}`,
+            `printf 'x' >> ${config}`,
+            `sqlite3 ${ctx.dir}/state/piton.db "DELETE FROM trackers"`,
+        ].map((attempt) => `(${attempt}) >> ${tried} 2>&1; echo "exit $?" >> ${tried}`);
+        await c.req("session.send", { session: key, message_id: "attempts", text: `bash ${attempts.join("; ")}` });
+        for (let i = 0; i < 200 && !(existsSync(tried) && readFileSync(tried, "utf8").match(/^exit /gm)?.length === attempts.length); i++) await sleep(100);
+        const exits = readFileSync(tried, "utf8").match(/^exit .*/gm);
+        assert.equal(exits.length, attempts.length, "every attempt ran");
+        assert.ok(exits.every((exit) => exit !== "exit 0"), readFileSync(tried, "utf8"));
+        // The agent's own channel has no request for it either.
+        for (const type of ["tracker_connect", "tracker_disconnect", "tracker_status"]) {
+            const reply = await agentRequest(relay, token, { type, workspace: ctx.source, id: before.tracker.id, exchange: { comes_in: { what: "picked" }, share_new_items: true } });
+            assert.notEqual(reply?.type, "tracker", JSON.stringify(reply));
+        }
+        assert.deepEqual(await status(), before);
+        assert.equal(readFileSync(local, "utf8"), saved);
+        c.close();
+    },
+
     // Without a remote, an answer is for the repository's history. One that Git finds elsewhere is refused.
     async "an answer doesn't cover a remote outside Git's configuration"(ctx) {
         git(ctx.source, "remote", "remove", "origin");

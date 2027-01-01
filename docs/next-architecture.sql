@@ -386,7 +386,7 @@ CREATE TRIGGER item_labels_fixed BEFORE UPDATE ON item_labels
 BEGIN SELECT RAISE (ABORT, 'a label is added or removed, never changed into another'); END;
 
 -- ───────────── Trackers ─────────────
-CREATE TABLE trackers (            -- a project's connection to one tracker; a project that switches keeps the old row
+CREATE TABLE trackers (            -- a project's connection to one tracker; a project that switches keeps the old row. `seen`, `checked_at`: with #1151; the orders: with #1158
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id),
   provider TEXT NOT NULL CHECK (provider IN ('github', 'linear')),
@@ -395,15 +395,18 @@ CREATE TABLE trackers (            -- a project's connection to one tracker; a p
   agreed_order TEXT,                                     -- the open items' order both sides last had, as their remote_items; only while the project mirrors it
   sending_order TEXT,                                    -- the items a write is moving, until it's confirmed
   checked_at INTEGER,
+  yes TEXT,                                              -- everything the user's newest yes showed them, answers included (JSON): the connection is paused while their files say anything else
   connected_at INTEGER NOT NULL,
+  times INTEGER NOT NULL DEFAULT 1,                      -- how often it was connected: what was read in an earlier time is dropped
   disconnected_at INTEGER,
+  CHECK ((yes IS NULL) = (disconnected_at IS NOT NULL)),
   CHECK (sending_order IS NULL OR agreed_order IS NOT NULL),
-  UNIQUE (project, provider, place),                     -- connecting the same place again uses the row it had
+  UNIQUE (project, place),                               -- connecting the same place again uses the row it had
   UNIQUE (id, project)
 ) STRICT;
 CREATE UNIQUE INDEX one_tracker ON trackers (project) WHERE disconnected_at IS NULL;
 
-CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull request's own card on a GitHub Project: an item's other copy, or one Piton only knows about
+CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull request's own card on a GitHub Project: an item's other copy, or one Piton only knows about. With #1147: `item`, `remote_id` (until #1184 a reference to `tracker_items`, which has its title), `finished`, `read_at`, `gone_at`, `retired`. The rest comes with the sync Tasks that fill it in
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker INTEGER NOT NULL,
   project INTEGER NOT NULL,
@@ -429,8 +432,9 @@ CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull requ
   sending TEXT,                                          -- what a creation or a write is sending, kept until it's confirmed and checked
   edited TEXT NOT NULL DEFAULT '{}',                     -- when each field was last changed in Piton; decides which change is newer
   remote_changed_at TEXT,
+  read_at INTEGER NOT NULL,                              -- when it was last read: an older read changes nothing
   gone_at INTEGER,                                       -- deleted there, or no longer readable
-  retired_at INTEGER,                                    -- replaced by another copy, or its tracker was disconnected
+  retired TEXT CHECK (retired IN ('replaced', 'disconnected')),   -- by another copy, or with its tracker, which brings only these back
   push_after INTEGER,                                    -- when to send what differs; none: nothing to send
   push_failures INTEGER NOT NULL DEFAULT 0,
   push_error TEXT,
@@ -445,7 +449,7 @@ CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull requ
   CHECK (remote_id IS NULL OR creation IS NULL),
   CHECK (item IS NULL OR (parent IS NULL AND inbox IS NULL))
 ) STRICT;
-CREATE UNIQUE INDEX one_copy ON remote_items (item) WHERE item IS NOT NULL AND retired_at IS NULL;
+CREATE UNIQUE INDEX one_copy ON remote_items (item) WHERE item IS NOT NULL AND retired IS NULL;
 CREATE UNIQUE INDEX one_owner ON remote_items (remote_id) WHERE item IS NOT NULL;   -- an issue is one item, when projects share a place and while a tracker is disconnected too
 CREATE INDEX remote_items_push ON remote_items (push_after) WHERE push_after IS NOT NULL;
 CREATE INDEX remote_items_reference ON remote_items (reference);
@@ -504,7 +508,7 @@ CREATE TABLE blockers (            -- the item waits for another item, of any pr
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL REFERENCES items (id),
   by_item INTEGER REFERENCES items (id),
-  by_remote INTEGER REFERENCES remote_items (id),        -- until #1147, a table of its own (`known_issues`): the tracker item's ID, whether it's finished, and when that was read
+  by_remote INTEGER REFERENCES remote_items (id),        -- never an item's copy: that item blocks then
   waived_at INTEGER,                                     -- the user said to go on without waiting, until the blocker finishes
   CHECK ((by_item IS NULL) <> (by_remote IS NULL)),
   CHECK (by_item IS NULL OR by_item <> item),

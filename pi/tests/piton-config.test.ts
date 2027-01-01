@@ -47,7 +47,7 @@ function resolved(watch: string[]) {
         mcp_global: { ok: { servers: [] } },
         "tools.web_search": { ok: {} },
         "workflows.branches": { error: { message: "invalid /w/.piton/config.toml" } },
-        "workflows.tracker": { ok: null },
+        tracker: { ok: null },
         forge: { ok: null },
         development: { ok: {} },
         policies: { ok: [] },

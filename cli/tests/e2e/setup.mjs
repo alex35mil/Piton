@@ -53,7 +53,7 @@ const tests = {
             ["config.host.toml", "[projects]\nfolders = [\n", /config\.host\.toml/],
             ["config.host.toml", "[projects]\nfolders = 1\n", /folders/],
             ["config.client.toml", "[appearance]\ntext_font = { ipda = \"x\" }\n", /client/],
-            ["config.toml", "[workflows.tracker]\nprovider = \"github\"\n", /project/],
+            ["config.toml", "[tracker]\nprovider = \"github\"\n", /project/],
         ]) {
             const h = home();
             mkdirSync(h.config, { recursive: true });

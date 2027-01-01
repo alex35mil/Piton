@@ -496,8 +496,8 @@ mod tests {
             "read"
         );
         let absent = serde_json::json!({"state": "off", "reason": "absent"});
-        assert_eq!(json["workflows.tracker"]["ok"], absent);
-        assert_eq!(resolved.part("workflows.tracker").unwrap().unwrap(), absent);
+        assert_eq!(json["tracker"]["ok"], absent);
+        assert_eq!(resolved.part("tracker").unwrap().unwrap(), absent);
         // Unset everywhere: workflows are on, and agents take turns to merge.
         assert_eq!(
             json["workflows"]["ok"],

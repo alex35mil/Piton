@@ -187,7 +187,7 @@ impl Remotes {
     }
 
     /// Each address in a line, as the user is shown it.
-    pub(super) fn describe(&self) -> Vec<String> {
+    pub fn describe(&self) -> Vec<String> {
         let lines = |who: &str, remotes: &[Remote]| match remotes {
             [] => vec![format!("{who} has no remote")],
             remotes => remotes

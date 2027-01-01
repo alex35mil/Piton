@@ -79,7 +79,7 @@ export type ResolvedTimeLimit = { kind: "after"; seconds: number; text: string }
 
 /**
  * One part of the configuration: its merged value, or why its files can't be used.
- * Each consumer fails only on the parts it reads, so a broken `[workflows.tracker]` never stops permission checks.
+ * Each consumer fails only on the parts it reads, so a broken `[tracker]` never stops permission checks.
  */
 export type Section<T> = { ok: T } | { error: { message: string } }
 
@@ -96,7 +96,7 @@ const PARTS = [
     "mcp_global",
     "tools.web_search",
     "workflows.branches",
-    "workflows.tracker",
+    "tracker",
     "forge",
     "policies",
     "role_instructions",
@@ -126,7 +126,7 @@ export interface FileValue<T> {
 }
 
 /**
- * An integration role (`[workflows.tracker]` or `[forge]`) as the nearest table sets it: on, with its file and its configuration,
+ * An integration role (`[tracker]` or `[forge]`) as the nearest table sets it: on, with its file and its configuration,
  * validated by piton (keys as the file has them); or off, because no level has the table, or because the nearest one
  * says `provider = "none"`.
  */
@@ -169,8 +169,8 @@ export interface ResolvedSettings {
     mcp_global: Section<ResolvedMcp>
     "tools.web_search": Section<{ api_key?: string }>
     "workflows.branches": Section<ResolvedBranches>
-    /** The tracker: the nearest `[workflows.tracker]`, whole. */
-    "workflows.tracker": Section<ResolvedRole>
+    /** The tracker: the nearest `[tracker]`, whole. */
+    tracker: Section<ResolvedRole>
     /** The forge: the nearest `[forge]`, whole. */
     forge: Section<ResolvedRole>
     role_servers: { tracker: RoleServer; forge: RoleServer }
@@ -356,8 +356,7 @@ export function plannedConfigEdit(
  * key at fault. What setup checks before changing anything at a provider, so the rules have one implementation.
  */
 export function validateTable(role: "tracker" | "forge", value: unknown): unknown {
-    const table = role === "tracker" ? "workflows.tracker" : "forge"
-    const output = runPiton(["config", "validate", table, JSON.stringify(value)], "piton config validate") as {
+    const output = runPiton(["config", "validate", role, JSON.stringify(value)], "piton config validate") as {
         ok?: unknown
     }
     if (!("ok" in output)) throw new Error("piton config validate printed an unexpected result")

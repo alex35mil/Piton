@@ -1,4 +1,4 @@
-//! What `[workflows.tracker]` and `[forge]` share: a table that turns its role off (`provider = "none"`) or configures one
+//! What `[tracker]` and `[forge]` share: a table that turns its role off (`provider = "none"`) or configures one
 //! provider, chosen by `provider`, and the checked values their schemas are built from.
 //!
 //! The nearest table replaces a farther one whole, so a repository can turn off a role a parent folder configures.
@@ -15,7 +15,7 @@ use crate::{
     config::model::key::Issue,
 };
 
-/// The providers of one role (`[workflows.tracker]` or `[forge]`), other than `none`: each reads its own table.
+/// The providers of one role (`[tracker]` or `[forge]`), other than `none`: each reads its own table.
 pub trait Providers: Sized + Serialize {
     /// The role's table.
     const TABLE: Table;
@@ -29,7 +29,7 @@ pub trait Providers: Sized + Serialize {
     fn check(&self) -> Result<(), Issue>;
 }
 
-/// `[workflows.tracker]` or `[forge]`: off, or one provider's configuration.
+/// `[tracker]` or `[forge]`: off, or one provider's configuration.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RoleTable<P> {

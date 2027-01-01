@@ -134,6 +134,21 @@ pub enum ControlRequest {
     AgreementsReset {
         workspace: PathBuf,
     },
+    /// Where the project's connection to its tracker stands (`piton tracker status`).
+    TrackerStatus {
+        workspace: PathBuf,
+    },
+    /// Connects the project to the tracker that was shown, with what the user chose (`piton tracker connect`): refused when
+    /// anything `id` names changed since.
+    TrackerConnect {
+        workspace: PathBuf,
+        id: String,
+        exchange: crate::tracker::connection::Exchange,
+    },
+    /// Ends the connection (`piton tracker disconnect`). Items and links stay.
+    TrackerDisconnect {
+        workspace: PathBuf,
+    },
     /// The host logging policy in effect (`piton logging status`, the collector).
     Logging,
     /// Switch host logging until the policy expires or the daemon restarts.
@@ -198,6 +213,12 @@ pub enum ControlResponse {
     },
     Agreements {
         agreements: super::Agreements,
+    },
+    Tracker {
+        tracker: Box<super::TrackerStatus>,
+        /// What connecting changed besides: a rule that keeps the local settings out of Git.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     Error {
         message: String,

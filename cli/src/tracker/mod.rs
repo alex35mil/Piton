@@ -3,7 +3,7 @@
 //! The tracker's server selects, sorts, and limits: each request is one round trip returning one page per list it asks
 //! for, never a full read. Read fresh on each request, with the credential the tracker's MCP registration names
 //! ([`credential`]), from the GitHub Project ([`github`]) or Linear team ([`linear`]) of the workspace's nearest
-//! `[workflows.tracker]`, as long as the workspace uses workflows, and from its `[forge]`, which needs neither.
+//! `[tracker]`, as long as the workspace uses workflows, and from its `[forge]`, which needs neither.
 //!
 //! [`target`] is the only place that makes a connection. It goes to github.com, Linear, or a server the user agreed to
 //! (`crate::agreements`); before that agreement the credential isn't even looked for.
@@ -11,6 +11,7 @@
 //! The credential's value lives only for the request: it's never cached, stored, logged, or part of an error or reply.
 
 mod blocking;
+pub mod connection;
 mod credential;
 mod forge;
 mod github;
@@ -34,10 +35,12 @@ use crate::{
         remotes::{Remotes, RemotesError},
     },
     config::{
-        ResolvedMcp, Role, RoleOff, Workflows,
+        ConfigError, Resolved, ResolvedMcp, Role, RoleOff, Workflows,
         tables::{
             forge::{ForgeProvider, GitHubForge},
             integration::GitHubHost,
+            shipping::Shipping,
+            sync::SyncSettings,
             tracker::{GitHubTracker, StatusValues, TrackerProvider},
         },
     },
@@ -642,11 +645,19 @@ fn forge_service(
     ))
 }
 
-/// The services of `place`'s roles that take the user's agreement, whatever they said, or why one can't be told.
-pub fn proposed_services(
-    context: &Context<'_>,
-    place: &CheckoutPlace,
-) -> Result<Vec<Result<Service, TrackerError>>, TrackerError> {
+/// What `place`'s files propose that takes the user's agreement.
+pub struct Proposals {
+    /// The services of its roles that take a yes, whatever the user said, or why one can't be told. The tracker's is asked
+    /// about without the workflows too: a connection needs it.
+    pub services: Vec<Result<Service, String>>,
+    /// How work lands.
+    pub shipping: Result<Shipping, ConfigError>,
+    /// The other way for it to land, when there is one.
+    pub landing: Result<Option<Subject>, RemotesError>,
+}
+
+/// The settings of `place`'s project, and the MCP servers of them that count.
+fn settings(context: &Context<'_>, place: &CheckoutPlace) -> Result<(Resolved, bool), TrackerError> {
     let workspace = place.workspace();
     let trust = (context.trust)(&workspace)?;
     let resolved = crate::config::resolve(
@@ -655,46 +666,78 @@ pub fn proposed_services(
         crate::config::SessionRuntime::Host,
         &trust.filter(),
     )?;
-    let tracker = match resolved.workflows? {
-        Workflows::Off { .. } => None,
-        Workflows::On { .. } => match resolved.tracker? {
-            Role::On {
-                config: TrackerProvider::GitHub(github),
-                ..
-            } => Some(github),
-            Role::On {
-                config: TrackerProvider::Linear(_),
-                ..
-            }
-            | Role::Off(_) => None,
-        },
-    };
-    let forge = match resolved.forge? {
-        Role::On {
-            config: ForgeProvider::GitHub(github),
-            ..
-        } => Some(github),
-        Role::Off(_) => None,
-    };
-    if tracker.is_none() && forge.is_none() {
-        return Ok(Vec::new());
-    }
-    let servers = match trust.pi_trusts() {
-        true => resolved.mcp?,
-        false => resolved.mcp_global?,
+    Ok((resolved, trust.pi_trusts()))
+}
+
+/// What `place`'s files propose now.
+pub fn proposals(context: &Context<'_>, place: &CheckoutPlace) -> Result<Proposals, TrackerError> {
+    let (resolved, trusted) = settings(context, place)?;
+    let servers = match trusted {
+        true => resolved.mcp,
+        false => resolved.mcp_global,
     };
     let remotes = CloneRemotes::of(place);
-    let tracker = tracker.and_then(|tracker| match tracker_service(&remotes, &tracker, &servers) {
-        Ok(TrackerService::Agreed(_)) => None,
-        Ok(TrackerService::Asked(service)) => Some(Ok(service)),
-        Err(e) => Some(Err(e)),
+    let tracker = || {
+        let Role::On {
+            config: TrackerProvider::GitHub(github),
+            ..
+        } = resolved.tracker.as_ref().map_err(ConfigError::to_string)?
+        else {
+            return Ok(None);
+        };
+        let servers = servers.as_ref().map_err(ConfigError::to_string)?;
+        match tracker_service(&remotes, github, servers).map_err(|e| e.to_string())? {
+            TrackerService::Agreed(_) => Ok(None),
+            TrackerService::Asked(service) => Ok(Some(service)),
+        }
+    };
+    let forge = || {
+        let config = match resolved.forge.as_ref().map_err(ConfigError::to_string)? {
+            Role::On {
+                config: ForgeProvider::GitHub(github),
+                ..
+            } => github,
+            Role::Off(_) => return Ok(None),
+        };
+        let servers = servers.as_ref().map_err(ConfigError::to_string)?;
+        let service = forge_service(&remotes, config, servers).map_err(|e| e.to_string())?;
+        Ok(service.needs_answer().then_some(service))
+    };
+    let services: [Result<Option<Service>, String>; 2] = [tracker(), forge()];
+    let landing = match &resolved.shipping {
+        Ok(shipping) => agreements::proposed_landing(shipping, || remotes.read()),
+        Err(_) => Ok(None),
+    };
+    Ok(Proposals {
+        services: services.into_iter().filter_map(Result::transpose).collect(),
+        shipping: resolved.shipping,
+        landing,
+    })
+}
+
+/// What a project's files say about connecting it: the tracker, and what the user's own files answer.
+pub struct Connectable {
+    pub proposal: Result<connection::Proposal, connection::CantConnect>,
+    pub sync: Result<SyncSettings, ConfigError>,
+}
+
+/// What the files of the project at `source` say about connecting it now, with or without the workflows.
+pub fn connectable(context: &Context<'_>, source: &CheckoutPlace) -> Result<Connectable, TrackerError> {
+    let (resolved, trusted) = settings(context, source)?;
+    let servers = match trusted {
+        true => resolved.mcp,
+        false => resolved.mcp_global,
+    };
+    let unreadable = |e: ConfigError| connection::CantConnect::Settings(e.to_string());
+    let proposal = resolved.tracker.map_err(unreadable).and_then(|tracker| {
+        connection::Proposal::of(&tracker, &servers.map_err(unreadable)?, || {
+            agreements::remotes::read(source)
+        })
     });
-    let forge = forge.map(|forge| forge_service(&remotes, &forge, &servers));
-    Ok([tracker, forge]
-        .into_iter()
-        .flatten()
-        .filter(|service| service.as_ref().map_or(true, Service::needs_answer))
-        .collect())
+    Ok(Connectable {
+        proposal,
+        sync: resolved.sync,
+    })
 }
 
 async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timings) -> Result<Target, TrackerError> {

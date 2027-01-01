@@ -1,28 +1,71 @@
 //! What a project's files propose, and what the user said to it (`crate::agreements`): read fresh each time, asked in a
 //! session when it starts, answered there or with `piton agreements`. No agent request reaches this.
 
-use std::{
-    collections::{BTreeMap, btree_map::Entry},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
-use super::Daemon;
+use super::{Daemon, tracker_connections::ToConnect};
 use crate::{
-    agent::agreement_question::Asked,
-    agreements::{Answer, Standing, Subject, landing, proposed_landing},
+    agent::agreement_question::{Asked, Asks, Decided},
+    agreements::{Answer, Standing, Subject, landing},
     config::tables::shipping::Landing,
     project::{identity::ProjectId, place::CheckoutPlace},
     session::{SessionCmd, SessionKey, lock, now_ms},
-    state::StateError,
+    state::{Declined, StateError},
 };
 
-/// The subjects a session shows a question about now, by ID: dropping one withdraws its question.
+/// The questions sessions show now, each by [`question_of`]: there's one at a time of each.
 #[derive(Debug, Default)]
-pub(super) struct Asking(BTreeMap<String, oneshot::Sender<()>>);
+pub(super) struct Asking {
+    open: BTreeMap<String, OpenQuestion>,
+    /// How many were asked.
+    asked: u64,
+}
+
+/// A question a session shows: dropping it withdraws it.
+#[derive(Debug)]
+struct OpenQuestion {
+    nth: u64,
+    /// What names what it shows.
+    shown: String,
+    _withdraw: oneshot::Sender<()>,
+}
+
+impl Asking {
+    /// Takes the place of `question` for one that shows `shown`: its number, and what resolves when it's withdrawn. An older
+    /// one that shows something else by now is withdrawn. None when a session shows exactly this.
+    fn open(&mut self, question: &str, shown: &str) -> Option<(u64, oneshot::Receiver<()>)> {
+        if self.open.get(question).is_some_and(|open| open.shown == shown) {
+            return None;
+        }
+        self.asked += 1;
+        let (_withdraw, withdrawn) = oneshot::channel();
+        let question_open = OpenQuestion {
+            nth: self.asked,
+            shown: shown.into(),
+            _withdraw,
+        };
+        self.open.insert(question.into(), question_open);
+        Some((self.asked, withdrawn))
+    }
+
+    /// The question with this number is over.
+    fn close(&mut self, question: &str, nth: u64) {
+        if self.open.get(question).is_some_and(|open| open.nth == nth) {
+            self.open.remove(question);
+        }
+    }
+}
+
+/// What makes two questions one: the subject, and for a tracker the project, which has one connection.
+pub(super) fn question_of(project: ProjectId, subject: &Subject) -> String {
+    match subject {
+        Subject::Service(_) | Subject::Landing { .. } => subject.id(project),
+        Subject::Connection(_) => format!("tracker of {project}"),
+    }
+}
 
 /// A project's subjects, for the command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +111,7 @@ struct Proposed {
 }
 
 impl Daemon {
-    fn agreement_project(&self, place: &CheckoutPlace) -> Result<ProjectId, AgreementError> {
+    pub(super) fn agreement_project(&self, place: &CheckoutPlace) -> Result<ProjectId, AgreementError> {
         let source = place.source();
         lock(&self.state)
             .project_here(source)?
@@ -90,37 +133,22 @@ impl Daemon {
         let (mut subjects, mut problems) = (Vec::new(), Vec::new());
         let config = self.config();
         let reads = self.tracker_reads();
-        match crate::tracker::proposed_services(&self.tracker_context(&config, &reads), place) {
-            Ok(services) => {
-                for service in services {
+        let shipping = match crate::tracker::proposals(&self.tracker_context(&config, &reads), place) {
+            Ok(proposals) => {
+                for service in proposals.services {
                     match service {
                         Ok(service) => subjects.push(Subject::Service(service)),
-                        Err(e) => problems.push(e.to_string()),
+                        Err(e) => problems.push(e),
                     }
                 }
-            }
-            Err(e) => problems.push(e.to_string()),
-        }
-        let workspace = place.workspace();
-        let shipping = self
-            .files_trust(&workspace)
-            .map_err(|e| e.to_string())
-            .and_then(|trust| {
-                let runtime = crate::config::SessionRuntime::Host;
-                crate::config::resolve(&workspace, &config.paths, runtime, &trust.filter())
-                    .and_then(|resolved| resolved.shipping)
-                    .map_err(|e| e.to_string())
-            });
-        let shipping = match shipping {
-            Ok(shipping) => {
-                match proposed_landing(&shipping, || crate::agreements::remotes::read(place)) {
+                match proposals.landing {
                     Ok(landing) => subjects.extend(landing),
                     Err(e) => problems.push(e.to_string()),
                 }
-                Some(shipping)
+                proposals.shipping.map_err(|e| problems.push(e.to_string())).ok()
             }
             Err(e) => {
-                problems.push(e);
+                problems.push(e.to_string());
                 None
             }
         };
@@ -142,7 +170,7 @@ impl Daemon {
             let standing: Standing = lock(&self.state).agreement(proposed.project, subject)?.into();
             match subject {
                 Subject::Landing { .. } => lands = standing,
-                Subject::Service(_) => {}
+                Subject::Service(_) | Subject::Connection(_) => {}
             }
             subjects.push(Stated {
                 id: subject.id(proposed.project),
@@ -201,8 +229,7 @@ impl Daemon {
             },
             subject.lines().join(", ")
         );
-        // A session that still shows it needn't.
-        lock(&self.asking_agreements).0.remove(&subject.id(project));
+        self.stop_asking(&question_of(project, subject));
         match answer {
             Answer::Allowed => {
                 self.publish_statuses(place.source(), super::status_publishing::Owed::Any);
@@ -211,6 +238,11 @@ impl Daemon {
         }
         self.context_answered(place.source());
         Ok(())
+    }
+
+    /// The user decided: a session that still shows `question` ([`question_of`]) needn't.
+    pub(super) fn stop_asking(&self, question: &str) {
+        lock(&self.asking_agreements).open.remove(question);
     }
 
     /// Asks in `session`, which just started at `place`, what the user hasn't answered yet and no other session asks.
@@ -234,7 +266,17 @@ impl Daemon {
                         continue;
                     }
                 }
-                daemon.ask_agreement(session, &place, proposed.project, subject);
+                daemon.ask_agreement(session, &place, proposed.project, subject, Asks::Allow);
+            }
+            match daemon.tracker_to_ask(&place) {
+                Ok(Some(ToConnect {
+                    project,
+                    subject,
+                    shown,
+                    over,
+                })) => daemon.ask_agreement(session, &place, project, subject, Asks::Connect { shown, over }),
+                Ok(None) => {}
+                Err(e) => crate::log!("tracker of {}: can't ask: {e}", place.source().display()),
             }
         });
     }
@@ -245,20 +287,21 @@ impl Daemon {
         place: &CheckoutPlace,
         project: ProjectId,
         subject: Subject,
+        asks: Asks,
     ) {
         let Some(handle) = self.session(session) else { return };
-        let id = subject.id(project);
-        let withdrawn = match lock(&self.asking_agreements).0.entry(id.clone()) {
-            Entry::Occupied(_) => return,
-            Entry::Vacant(entry) => {
-                let (withdraw, withdrawn) = oneshot::channel();
-                entry.insert(withdraw);
-                withdrawn
-            }
+        let question = question_of(project, &subject);
+        let shown = match &asks {
+            Asks::Allow => question.clone(),
+            Asks::Connect { shown, .. } => shown.clone(),
+        };
+        let Some((nth, withdrawn)) = lock(&self.asking_agreements).open(&question, &shown) else {
+            return;
         };
         let (reply, answered) = oneshot::channel();
         let asked = Asked {
             subject: subject.clone(),
+            asks: asks.clone(),
             project: place.source().to_path_buf(),
             reply,
         };
@@ -275,12 +318,81 @@ impl Daemon {
             };
             // Wakes the session, so a withdrawn question goes at once.
             let _ = handle.tx.send(SessionCmd::Settle);
-            lock(&daemon.asking_agreements).0.remove(&id);
-            if let Some(answer) = answer
-                && let Err(e) = daemon.keep_agreement(&place, project, &subject, answer)
-            {
-                crate::log!("agreements of {}: can't keep the answer: {e}", place.source().display());
+            lock(&daemon.asking_agreements).close(&question, nth);
+            let told = match (answer, asks) {
+                (None, _) => None,
+                (Some(Decided::Answer(answer)), Asks::Allow) => daemon
+                    .keep_agreement(&place, project, &subject, answer)
+                    .err()
+                    .map(|e| format!("Piton can't keep your answer: {e}")),
+                (Some(Decided::Answer(_)), Asks::Connect { over, .. }) => match &subject {
+                    Subject::Connection(proposal) => {
+                        match daemon.decline_tracker(&place, project, proposal, over.as_deref()) {
+                            Ok(Declined::Kept | Declined::Disconnected) => None,
+                            Ok(Declined::Outdated) => Some(
+                                "The project was connected to its tracker after this was asked, and stays so. `piton tracker \
+                                 disconnect` ends it"
+                                    .into(),
+                            ),
+                            Err(e) => Some(format!("Piton can't keep your answer: {e}")),
+                        }
+                    }
+                    Subject::Service(_) | Subject::Landing { .. } => None,
+                },
+                // Only a question about a tracker offers it.
+                (Some(Decided::Connect(_)), Asks::Allow) => None,
+                // Writes a file and asks Git.
+                (Some(Decided::Connect(exchange)), Asks::Connect { shown, .. }) => {
+                    let (connecting, at) = (daemon.clone(), place.clone());
+                    let connected =
+                        tokio::task::spawn_blocking(move || connecting.connect_tracker(&at, &shown, exchange)).await;
+                    match connected {
+                        Ok(Ok((_, added))) => added.map(|added| added.to_string()),
+                        Ok(Err(e)) => Some(format!("The project isn't connected to its tracker: {e}")),
+                        Err(e) => Some(format!("The project isn't connected to its tracker: {e}")),
+                    }
+                }
+            };
+            if let Some(told) = told {
+                crate::log!("agreements of {}: {told}", place.source().display());
+                let _ = handle.tx.send(SessionCmd::Notice(told));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One question at a time of each, and the end of an older one doesn't take the newer one away.
+    #[test]
+    fn a_question_that_shows_something_else_takes_the_older_ones_place() {
+        let mut asking = Asking::default();
+        let (first, mut withdrawn) = asking.open("tracker of 1", "a").unwrap();
+        assert!(
+            asking.open("tracker of 1", "a").is_none(),
+            "a session shows exactly this"
+        );
+        assert!(asking.open("tracker of 2", "a").is_some(), "another project's");
+        assert!(
+            withdrawn
+                .try_recv()
+                .is_err_and(|e| e == oneshot::error::TryRecvError::Empty)
+        );
+        let (second, mut newer) = asking.open("tracker of 1", "b").unwrap();
+        assert!(
+            withdrawn
+                .try_recv()
+                .is_err_and(|e| e == oneshot::error::TryRecvError::Closed)
+        );
+        asking.close("tracker of 1", first);
+        assert!(
+            newer
+                .try_recv()
+                .is_err_and(|e| e == oneshot::error::TryRecvError::Empty)
+        );
+        asking.close("tracker of 1", second);
+        assert!(asking.open("tracker of 1", "b").is_some(), "asked again once it's over");
     }
 }

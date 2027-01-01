@@ -10,11 +10,12 @@ use super::*;
 use crate::{
     messages::{MessageKind, Recipient, Sender},
     project::{place::CheckoutPlace, shipped::ReadyContent},
-    relations::{Lifecycle, TrackerItem},
+    relations::{Lifecycle, TrackerItem, blocker::Standing},
+    tracker::connection::{Exchange, Period, Proposal, TrackerPlace, Yes},
     work::{
         AttemptBranches, AttemptChange, ForgeRepository, FoundPullRequest, ItemChange, ItemError, ItemKind, ItemRules,
-        ItemState, Landed, MergeWay, NewDelivery, NewItem, NewPullRequest, PullRequestReading, Reopened, Writer,
-        plain_rules,
+        ItemState, Landed, MergeWay, NewDelivery, NewItem, NewPullRequest, PullRequestReading, RemoteReading, Reopened,
+        Writer, plain_rules,
     },
 };
 
@@ -28,9 +29,11 @@ const DONE: Standing = Standing::Status {
 struct Db {
     dir: tempfile::TempDir,
     state: State,
-    /// The project most items are in, and another one.
+    /// The project most items are in, and another one, both connected to one tracker.
     own: (ProjectId, ItemRules),
     other: (ProjectId, ItemRules),
+    /// Their connections.
+    through: [Period; 2],
 }
 
 fn db() -> Db {
@@ -43,7 +46,18 @@ fn db() -> Db {
         (state.project_at(&source).unwrap().unwrap().id, plain_rules(&source))
     };
     let (own, other) = (project("app"), project("other"));
-    Db { dir, state, own, other }
+    let yes = Yes {
+        proposal: Proposal::for_tests(TrackerPlace::github("acme/app")),
+        exchange: Exchange::NARROWEST,
+    };
+    let through = [&own, &other].map(|(project, _)| state.connect_tracker(*project, &yes, 1).unwrap());
+    Db {
+        dir,
+        state,
+        own,
+        other,
+        through,
+    }
 }
 
 fn add(state: &State, (project, rules): &(ProjectId, ItemRules)) -> ItemId {
@@ -66,9 +80,11 @@ fn issue(number: u64) -> TrackerItemId {
     TrackerItemId::parse(&format!("github:acme/app#{number}")).unwrap()
 }
 
-fn by_issue(number: u64, standing: Standing, at: u64) -> NewBlocker {
+/// By the first project's connection.
+fn by_issue(db: &Db, number: u64, standing: Standing, at: u64) -> NewBlocker {
     NewBlocker::Issue {
         issue: issue(number),
+        through: db.through[0],
         standing,
         at,
     }
@@ -86,10 +102,22 @@ fn message() -> NewMessage {
 
 impl Db {
     fn reopened(self) -> Db {
-        let Db { dir, state, own, other } = self;
+        let Db {
+            dir,
+            state,
+            own,
+            other,
+            through,
+        } = self;
         drop(state);
         let state = State::open(&dir.path().join("piton.db")).unwrap();
-        Db { dir, state, own, other }
+        Db {
+            dir,
+            state,
+            own,
+            other,
+            through,
+        }
     }
 
     fn item(&self) -> ItemId {
@@ -110,6 +138,12 @@ impl Db {
         };
         self.state.read_tracker_item(Path::new("/p"), &item, None, 1).unwrap();
         item.id
+    }
+
+    /// The first project's tracker is read.
+    fn read(&self, issue: &TrackerItemId, standing: Standing, at: u64) -> Result<()> {
+        let reading = RemoteReading::Standing(standing);
+        self.state.read_remote_item(self.through[0], issue, reading, at)
     }
 
     fn start(&self, item: ItemId) -> AttemptId {
@@ -450,15 +484,15 @@ fn a_reopened_blocker_blocks_again_also_a_waived_one() {
         let [item, blocker] = std::array::from_fn(|_| db.item());
         let theirs = db.known(7);
         db.block(item, blocker);
-        db.block_by(item, by_issue(7, TODO, 1)).unwrap();
+        db.block_by(item, by_issue(&db, 7, TODO, 1)).unwrap();
         if waived {
             db.waive(item);
         }
         db.move_to(blocker, ItemState::Done);
-        db.state.read_known_issue(&theirs, Standing::Closed, 2).unwrap();
+        db.read(&theirs, Standing::Closed, 2).unwrap();
         assert_eq!(db.holds(item), [Hold::Finished; 2]);
         db.move_to(blocker, ItemState::Todo);
-        db.state.read_known_issue(&theirs, Standing::Open, 3).unwrap();
+        db.read(&theirs, Standing::Open, 3).unwrap();
         assert_eq!(db.holds(item), [Hold::Waits; 2], "waived: {waived}");
     }
 }
@@ -469,17 +503,17 @@ fn a_known_issue_is_as_far_as_its_last_read() {
     let (one, two) = (db.item(), db.item());
     let attempt = db.start(one);
     assert_eq!(
-        refused(db.block_by(one, by_issue(7, TODO, 3))),
+        refused(db.block_by(one, by_issue(&db, 7, TODO, 3))),
         ItemRefusal::UnknownIssue
     );
     let theirs = db.known(7);
-    db.state.read_known_issue(&theirs, DONE, 1).unwrap();
-    db.block_by(one, by_issue(7, TODO, 3)).unwrap();
+    db.read(&theirs, DONE, 1).unwrap();
+    db.block_by(one, by_issue(&db, 7, TODO, 3)).unwrap();
     assert_eq!(db.holds(one), [Hold::Waits], "what nothing waited for wasn't kept");
-    db.state.read_known_issue(&theirs, DONE, 2).unwrap();
+    db.read(&theirs, DONE, 2).unwrap();
     assert_eq!(db.holds(one), [Hold::Waits], "an older read");
     // Another item's agent reads it as it adds it.
-    db.block_by(two, by_issue(7, DONE, 4)).unwrap();
+    db.block_by(two, by_issue(&db, 7, DONE, 4)).unwrap();
     assert_eq!(
         (db.holds(one), db.holds(two)),
         (vec![Hold::Finished], vec![Hold::Finished])
@@ -559,7 +593,7 @@ fn a_change_of_its_blockers_is_a_change_of_the_item() {
     db.known(7);
     let updated = || db.state.item(item).unwrap().unwrap().updated_at;
     let add = |standing, at| {
-        let change = BlockerChange::Add(by_issue(7, standing, at));
+        let change = BlockerChange::Add(by_issue(&db, 7, standing, at));
         db.state.change_item_blockers(item, change, Mover::User, at).unwrap();
     };
     add(TODO, 50);
@@ -568,7 +602,7 @@ fn a_change_of_its_blockers_is_a_change_of_the_item() {
         .unwrap();
     add(DONE, 60);
     assert_eq!((db.holds(item), updated()), (vec![Hold::Waived], 51));
-    db.state.read_known_issue(&issue(7), DONE, 61).unwrap();
+    db.read(&issue(7), DONE, 61).unwrap();
     assert_eq!((db.holds(item), updated()), (vec![Hold::Finished], 51));
 }
 
@@ -635,24 +669,32 @@ fn a_projects_blockers_are_found_by_the_indexes() {
 struct Model {
     /// Each item's blockers, in order, with whether the user waived them.
     blockers: BTreeMap<ItemId, Vec<(BlockedBy, bool)>>,
-    /// The issues something waited for, and whether each is finished.
-    issues: BTreeMap<TrackerItemId, bool>,
+    /// The issues something waited for, by the project whose tracker they're read on, and whether each is finished.
+    issues: BTreeMap<(ProjectId, TrackerItemId), bool>,
+    /// The items of the other project, and both projects.
+    elsewhere: Vec<ItemId>,
+    projects: Vec<ProjectId>,
     closed: BTreeSet<ItemId>,
     owed: BTreeMap<AttemptId, WaitEnd>,
 }
 
 impl Model {
-    fn finished(&self, by: &BlockedBy) -> bool {
+    fn project(&self, item: ItemId) -> ProjectId {
+        self.projects[usize::from(self.elsewhere.contains(&item))]
+    }
+
+    /// Whether what blocks `item` is finished.
+    fn finished(&self, item: ItemId, by: &BlockedBy) -> bool {
         match by {
             BlockedBy::Item(item) => self.closed.contains(item),
-            BlockedBy::Issue(issue) => self.issues[issue],
+            BlockedBy::Issue(issue) => self.issues[&(self.project(item), issue.clone())],
         }
     }
 
     fn holds(&self, item: ItemId) -> Vec<(BlockedBy, Hold)> {
         let of = self.blockers.get(&item).into_iter().flatten();
         of.map(|(by, waived)| {
-            let hold = match (self.finished(by), waived) {
+            let hold = match (self.finished(item, by), waived) {
                 (true, _) => Hold::Finished,
                 (false, true) => Hold::Waived,
                 (false, false) => Hold::Waits,
@@ -668,10 +710,15 @@ impl Model {
 
     /// A waiver ends with its blocker.
     fn end_waivers(&mut self) {
-        let done: Vec<BlockedBy> = self.blockers.values().flatten().map(|(by, _)| by.clone()).collect();
-        let done: Vec<BlockedBy> = done.into_iter().filter(|by| self.finished(by)).collect();
-        for (by, waived) in self.blockers.values_mut().flatten() {
-            *waived &= !done.contains(by);
+        let of = |(item, by): (&ItemId, &Vec<(BlockedBy, bool)>)| -> Vec<(ItemId, BlockedBy)> {
+            by.iter().map(|(by, _)| (*item, by.clone())).collect()
+        };
+        let all: Vec<(ItemId, BlockedBy)> = self.blockers.iter().flat_map(of).collect();
+        let done: Vec<(ItemId, BlockedBy)> = all.into_iter().filter(|(item, by)| self.finished(*item, by)).collect();
+        for (item, by) in &mut self.blockers {
+            for (by, waived) in by {
+                *waived &= !done.contains(&(*item, by.clone()));
+            }
         }
     }
 }
@@ -688,7 +735,11 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
     let elsewhere = &items[5..];
     let issues = [db.known(1), db.known(2)];
     let mut random = fastrand::Rng::with_seed(1122);
-    let mut model = Model::default();
+    let mut model = Model {
+        elsewhere: elsewhere.to_vec(),
+        projects: vec![db.own.0, db.other.0],
+        ..Model::default()
+    };
     let (mut done, mut refusals, mut ends, mut waived) = (0, 0, 0, 0);
     for at in 10..4010 {
         let before: Vec<bool> = items.iter().map(|item| model.waits(*item)).collect();
@@ -718,6 +769,7 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
                     BlockedBy::Item(by) => NewBlocker::Item(*by),
                     BlockedBy::Issue(issue) => NewBlocker::Issue {
                         issue: issue.clone(),
+                        through: db.through[usize::from(elsewhere.contains(&item))],
                         standing,
                         at,
                     },
@@ -726,12 +778,13 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
                 let added = db
                     .state
                     .change_item_blockers(item, BlockerChange::Add(new), Mover::Agent, at);
+                let project = model.project(item);
                 let own = model.blockers.entry(item).or_default();
                 if added.is_ok() && !own.iter().any(|(by, _)| *by == blocker) {
                     own.push((blocker.clone(), false));
                     match &blocker {
                         BlockedBy::Item(_) => {}
-                        BlockedBy::Issue(issue) => drop(model.issues.insert(issue.clone(), closed)),
+                        BlockedBy::Issue(issue) => drop(model.issues.insert((project, issue.clone()), closed)),
                     }
                 }
                 added.map(drop)
@@ -766,8 +819,12 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
             }
             (4, _) => {
                 end = Some(WaitEnd::Finished(BlockedBy::Issue(theirs.clone())));
-                model.issues.entry(theirs.clone()).and_modify(|is| *is = closed);
-                db.state.read_known_issue(&theirs, standing, at)
+                let project = model.project(item);
+                let through = db.through[usize::from(project == db.other.0)];
+                let known = model.issues.entry((project, theirs.clone()));
+                known.and_modify(|is| *is = closed);
+                db.state
+                    .read_remote_item(through, &theirs, RemoteReading::Standing(standing), at)
             }
             (3 | 5 | 6, _) => {
                 use ItemState::*;

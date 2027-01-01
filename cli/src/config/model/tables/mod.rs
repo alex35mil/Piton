@@ -17,6 +17,7 @@ pub mod rules;
 pub mod sandbox;
 pub mod sessions;
 pub mod shipping;
+pub mod sync;
 pub mod tools;
 pub mod tracker;
 pub mod trust;
@@ -42,6 +43,7 @@ pub use self::{
     },
     sessions::{SessionPermission, SessionsTable},
     shipping::{Shipping, ShippingTable},
+    sync::{SyncSettings, SyncTable},
     tools::ToolsTable,
     tracker::TrackerTable,
     trust::{Reconfirm, TrustTable},
@@ -51,8 +53,8 @@ pub use self::{
 };
 use crate::config::model::key::Issue;
 
-/// The parts of `config.toml`, each a table read on its own, so a broken `[workflows.tracker]` never stops permission
-/// checks. A part may sit inside another's table (`[workflows.tracker]` in `[workflows]`): the containing part is read
+/// The parts of `config.toml`, each a table read on its own, so a broken `[tracker]` never stops permission
+/// checks. A part may sit inside another's table (`[workflows.branches]` in `[workflows]`): the containing part is read
 /// without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Table {
@@ -71,10 +73,11 @@ pub enum Table {
     Chats,
     Apps,
     Shipping,
+    Sync,
 }
 
 impl Table {
-    pub const ALL: [Table; 15] = [
+    pub const ALL: [Table; 16] = [
         Table::Sandbox,
         Table::Workers,
         Table::Tools,
@@ -90,16 +93,17 @@ impl Table {
         Table::Chats,
         Table::Apps,
         Table::Shipping,
+        Table::Sync,
     ];
 
-    /// The table's name in the file, dotted when it's inside another (`workflows.tracker`).
+    /// The table's name in the file, dotted when it's inside another (`workflows.branches`).
     pub fn name(self) -> &'static str {
         match self {
             Table::Sandbox => "sandbox",
             Table::Workers => "workers",
             Table::Tools => "tools",
             Table::Branches => "workflows.branches",
-            Table::Tracker => "workflows.tracker",
+            Table::Tracker => "tracker",
             Table::Forge => "forge",
             Table::WebSearch => "tools.web_search",
             Table::Trust => "trust",
@@ -110,6 +114,7 @@ impl Table {
             Table::Chats => "chats",
             Table::Apps => "apps",
             Table::Shipping => "shipping",
+            Table::Sync => "sync",
         }
     }
 
@@ -157,7 +162,8 @@ impl Table {
             | Table::Sessions
             | Table::Chats
             | Table::Apps
-            | Table::Shipping => None,
+            | Table::Shipping
+            | Table::Sync => None,
         }
     }
 
@@ -167,7 +173,8 @@ impl Table {
         match self {
             // What the sandbox opens, which tools run unasked, what the daemon does for workers without asking, how
             // a repository's grants are re-checked, where and with which models sessions run, which MCP servers
-            // workflows call, where the daemon's token and the project's work go, and the commands a project app runs.
+            // workflows call, where the daemon's token and the project's work go, what of it is shared, and the commands a project app
+            // runs.
             Table::Sandbox
             | Table::Workers
             | Table::Tools
@@ -177,6 +184,7 @@ impl Table {
             | Table::Tracker
             | Table::Forge
             | Table::Shipping
+            | Table::Sync
             | Table::Apps => Reach::Agent,
             Table::Branches | Table::WebSearch | Table::Rules | Table::Workflows | Table::Chats => Reach::Neutral,
         }
@@ -199,29 +207,29 @@ pub enum Reach {
 
 /// Every key with its own placement rule, as the schema shows it. The tables' [`TableValue::ruled_keys`] report the
 /// keys a file sets; a test checks each is listed here. `sessions.defaults.runtime` is ruled only when it's `"host"`.
-pub const RULED_KEYS: [(&str, Rule); 5] = [
+pub const RULED_KEYS: [(&str, Rule); 8] = [
     ("workflows.branches.username", Rule::USERS_OWN),
     ("trust.reconfirm", Rule::USERS_OWN),
     ("tools.web_search.api_key", Rule::LOCAL),
     ("sessions.defaults.runtime", Rule::USERS_OWN),
     ("shipping.lands_by", Rule::USERS_OWN),
+    ("sync.bring_in", Rule::KNOWN_USERS_OWN),
+    ("sync.share_new_items", Rule::KNOWN_USERS_OWN),
+    ("sync.others_issues", Rule::KNOWN_USERS_OWN),
 ];
 
 impl Reach {
-    /// What changing `key` can do: its table's reach, or the widest of the tables inside when the key holds whole tables
-    /// (`workflows = { … }`). A key of no table counts as reaching agents: the write refuses it anyway.
+    /// What changing `key` can do: its table's reach, and a whole table that has others inside it (`workflows = { … }`) always
+    /// reaches agents: replacing it would also remove what the write doesn't name. So does a key of no table: the write refuses
+    /// it anyway.
     pub fn of_key(key: &crate::config::KeyPath) -> Reach {
         let Some(table) = Table::of_key(key) else {
             return Reach::Agent;
         };
         let whole = key.parts().len() == table.path().len();
-        let inside = table.inside().filter(|_| whole).map(Table::reach);
-        match std::iter::once(table.reach())
-            .chain(inside)
-            .any(|reach| reach == Reach::Agent)
-        {
+        match whole && table.inside().next().is_some() {
             true => Reach::Agent,
-            false => Reach::Neutral,
+            false => table.reach(),
         }
     }
 }
@@ -248,6 +256,9 @@ pub enum Files {
     /// Any file but a repository's committed `config.toml`: a value only the user may choose for themselves, which
     /// needn't be secret (`workflows.branches.username`, `trust.reconfirm`).
     UsersOwn,
+    /// Only a file that's known to be the user's own: none of a repository, whether they trust it or not, and none Piton can't
+    /// tell about (`sync`, which decides what's published).
+    KnownUsersOwn,
 }
 
 /// Where a key may be set. Fixed by piton, not configurable.
@@ -269,6 +280,10 @@ impl Rule {
     pub const USERS_OWN: Rule = Rule {
         levels: Levels::Any,
         files: Files::UsersOwn,
+    };
+    pub const KNOWN_USERS_OWN: Rule = Rule {
+        levels: Levels::Any,
+        files: Files::KnownUsersOwn,
     };
 }
 
@@ -381,7 +396,8 @@ mod tests {
     #[test]
     fn ruled_keys_are_listed() {
         let file = "[workflows.branches]\nusername = \"a\"\n[trust]\nreconfirm = \"never\"\n[tools.web_search]\napi_key = \"k\"\n\
-                    [sessions.defaults]\nruntime = \"host\"\n[shipping]\nlands_by = \"push-only\"\n";
+                    [sessions.defaults]\nruntime = \"host\"\n[shipping]\nlands_by = \"push-only\"\n\
+                    [sync]\nbring_in = \"picked\"\nshare_new_items = false\nothers_issues = \"inbox\"\n";
         let doc: toml::Table = toml::from_str(file).unwrap();
         let mut ruled = Vec::new();
         ruled.extend(
@@ -413,6 +429,7 @@ mod tests {
                 .unwrap()
                 .ruled_keys(),
         );
+        ruled.extend(doc["sync"].clone().try_into::<SyncTable>().unwrap().ruled_keys());
         assert_eq!(ruled, RULED_KEYS.to_vec());
     }
 
@@ -433,7 +450,10 @@ mod tests {
             ("workflows.enabled", Reach::Neutral),
             ("workflows.branches.format", Reach::Neutral),
             ("tools.web_search.api_key", Reach::Neutral),
-            ("workflows.tracker.provider", Reach::Agent),
+            ("tracker.provider", Reach::Agent),
+            ("tracker", Reach::Agent),
+            ("sync", Reach::Agent),
+            ("sync.share_new_items", Reach::Agent),
             ("forge", Reach::Agent),
             ("shipping.lands_by", Reach::Agent),
             ("tools.permissions.allow", Reach::Agent),
@@ -450,7 +470,7 @@ mod tests {
     #[test]
     fn tables_inside_others() {
         let inside = |table: Table| table.inside().map(Table::name).collect::<Vec<_>>();
-        assert_eq!(inside(Table::Workflows), ["workflows.branches", "workflows.tracker"]);
+        assert_eq!(inside(Table::Workflows), ["workflows.branches"]);
         assert_eq!(inside(Table::Tools), ["tools.web_search"]);
         assert!(inside(Table::Tracker).is_empty() && inside(Table::Sandbox).is_empty());
     }

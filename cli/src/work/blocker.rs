@@ -17,6 +17,7 @@ use crate::{
         TrackerItemId, TrackerItemStatus,
         blocker::{Standing, finished},
     },
+    tracker::connection::Period,
 };
 
 /// What blocks an item, by its number or ID.
@@ -36,14 +37,38 @@ pub enum Blocking {
         item: ItemId,
         project: ProjectId,
     },
-    Issue(TrackerItemId),
+    Issue {
+        issue: TrackerItemId,
+        followed: Followed,
+    },
+}
+
+/// Whether Piton still hears of an issue it waits for. One it doesn't stays as far as it was when last read: guessing that
+/// it's finished could start work too early. So an open one holds the item up until the user says to go on, or it's removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Followed {
+    /// On the tracker its project is connected to.
+    Read,
+    /// Deleted there, or no longer readable.
+    Gone,
+    /// It was last followed through a tracker that isn't connected now. Connecting that one again follows it again, and so
+    /// does adding it again through the connected one.
+    Disconnected,
+}
+
+/// What a read of the tracker says of an issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteReading {
+    Standing(Standing),
+    /// It isn't there, or can't be read any more.
+    Gone,
 }
 
 impl Blocking {
     pub fn named(&self) -> BlockedBy {
         match self {
             Blocking::Item { item, .. } => BlockedBy::Item(*item),
-            Blocking::Issue(issue) => BlockedBy::Issue(issue.clone()),
+            Blocking::Issue { issue, .. } => BlockedBy::Issue(issue.clone()),
         }
     }
 }
@@ -91,6 +116,8 @@ pub enum NewBlocker {
     Item(ItemId),
     Issue {
         issue: TrackerItemId,
+        /// The connection it was read through.
+        through: Period,
         standing: Standing,
         at: u64,
     },
@@ -149,7 +176,7 @@ pub struct WaitOver {
 pub fn told_of(own: ProjectId, blocker: &Blocking) -> bool {
     match blocker {
         Blocking::Item { project, .. } => *project == own,
-        Blocking::Issue(_) => true,
+        Blocking::Issue { .. } => true,
     }
 }
 

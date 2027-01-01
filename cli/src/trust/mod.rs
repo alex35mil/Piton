@@ -1265,6 +1265,101 @@ mod tests {
         assert_eq!((kept.local(&file), looked.unsure), (gone, vec![file]), "Git can't say");
     }
 
+    const SYNC: &str = "[sync]\nbring_in = \"everything\"\nshare_new_items = true\nothers_issues = \"backlog\"\n";
+
+    /// What's shared is only the user's to say: a file a repository brings along is ignored whatever they trust, and named.
+    #[test]
+    fn only_the_users_own_files_say_whats_shared() {
+        use crate::{
+            config::tables::sync::{NotYours, OthersIssues},
+            tracker::connection::{ComesIn, Exchange},
+        };
+        let sync = |p: &Place| {
+            let sync = p.resolved().sync.unwrap();
+            let ignored: Vec<_> = sync.ignored.into_iter().map(|file| (file.path, file.why)).collect();
+            (sync.exchange, ignored)
+        };
+        let theirs = Exchange {
+            comes_in: ComesIn::Everything {
+                others_issues: OthersIssues::Backlog,
+            },
+            share_new_items: true,
+        };
+        let nothing = Exchange::NARROWEST;
+        let trusted = |p: &Place| {
+            if p.trust().needed().is_some() {
+                p.answer(Decision::Trusted);
+            }
+        };
+
+        // The project's committed file, trusted: also when it's broken there, the user's own counts.
+        let p = Place::new();
+        let committed = p.app.join(".piton/config.toml");
+        p.write(committed.clone(), &format!("{READ}{SYNC}"));
+        p.commit(&p.app);
+        trusted(&p);
+        assert!(p.applies().0, "the rest of the file applies");
+        assert_eq!(sync(&p), (nothing, vec![(committed.clone(), NotYours::Committed)]));
+        p.write(
+            committed.clone(),
+            &format!("{READ}[sync]\nshare_new_items = \"everything\"\nnope = 1\n"),
+        );
+        p.write(p.app.join(LOCAL), "[sync]\nbring_in = \"assigned-to-me\"\n");
+        let assigned = Exchange {
+            comes_in: ComesIn::AssignedToMe,
+            ..nothing
+        };
+        assert_eq!(sync(&p), (assigned, vec![(committed, NotYours::Committed)]));
+
+        // A local file that came with the repository, in Git and after Git let go of it, until the user says it's theirs.
+        let p = Place::new();
+        let local = p.app.join(LOCAL);
+        p.write(local.clone(), SYNC);
+        assert_eq!(sync(&p), (theirs, vec![]), "the user's own");
+        p.commit(&p.app);
+        trusted(&p);
+        let came = vec![(local.clone(), NotYours::CameWithRepository)];
+        assert_eq!(sync(&p), (nothing, came.clone()));
+        p.git(&p.app, &["rm", "-q", "--cached", LOCAL]);
+        p.git(&p.app, &["commit", "-qm", "y"]);
+        assert_eq!(sync(&p), (nothing, came.clone()), "its history");
+        p.db.set_trust(TrustKey::CameWithGit(&local), &claim()).unwrap();
+        assert_eq!(sync(&p), (theirs, vec![]), "claimed");
+        p.commit(&p.app);
+        assert_eq!(sync(&p), (nothing, came), "in Git again");
+
+        // A link, wherever it leads, and a folder above the project: the user's own, until it's in a repository.
+        let p = Place::new();
+        let elsewhere = p.paths.home.join("elsewhere.toml");
+        p.write(elsewhere.clone(), SYNC);
+        std::fs::create_dir_all(p.app.join(".piton")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, p.app.join(LOCAL)).unwrap();
+        assert_eq!(sync(&p), (nothing, vec![(p.app.join(LOCAL), NotYours::CantTell)]));
+        for name in ["config.toml", "config.local.toml"] {
+            let p = Place::new();
+            let above = p.work.join(".piton").join(name);
+            p.write(above.clone(), &format!("{READ}{SYNC}"));
+            assert_eq!(sync(&p), (theirs, vec![]), "{name}");
+            p.git(&p.work, &["init", "-q"]);
+            p.answer(Decision::Trusted);
+            assert!(p.applies().0, "{name}: the rest of the file applies");
+            assert_eq!(sync(&p), (nothing, vec![(above, NotYours::InRepository)]), "{name}");
+        }
+
+        // The global files always count, also in a dotfiles repository of the user's own.
+        let p = Place::new();
+        p.write(p.paths.global.join("config.toml"), SYNC);
+        p.git(&p.paths.global, &["init", "-q"]);
+        p.git(&p.paths.global, &["add", "."]);
+        p.git(&p.paths.global, &["commit", "-qm", "x"]);
+        assert_eq!(sync(&p), (theirs, vec![]));
+        // Nobody could look: no file but the global ones counts.
+        p.write(p.app.join(LOCAL), "[sync]\nbring_in = \"picked\"\n");
+        let runtime = crate::config::SessionRuntime::Host;
+        let unlooked = crate::config::resolve(&p.workspace(), &p.paths, runtime, &KeptGrants::none()).unwrap();
+        assert_eq!(unlooked.sync.unwrap().exchange, theirs);
+    }
+
     /// Its answer is the one with the files claimed, and what's recorded stays until it's kept.
     #[test]
     fn a_claim_is_read_whole_before_it_is_kept() {

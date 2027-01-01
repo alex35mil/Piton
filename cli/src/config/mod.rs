@@ -17,7 +17,7 @@ mod model;
 /// The tables' schemas, for code that reads a resolved table (the tracker reader).
 pub mod tables {
     pub use super::model::tables::{
-        bash, chats, forge, integration, models, project_apps, sessions, shipping, tracker,
+        bash, chats, forge, integration, models, project_apps, sessions, shipping, sync, tracker,
     };
 }
 mod read;
@@ -149,7 +149,7 @@ impl ConfigError {
     }
 }
 
-/// `line 4, workflows.tracker.provider: ` before a message, or nothing.
+/// `line 4, tracker.provider: ` before a message, or nothing.
 fn located(at: &Option<Location>) -> String {
     match at {
         Some(at) => format!("{at}: "),

@@ -224,7 +224,7 @@ your comments and order, writing through a symlink into a dotfiles repository, a
 when you check Local. A list they write goes one item per line once it has two items, and its items keep their
 comments. The whole layout, including repository and parent-folder levels and where each key may be set,
 is in "Configuration and state" in [design.md](design.md); `piton config check` validates a workspace's configuration
-(`[workflows.tracker]` and `[forge]` included) and the host and client files, naming each error's line and key, lists the files
+(`[tracker]` and `[forge]` included) and the host and client files, naming each error's line and key, lists the files
 it reads, and warns about a path under another user's home or a secret in a file Git tracks; `piton config set KEY
 VALUE [--global | --scope host|client] [--local]` changes one key the same way the apps do; `piton config validate
 TABLE VALUE` checks one table's JSON value (`piton config validate forge '{"provider": "none"}'`) without a file.
@@ -720,7 +720,7 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   merge_queue = false       # agents that ship into the same branch don't take turns
   ```
 
-  It doesn't depend on `[workflows.tracker]` or `[forge]`: with workflows on and neither set, `/project-setup` is how a project
+  It doesn't depend on `[tracker]` or `[forge]`: with workflows on and neither set, `/project-setup` is how a project
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
   `workflows: on`, `workflows: on, merge queue off`, or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
@@ -737,7 +737,7 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
 
 ### Tracker issues in the apps
 
-With workflows on and a `[workflows.tracker]`, the apps' creation route lists the project's open issues (and Linear Projects)
+With workflows on and a `[tracker]`, the apps' creation route lists the project's open issues (and Linear Projects)
 that none of its workers is for yet, in two tabs (by Priority, and most recent) and a search, read by the daemon with
 the credential your sessions use there: the variable the tracker's MCP server names in its
 `Authorization: Bearer ${VAR}` header.
@@ -778,7 +778,7 @@ mcp_server = "github"           # whose token Piton uses
 repository = { owner = "acme", repo = "app" }
 ```
 
-`[workflows.tracker]` takes the same `host`. For now, the workflows' own tools work only with github.com: with another host they
+`[tracker]` takes the same `host`. For now, the workflows' own tools work only with github.com: with another host they
 behave as if that role was off, and a session for one of its items starts without a workflow command. `/project-setup` stops and
 changes nothing in such a project: edit its files yourself.
 
@@ -856,6 +856,82 @@ project. A parent folder's file or the project's `config.local.toml` proposes it
 committed `config.toml` can't hold it, nor a `config.local.toml` that came with it in Git. `pull-request` needs a `[forge]`.
 
 Nothing acts on it yet: agents ship as their workflow says. `piton agreements status` shows what applies.
+
+### Connecting a project to its tracker
+
+`[tracker]` says where the project's tracker is: a GitHub repository with its board, or a Linear team. It can be in the project's
+committed `config.toml`. That alone shares nothing: you connect the project, and say two things.
+
+- **What comes in?** Everything, what's assigned to you, or only the issues you pick. When everything comes in, other people's
+  issues wait in the inbox until you accept or decline them, or go straight to Backlog.
+- **Are new items shared?** If not, an item stays in Piton until you share it.
+
+**Nothing is read from the tracker or sent to it yet.** Connecting keeps your answers for when that's built. The apps' lists and
+the workflows work as before, connected or not.
+
+**Recommended:**
+
+- **Keep the project in Git,** with `[tracker]` in its committed `config.toml` and your answers in its `config.local.toml`, where
+  connecting saves them. Piton makes sure Git ignores that file.
+- **Run your agents in the sandbox.** They can't connect the project or change your answers there. An agent outside the sandbox can
+  do what you can, this included.
+- **Choose by whose tracker it is:**
+
+| Whose tracker | Comes in | New items |
+| --- | --- | --- |
+| Yours, or shared with a friend | everything | shared |
+| A team's | assigned to you | private |
+| Someone else's | what you pick | private |
+
+Piton asks when a session starts in a project that has a tracker and isn't connected, or whose connection is paused. New items
+start as private there, whatever your settings say. *Don't connect* is kept for what the question showed: Piton asks again only when
+the tracker, its board, the token's variable, or your clone's `origin` is another one by then. When the project was connected to that
+tracker, the connection ends. *Not now* decides nothing. On the command line:
+
+```sh
+piton tracker status [<path>] [--json]    # the tracker, whether the project is connected to it, and your answers
+piton tracker connect [<path>]            # shows the tracker, asks, and connects once you confirm
+piton tracker disconnect [<path>]         # ends the connection, or says no to being asked
+```
+
+A script gives the answers and the ID that `status` shows: `piton tracker connect --id <id> --bring-in everything --others backlog
+--new-items private` (`--others` is `inbox` when left out). The ID is of everything `status` shows, so when the tracker or your
+settings changed since, it's refused.
+
+Your answers are saved in the project's `config.local.toml`, unless your files say the same already:
+
+```toml
+[sync]
+bring_in = "everything"        # assigned-to-me, or picked (when unset)
+share_new_items = true         # false when unset
+others_issues = "backlog"      # inbox when unset; only with everything
+```
+
+**Only your own files answer this.** That's your global `config.toml`, for every project you connect, a folder's above the
+project that's in no Git repository, and the project's `config.local.toml`. In any other file `[sync]` is ignored, also when you
+trust the repository: its committed `config.toml`, a `config.local.toml` that came with it in Git or is a link, and a folder above
+the project that's in a Git repository. `piton config check` and `piton tracker status` name such a file, and `piton config set`
+refuses to write it there. When `config.local.toml` was in Git once and is yours, take it out of Git and run
+`piton trust reset --local-files`.
+
+**A connection is for exactly what you were shown:** the server, the repository and its board or the team, the token's variable,
+where your clone's `origin` leads, and your answers. When any of these changes, for example by a pull, the connection pauses:
+nothing may come in or go out until you connect again. Changing it back goes on. Your own change of `[sync]` pauses it too, so
+change your answers with `piton tracker connect`. An earlier, wider answer doesn't come back by itself.
+
+**Switching and disconnecting keep your items.** Connecting another tracker ends the connection to the first. The links between
+your items and its issues are kept, and used again when you connect it again. Once items can wait
+for issues, which comes later, one that waits for an issue of a tracker that isn't connected goes on waiting and says so: connect
+that tracker again, add the issue again when the tracker you use now is on the same server, go on without it, or remove it.
+
+**What can't be connected:**
+
+- **A Linear team by its name or key,** since either can come to mean another team. Put the team's ID into `team`: in Linear, open
+  the team, press ⌘K, and choose *Copy model UUID*. `/project-setup` writes the name, so change it after that.
+- **A tracker whose token's variable Piton can't tell,** because its MCP server isn't set up in `mcp.json`.
+- **A project with neither a remote nor a commit,** or with a remote Piton can't show you ([above](#the-forge-and-github-enterprise)).
+
+On GitHub Enterprise, Piton asks about the server too, as above. Connecting doesn't answer that, nor the other way around.
 
 ### Integrations
 
@@ -2352,7 +2428,7 @@ them on demand: nothing goes into a system prompt.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
   `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
   client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[apps]`,
-  `[workflows.tracker]`, `[forge]`, `[shipping]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
+  `[tracker]`, `[sync]`, `[forge]`, `[shipping]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 
 The server only reads and changes configuration. It can't start sessions or workers. Outside a session it never

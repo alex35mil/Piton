@@ -63,7 +63,7 @@ fn with(mut value: Value, at: &str, edit: Value) -> Value {
 
 /// The refused key and reason.
 fn refused(value: Value) -> (String, String) {
-    match validate_table("workflows.tracker", &value) {
+    match validate_table("tracker", &value) {
         Err(ConfigError::Invalid {
             at: Some(at), reason, ..
         }) => {
@@ -77,70 +77,53 @@ fn refused(value: Value) -> (String, String) {
 #[test]
 fn valid_trackers_read_back_as_written() {
     for tracker in [github(), linear(), json!({"provider": "none"})] {
-        assert_eq!(validate_table("workflows.tracker", &tracker).unwrap(), tracker);
+        assert_eq!(validate_table("tracker", &tracker).unwrap(), tracker);
     }
 }
 
 #[test]
 fn the_provider_picks_the_schema() {
-    assert_eq!(refused(json!({"provider": "jira"})).0, "workflows.tracker.provider");
-    assert_eq!(refused(json!({"mcp_server": "github"})).0, "workflows.tracker");
-    assert_eq!(
-        refused(json!({"provider": "none", "team": "x"})).0,
-        "workflows.tracker.team"
-    );
+    assert_eq!(refused(json!({"provider": "jira"})).0, "tracker.provider");
+    assert_eq!(refused(json!({"mcp_server": "github"})).0, "tracker");
+    assert_eq!(refused(json!({"provider": "none", "team": "x"})).0, "tracker.team");
     // A key of the other provider is unknown.
-    assert_eq!(
-        refused(with(github(), "/team", json!("ENG"))).0,
-        "workflows.tracker.team"
-    );
-    assert_eq!(
-        refused(with(linear(), "/project", json!({}))).0,
-        "workflows.tracker.project"
-    );
+    assert_eq!(refused(with(github(), "/team", json!("ENG"))).0, "tracker.team");
+    assert_eq!(refused(with(linear(), "/project", json!({}))).0, "tracker.project");
 }
 
 #[test]
 fn values_are_checked_where_they_are() {
     for (at, value, key) in [
-        ("/mcp_server", json!("git hub"), "workflows.tracker.mcp_server"),
-        ("/repository/repo", json!(""), "workflows.tracker.repository.repo"),
-        ("/project/number", json!(0), "workflows.tracker.project.number"),
-        (
-            "/project/owner_type",
-            json!("team"),
-            "workflows.tracker.project.owner_type",
-        ),
+        ("/mcp_server", json!("git hub"), "tracker.mcp_server"),
+        ("/repository/repo", json!(""), "tracker.repository.repo"),
+        ("/project/number", json!(0), "tracker.project.number"),
+        ("/project/owner_type", json!("team"), "tracker.project.owner_type"),
         (
             "/fields/status/values/in_progress",
             Value::Null,
-            "workflows.tracker.fields.status.values",
+            "tracker.fields.status.values",
         ),
         (
             "/fields/priority/scope",
             json!("board"),
-            "workflows.tracker.fields.priority.scope",
+            "tracker.fields.priority.scope",
         ),
-        (
-            "/fields/priority/values",
-            json!([]),
-            "workflows.tracker.fields.priority.values",
-        ),
+        ("/fields/priority/values", json!([]), "tracker.fields.priority.values"),
         (
             "/fields/priority/values/1",
             json!("not set"),
-            "workflows.tracker.fields.priority.values[1]",
+            "tracker.fields.priority.values[1]",
         ),
         (
             "/fields/priority/values/1",
             json!("High"),
-            "workflows.tracker.fields.priority.values[1]",
+            "tracker.fields.priority.values[1]",
         ),
         // toml gives an array item's schema error the array's position.
         (
             "/fields/priority/values/1",
             json!("a\nb"),
-            "workflows.tracker.fields.priority.values",
+            "tracker.fields.priority.values",
         ),
     ] {
         assert_eq!(refused(with(github(), at, value)).0, key, "{at}");
@@ -150,24 +133,18 @@ fn values_are_checked_where_they_are() {
 #[test]
 fn mapped_options_and_fields_are_distinct() {
     let (key, reason) = refused(with(github(), "/fields/status/values/done", json!("Todo")));
-    assert_eq!(key, "workflows.tracker.fields.status.values");
+    assert_eq!(key, "tracker.fields.status.values");
     assert!(reason.contains("\"Todo\""), "{reason}");
     assert_eq!(
         refused(with(github(), "/fields/priority/field", json!("Status"))).0,
-        "workflows.tracker.fields"
+        "tracker.fields"
     );
     // An issue-scoped Priority isn't a Project field.
     let issue = with(github(), "/fields/priority/scope", json!("issue"));
-    assert!(
-        validate_table(
-            "workflows.tracker",
-            &with(issue, "/fields/priority/field", json!("Status"))
-        )
-        .is_ok()
-    );
+    assert!(validate_table("tracker", &with(issue, "/fields/priority/field", json!("Status"))).is_ok());
     assert_eq!(
         refused(with(linear(), "/statuses/projects/todo", json!("Backlog"))).0,
-        "workflows.tracker.statuses.projects"
+        "tracker.statuses.projects"
     );
 }
 
@@ -176,15 +153,15 @@ fn reserved_groups_have_their_shape() {
     let kind = "/labels/groups/kind";
     assert_eq!(
         refused(with(github(), &format!("{kind}/cardinality"), json!("zeroOrOne"))).0,
-        "workflows.tracker.labels.groups.kind.cardinality"
+        "tracker.labels.groups.kind.cardinality"
     );
     assert_eq!(
         refused(with(github(), &format!("{kind}/applies_to"), json!(["deliverable"]))).0,
-        "workflows.tracker.labels.groups.kind.applies_to"
+        "tracker.labels.groups.kind.applies_to"
     );
     assert_eq!(
         refused(with(github(), &format!("{kind}/values/epic"), Value::Null)).0,
-        "workflows.tracker.labels.groups.kind.values"
+        "tracker.labels.groups.kind.values"
     );
     let gate = |values: Value, applies: Value, cardinality: &str| {
         with(
@@ -195,7 +172,7 @@ fn reserved_groups_have_their_shape() {
     };
     assert!(
         validate_table(
-            "workflows.tracker",
+            "tracker",
             &gate(
                 json!({"plan": label("Gate: Plan")}),
                 json!(["deliverable"]),
@@ -211,7 +188,7 @@ fn reserved_groups_have_their_shape() {
             "zeroOrMore"
         ))
         .0,
-        "workflows.tracker.labels.groups.gate.values.later"
+        "tracker.labels.groups.gate.values.later"
     );
     assert_eq!(
         refused(gate(
@@ -220,7 +197,7 @@ fn reserved_groups_have_their_shape() {
             "zeroOrMore"
         ))
         .0,
-        "workflows.tracker.labels.groups.gate.applies_to"
+        "tracker.labels.groups.gate.applies_to"
     );
     assert_eq!(
         refused(gate(
@@ -229,7 +206,7 @@ fn reserved_groups_have_their_shape() {
             "exactlyOne"
         ))
         .0,
-        "workflows.tracker.labels.groups.gate.cardinality"
+        "tracker.labels.groups.gate.cardinality"
     );
     // On Linear, an Epic is a Project: `kind` covers only Deliverables.
     let deliverable_kinds: serde_json::Map<String, Value> =
@@ -239,7 +216,7 @@ fn reserved_groups_have_their_shape() {
             .collect();
     let linear_kind = json!({"applies_to": ["deliverable"], "cardinality": "exactlyOne", "scope": "team", "values": deliverable_kinds});
     let linear = with(linear(), "/labels", json!({"groups": {"kind": linear_kind}}));
-    assert!(validate_table("workflows.tracker", &linear).is_ok());
+    assert!(validate_table("tracker", &linear).is_ok());
     assert_eq!(
         refused(with(
             linear,
@@ -247,7 +224,7 @@ fn reserved_groups_have_their_shape() {
             json!(["epic", "deliverable"])
         ))
         .0,
-        "workflows.tracker.labels.groups.kind.applies_to"
+        "tracker.labels.groups.kind.applies_to"
     );
 }
 
@@ -255,35 +232,27 @@ fn reserved_groups_have_their_shape() {
 fn groups_have_a_shape() {
     let group = |value: Value| with(github(), "/labels/groups/area", value);
     let area = json!({"applies_to": ["epic"], "cardinality": "oneOrMore", "values": {"cli": label("Area: CLI")}});
-    assert!(validate_table("workflows.tracker", &group(area.clone())).is_ok());
+    assert!(validate_table("tracker", &group(area.clone())).is_ok());
     for (at, value, key) in [
-        (
-            "/applies_to",
-            json!([]),
-            "workflows.tracker.labels.groups.area.applies_to",
-        ),
+        ("/applies_to", json!([]), "tracker.labels.groups.area.applies_to"),
         (
             "/applies_to",
             json!(["epic", "epic"]),
-            "workflows.tracker.labels.groups.area.applies_to[1]",
+            "tracker.labels.groups.area.applies_to[1]",
         ),
-        ("/values", json!({}), "workflows.tracker.labels.groups.area.values"),
-        (
-            "/cardinality",
-            json!("many"),
-            "workflows.tracker.labels.groups.area.cardinality",
-        ),
+        ("/values", json!({}), "tracker.labels.groups.area.values"),
+        ("/cardinality", json!("many"), "tracker.labels.groups.area.cardinality"),
         (
             "/values/cli/color",
             json!("red"),
-            "workflows.tracker.labels.groups.area.values.cli.color",
+            "tracker.labels.groups.area.values.cli.color",
         ),
     ] {
         assert_eq!(refused(group(with(area.clone(), at, value))).0, key, "{at}");
     }
     assert_eq!(
         refused(with(github(), "/labels/groups/Area", area.clone())).0,
-        "workflows.tracker.labels.groups.Area"
+        "tracker.labels.groups.Area"
     );
 }
 
@@ -296,7 +265,7 @@ fn managed_names_are_unique_where_items_see_them() {
         json!({"applies_to": ["epic"], "cardinality": "oneOrMore", "values": {"x": label("kind: epic")}}),
     );
     let (key, reason) = refused(dup);
-    assert_eq!(key, "workflows.tracker.labels.groups.area.values.x.name");
+    assert_eq!(key, "tracker.labels.groups.area.values.x.name");
     assert!(reason.contains("GitHub repository"), "{reason}");
     // GitHub limits descriptions.
     let long = with(
@@ -304,10 +273,7 @@ fn managed_names_are_unique_where_items_see_them() {
         "/labels/groups/kind/values/epic/description",
         json!("x".repeat(101)),
     );
-    assert_eq!(
-        refused(long).0,
-        "workflows.tracker.labels.groups.kind.values.epic.description"
-    );
+    assert_eq!(refused(long).0, "tracker.labels.groups.kind.values.epic.description");
     // Linear: names are unique per catalog, and a group's values count only in the catalogs of the items it applies to.
     let group = |items: &[&str], name: &str| json!({"applies_to": items, "cardinality": "zeroOrMore", "scope": "team", "values": {"x": label(name)}});
     let groups = |one: Value, two: Value| with(linear(), "/labels", json!({"groups": {"one": one, "two": two}}));
@@ -317,13 +283,13 @@ fn managed_names_are_unique_where_items_see_them() {
             group(&["epic", "deliverable"], "same")
         ))
         .0,
-        "workflows.tracker.labels.groups.two.values.x.name"
+        "tracker.labels.groups.two.values.x.name"
     );
     let reserved = groups(group(&["epic"], "Status"), group(&["epic"], "Other"));
-    assert_eq!(refused(reserved).0, "workflows.tracker.labels.groups.one.values.x.name");
+    assert_eq!(refused(reserved).0, "tracker.labels.groups.one.values.x.name");
     assert!(
         validate_table(
-            "workflows.tracker",
+            "tracker",
             &groups(group(&["epic"], "Same"), group(&["deliverable"], "Same"))
         )
         .is_ok()
@@ -341,27 +307,27 @@ fn keep_and_retired_lists_name_unmanaged_labels_once() {
     };
     assert!(
         validate_table(
-            "workflows.tracker",
+            "tracker",
             &lists(json!([{"name": "wontfix"}]), json!([{"name": "old"}]))
         )
         .is_ok()
     );
     let (key, reason) = refused(lists(json!([{"name": "a"}, {"name": "A"}]), json!([])));
-    assert_eq!(key, "workflows.tracker.labels.unmanaged.keep[1]");
+    assert_eq!(key, "tracker.labels.unmanaged.keep[1]");
     assert!(reason.contains("twice in keep"), "{reason}");
     let (key, reason) = refused(lists(json!([{"name": "a"}]), json!([{"name": "a"}])));
-    assert_eq!(key, "workflows.tracker.labels.retired[0]");
+    assert_eq!(key, "tracker.labels.retired[0]");
     assert!(reason.contains("both kept and retired"), "{reason}");
     assert_eq!(
         refused(lists(json!([{"name": "Kind: epic"}]), json!([]))).0,
-        "workflows.tracker.labels.unmanaged.keep[0]"
+        "tracker.labels.unmanaged.keep[0]"
     );
     // On Linear, the same name in another catalog or scope is another label.
     let entry = |catalog: &str, scope: &str| json!({"name": "a", "catalog": catalog, "scope": scope});
     let linear_lists = |keep: Value| with(linear(), "/labels", json!({"unmanaged": {"keep": keep}}));
     assert!(
         validate_table(
-            "workflows.tracker",
+            "tracker",
             &linear_lists(json!([
                 entry("issue", "team"),
                 entry("project", "team"),
@@ -372,7 +338,7 @@ fn keep_and_retired_lists_name_unmanaged_labels_once() {
     );
     assert_eq!(
         refused(linear_lists(json!([entry("issue", "team"), entry("issue", "team")]))).0,
-        "workflows.tracker.labels.unmanaged.keep[1]"
+        "tracker.labels.unmanaged.keep[1]"
     );
     let area = json!({"applies_to": ["deliverable"], "cardinality": "zeroOrMore", "scope": "team", "values": {"x": label("a")}});
     assert_eq!(
@@ -382,7 +348,7 @@ fn keep_and_retired_lists_name_unmanaged_labels_once() {
             json!({"area": area})
         ))
         .0,
-        "workflows.tracker.labels.unmanaged.keep[0]"
+        "tracker.labels.unmanaged.keep[0]"
     );
 }
 

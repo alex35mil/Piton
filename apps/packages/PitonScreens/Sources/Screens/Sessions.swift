@@ -322,4 +322,5 @@ let questionScreens: [Screen] = [
     question("text", "A page to open, and a text to paste back", Fixtures.Questions.text),
     question("form", "Every kind of field", Fixtures.Questions.form),
     question("agreement", "Another server for the project's token, to allow or not", Fixtures.Questions.agreement),
+    question("connection", "A tracker to connect, with what comes in and what's shared", Fixtures.Questions.connection),
 ]

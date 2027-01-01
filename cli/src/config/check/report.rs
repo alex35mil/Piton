@@ -20,11 +20,11 @@ use crate::config::{
 pub struct CheckReport {
     pub workspace: PathBuf,
     pub global: PathBuf,
-    /// Each part that can't be used, by name (`sandbox`, `workflows.tracker`, …, and the global tier's `host` and `client`).
+    /// Each part that can't be used, by name (`sandbox`, `tracker`, …, and the global tier's `host` and `client`).
     pub errors: Vec<PartError>,
     /// Every file read: the workspace's chain, then the global tier's host and client files.
     pub files: Vec<FileOrigin>,
-    /// Files that work here but not on another Mac or for another person.
+    /// Files that work here but not on another Mac or for another person, and settings that are ignored where they are.
     pub warnings: Vec<String>,
     /// Workflows on, or off with the file that turned them off; `None` when `[workflows]` can't be read (its error is
     /// in `errors`).
@@ -74,6 +74,9 @@ pub fn check(paths: &Paths, resolved: &Resolved) -> CheckReport {
         .map(|warning| warning.to_string())
         .collect();
     portability.append(&mut warnings);
+    if let Ok(sync) = &resolved.sync {
+        portability.extend(sync.ignored.iter().map(ToString::to_string));
+    }
     CheckReport {
         workspace: resolved.workspace.clone(),
         global: resolved.global.clone(),

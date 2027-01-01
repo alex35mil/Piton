@@ -11,6 +11,7 @@ mod logging;
 mod mcp;
 mod sandbox;
 mod sessions;
+mod tracker;
 mod trust;
 mod worker;
 
@@ -156,6 +157,11 @@ enum Cmd {
     Agreements {
         #[usage(subcommand)]
         action: AgreementsAction,
+    },
+    /// The project's connection to its tracker (`[tracker]`): what comes in from it, and whether new items are shared.
+    Tracker {
+        #[usage(subcommand)]
+        action: TrackerAction,
     },
     /// Whether a repository's committed grants apply, and pi loads its project files: your decision, per source
     /// checkout.
@@ -316,6 +322,37 @@ enum AgreementsAction {
 }
 
 #[derive(Subcommands)]
+enum TrackerAction {
+    /// Show the tracker the project's files name, with its ID, whether the project is connected to it, and your settings for
+    /// what's exchanged.
+    Status {
+        /// Workspace (default: current directory).
+        workspace: Option<PathBuf>,
+        #[usage(long)]
+        json: bool,
+    },
+    /// Connect the project to the tracker its files name. Asks what comes in and whether new items are shared, and saves your
+    /// answers in the project's config.local.toml. Nothing is read or sent yet.
+    Connect {
+        workspace: Option<PathBuf>,
+        /// What comes in.
+        #[usage(long, choices("picked", "assigned-to-me", "everything"))]
+        bring_in: Option<String>,
+        /// Whether new items are shared on the tracker.
+        #[usage(long, choices("private", "shared"))]
+        new_items: Option<String>,
+        /// Where others' issues go when everything comes in. Without a terminal to ask: `inbox`.
+        #[usage(long, choices("inbox", "backlog"))]
+        others: Option<String>,
+        /// What `status` shows, by its ID: refused when the tracker or your settings changed since.
+        #[usage(long)]
+        id: Option<String>,
+    },
+    /// End the connection. Your items stay, and so do their links, for when you connect the same tracker again.
+    Disconnect { workspace: Option<PathBuf> },
+}
+
+#[derive(Subcommands)]
 enum LoggingAction {
     /// Show the daemon's logging policy, its configured default, and the log directory.
     Status,
@@ -356,7 +393,7 @@ enum ConfigAction {
         global: bool,
     },
     /// Print one resolved part as JSON, by its name in `config resolve`: a table (sandbox, workers, tools,
-    /// tools.web_search, trust, rules, workflows, workflows.tracker, …), mcp, mcp_global, policies, or instructions.
+    /// tools.web_search, trust, rules, workflows, tracker, …), mcp, mcp_global, policies, or instructions.
     Get {
         part: String,
         #[usage(long)]
@@ -395,7 +432,7 @@ enum ConfigAction {
         #[usage(long)]
         workspace: Option<PathBuf>,
     },
-    /// Check VALUE (JSON, keys as the file has them) as TABLE of a `config.toml` (`workflows.tracker`, `sandbox`, ...), with the
+    /// Check VALUE (JSON, keys as the file has them) as TABLE of a `config.toml` (`tracker`, `sandbox`, ...), with the
     /// same schema and checks as a file but no placement rules, and print it as JSON. Setup checks a table this way
     /// before changing anything at a provider. An invalid value prints the error naming its key, with exit code 3.
     Validate { table: String, value: String },
@@ -566,6 +603,7 @@ pub fn main() -> ExitCode {
         | Cmd::State { .. }
         | Cmd::Trust { .. }
         | Cmd::Agreements { .. }
+        | Cmd::Tracker { .. }
         | Cmd::Setup { .. }
         | Cmd::Sandbox { .. }
         | Cmd::Logging { .. }
@@ -591,6 +629,7 @@ pub fn main() -> ExitCode {
         | Cmd::State { .. }
         | Cmd::Trust { .. }
         | Cmd::Agreements { .. }
+        | Cmd::Tracker { .. }
         | Cmd::Setup { .. }
         | Cmd::Logging { .. }
         | Cmd::Service { .. } => match crate::agent::facts::View::current() {
@@ -631,6 +670,7 @@ pub fn main() -> ExitCode {
         | Cmd::State { .. }
         | Cmd::Trust { .. }
         | Cmd::Agreements { .. }
+        | Cmd::Tracker { .. }
         | Cmd::Logging { .. }
         | Cmd::Sandbox { .. }
         | Cmd::Service { .. }
@@ -749,6 +789,7 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
         Cmd::Logging { action } => logging::run(action, &config).await,
         Cmd::State { action } => state(action, &config).await,
         Cmd::Agreements { action } => agreements::run(action, &config).await,
+        Cmd::Tracker { action } => tracker::run(action, &config).await,
         Cmd::Trust { action } => trust::run(action, &config).await,
         Cmd::Setup { action, json } => setup(action, json, &config).await,
     }

@@ -73,7 +73,7 @@ pub struct LabelRule {
 }
 
 impl ItemRules {
-    /// The rules in `config`, whose resolved `[workflows.tracker]` is `tracker`. Without a tracker there are the four
+    /// The rules in `config`, whose resolved `[tracker]` is `tracker`. Without a tracker there are the four
     /// usual Priorities and no label groups.
     pub fn of(config: &Resolved) -> Result<Self, &ConfigError> {
         let usual = || PRIORITIES.map(str::to_string).to_vec();
@@ -286,7 +286,7 @@ pub(crate) mod tests {
     }
 
     fn with_tracker(source: &Path, tracker: Value) -> ItemRules {
-        let config = resolved(source, json!({"workflows": {"tracker": tracker}}));
+        let config = resolved(source, json!({"tracker": tracker}));
         ItemRules::of(&config).unwrap()
     }
 

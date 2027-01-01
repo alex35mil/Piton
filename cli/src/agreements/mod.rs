@@ -1,5 +1,6 @@
 //! What a project's files propose and only the user can agree to: another server than github.com for its tracker or forge,
-//! a forge repository that isn't the one the clone's remotes point at, and another way for work to land.
+//! a forge repository that isn't the one the clone's remotes point at, another way for work to land, and a tracker to
+//! connect. The last one's yes is kept with the connection (`crate::tracker::connection`), since only the newest counts.
 //!
 //! No file proves who wrote it, so every one of them only proposes, wherever it is. An answer is for a [`Subject`]: a
 //! snapshot of everything the question showed, compared whole. When any of it changes, it's another subject, and the
@@ -22,6 +23,7 @@ use crate::{
     },
     project::identity::ProjectId,
     relations,
+    tracker::connection::Proposal,
 };
 
 /// What needs an answer, as the question shows it.
@@ -32,6 +34,8 @@ pub enum Subject {
     Service(Service),
     /// How work lands, in the repository whose remotes these are.
     Landing { lands_by: Landing, remotes: Remotes },
+    /// The tracker the project can be connected to. Only a no to it is kept as an agreement.
+    Connection(Proposal),
 }
 
 /// What a project uses a server for.
@@ -192,6 +196,15 @@ impl Service {
     }
 }
 
+/// What names `text` on a command line: enough of its hash that nobody can make another with the same.
+pub fn short_hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 impl Subject {
     /// The snapshot as it's kept and compared. Its fields are in a fixed order.
     pub fn snapshot(&self) -> String {
@@ -200,11 +213,7 @@ impl Subject {
 
     /// What names it in `project`: a hash of the whole snapshot, so an answer by it is for exactly what was shown.
     pub fn id(&self, project: ProjectId) -> String {
-        Sha256::digest(format!("{project}\n{}", self.snapshot()).as_bytes())
-            .iter()
-            .take(16)
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        short_hash(&format!("{project}\n{}", self.snapshot()))
     }
 
     /// The question, in one line.
@@ -217,6 +226,7 @@ impl Subject {
                 format!("Let Piton use {} for pull requests?", service.name())
             }
             Subject::Landing { lands_by, .. } => format!("Land this project's work by {}?", lands_by.describe()),
+            Subject::Connection(proposal) => format!("Connect this project to {}?", proposal.name()),
         }
     }
 
@@ -230,6 +240,9 @@ impl Subject {
                 "The project's files name this repository, and the clone's remotes don't all point at it."
             }
             Subject::Landing { .. } => "A file near the project sets this. A repository can bring such a file along.",
+            Subject::Connection(_) => {
+                "The project's files name this tracker. What you share appears there, for everyone who can read it."
+            }
         }
     }
 
@@ -255,6 +268,7 @@ impl Subject {
                 lines.extend(remotes.describe());
                 lines
             }
+            Subject::Connection(proposal) => proposal.lines(),
         }
     }
 }

@@ -61,7 +61,7 @@ fn project_query() -> String {
 }
 
 /// Whether `team` is a Linear ID (a UUID) rather than a key or name.
-fn is_uuid(team: &str) -> bool {
+pub(super) fn is_uuid(team: &str) -> bool {
     let groups: Vec<&str> = team.split('-').collect();
     groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12])
         && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))

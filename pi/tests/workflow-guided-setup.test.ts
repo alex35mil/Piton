@@ -88,7 +88,7 @@ describe("guided setup on GitHub", () => {
         shared.replies = { "What may agents": { "for.target": "project" } }
         done(await runGuidedSetup(shared.host()))
         const config = shared.read(".piton/config.toml")!
-        assert.match(config, /\[workflows\.tracker\]/)
+        assert.match(config, /\[tracker\]/)
         assert.match(config, /mcp\(github, hint: readOnly\)/)
 
         const personal = new SetupProject()
@@ -171,7 +171,7 @@ describe("guided setup on GitHub", () => {
         assert.match(await start(), /config\.toml/)
         assert.equal(project.read(".piton/config.toml"), forge)
         // The other role's broken table hides neither it nor one that can't be read itself.
-        const broken = '[workflows.tracker]\nprovider = "github"\n'
+        const broken = '[tracker]\nprovider = "github"\n'
         project.write(".piton/config.toml", broken + forge)
         assert.match(await start(), /forge is on ghe\.acme\.com/)
         project.write(".piton/config.toml", broken + 'host = "ghe.acme.com"\n')
@@ -185,7 +185,7 @@ describe("guided setup on GitHub", () => {
     it("repairs a broken table that names no server", async () => {
         const project = new SetupProject()
         // A comment names none.
-        project.write(".piton/config.toml", '[workflows.tracker]\n# host = "ghe.acme.com"\nprovider = "github"\n')
+        project.write(".piton/config.toml", '[tracker]\n# host = "ghe.acme.com"\nprovider = "github"\n')
         done(await runGuidedSetup(project.host()))
         assert.equal(tracker(project).provider, "github")
     })

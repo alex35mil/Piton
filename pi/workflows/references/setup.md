@@ -86,13 +86,13 @@ username = "alex"
 
 ## Integration configuration
 
-Both roles are optional: `[workflows.tracker]` (GitHub or Linear) and `[forge]` (GitHub) in `.piton/config.toml`. A missing table turns the role off ([when a role is off](./integrations/shared.md#when-a-role-is-off)).
+Both roles are optional: `[tracker]` (GitHub or Linear) and `[forge]` (GitHub) in `.piton/config.toml`. A missing table turns the role off ([when a role is off](./integrations/shared.md#when-a-role-is-off)).
 
 - `provider = "none"`, with no other key, turns a role off explicitly, including one a parent folder configures. A person can set it in `.piton/config.local.toml` to work without the tracker.
 - An invalid table fails; it never turns a role off silently.
 
 - `configure_project` writes them from the objects the setup tools return. The examples below show those objects; the file holds the same values, its keys in snake_case (`mcp_server`).
-- Each role is read whole from the nearest folder that sets it: a repository's `[workflows.tracker]` replaces a parent folder's.
+- Each role is read whole from the nearest folder that sets it: a repository's `[tracker]` replaces a parent folder's.
 - Every role names an MCP server (letters, digits, `_`, `.`, `-`).
 - A GitHub repository identity is a non-empty `owner` and `repo`.
 
@@ -150,7 +150,7 @@ Example returned configuration for a Project-contained tracker (use the actual o
 
 ### Label groups
 
-`workflows.tracker.labels` is optional on both trackers. Never hand-build it: save the `configuration` that the approved `apply_label_setup` returns, which is the complete tracker with its labels.
+`tracker.labels` is optional on both trackers. Never hand-build it: save the `configuration` that the approved `apply_label_setup` returns, which is the complete tracker with its labels.
 
 ```json
 {

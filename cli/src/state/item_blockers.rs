@@ -1,5 +1,6 @@
-//! What blocks the user's items (`crate::work::BlockedBy`) in the state database: `blockers`, `known_issues`, and
-//! `attempts.wait_over`. The only writer of them. Each operation is one transaction, as for the items (`items.rs`), which
+//! What blocks the user's items (`crate::work::BlockedBy`) in the state database: `blockers` and
+//! `attempts.wait_over`. The only writer of them, but for an issue that becomes an item's copy (`trackers.rs`, which also
+//! has the issues themselves). Each operation is one transaction, as for the items (`items.rs`), which
 //! say here when one was closed or reopened ([`Items::blocker_moved`]).
 //!
 //! What ended a wait is kept with the change that ended it, for each attempt whose agent waited, until that agent was told
@@ -9,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use super::{
     db::State,
@@ -18,10 +19,10 @@ use super::{
 use crate::{
     messages::{Delivery, MessageId, NewMessage},
     project::identity::ProjectId,
-    relations::{TrackerItemId, blocker::Standing},
+    relations::TrackerItemId,
     work::{
-        AttemptId, BlockedBy, Blocker, BlockerChange, Blocking, Hold, ItemId, ItemRefusal, Mover, NewBlocker,
-        StageName, WaitEnd, WaitOver, check_waive, held_up, issue_finished, told_of, waits,
+        AttemptId, BlockedBy, Blocker, BlockerChange, Blocking, Followed, Hold, ItemId, ItemRefusal, Mover, NewBlocker,
+        StageName, WaitEnd, WaitOver, check_waive, held_up, told_of, waits,
     },
 };
 
@@ -53,15 +54,6 @@ impl State {
             of_item.entry(item).or_default().push(blocker);
         }
         Ok(of_item)
-    }
-
-    /// Keeps how far a tracker's issue is, as read at `at`. Nothing happens when nothing waits for it, or when a later read
-    /// is kept.
-    pub fn read_known_issue(&self, issue: &TrackerItemId, standing: Standing, at: u64) -> Result<()> {
-        self.change_items(|items| match items.known_issue(issue)? {
-            Some(_) => items.read_issue(issue, standing, at).map(drop),
-            None => Ok(()),
-        })
     }
 
     /// The waits that are over and whose agent hasn't been told.
@@ -104,19 +96,33 @@ impl State {
 /// Reads the blockers `filter` takes, each with the item it blocks. `i` is the blocked item.
 fn blockers_query(filter: &str) -> String {
     format!(
-        "SELECT b.item, b.waived_at IS NOT NULL, by.id, by.project, by.closed_at IS NOT NULL, k.tracker_item, \
-         k.finished FROM items i JOIN blockers b ON b.item = i.id LEFT JOIN items by ON by.id = b.by_item \
-         LEFT JOIN known_issues k ON k.id = b.by_remote WHERE {filter} ORDER BY b.item, b.id"
+        "SELECT b.item, b.waived_at IS NOT NULL, by.id, by.project, by.closed_at IS NOT NULL, r.remote_id, \
+         r.finished, r.gone_at IS NOT NULL, r.retired IS NOT NULL, b.id FROM items i JOIN blockers b ON b.item = i.id LEFT JOIN items by ON by.id = b.by_item \
+         LEFT JOIN remote_items r ON r.id = b.by_remote WHERE {filter} ORDER BY b.item, b.id"
     )
 }
 
 /// The filter for a whole project.
 const OF_PROJECT: &str = "i.project = ?1";
 
-/// The condition for the blockers by one item or issue, and its value.
+/// An issue that was just read.
+fn followed(issue: &TrackerItemId) -> Blocking {
+    Blocking::Issue {
+        issue: issue.clone(),
+        followed: Followed::Read,
+    }
+}
+
+/// The column that says what blocks, and its value.
 struct ByColumn {
-    condition: &'static str,
+    name: &'static str,
     id: i64,
+}
+
+/// A blocker with its row.
+struct KeptBlocker {
+    id: i64,
+    blocker: Blocker,
 }
 
 impl Items<'_> {
@@ -124,6 +130,11 @@ impl Items<'_> {
 
     /// The blockers `filter` takes ([`blockers_query`]).
     fn blockers(&self, filter: &str, id: u64) -> Result<Vec<(ItemId, Blocker)>> {
+        let kept = self.kept_blockers(filter, id)?;
+        Ok(kept.into_iter().map(|(item, kept)| (item, kept.blocker)).collect())
+    }
+
+    fn kept_blockers(&self, filter: &str, id: u64) -> Result<Vec<(ItemId, KeptBlocker)>> {
         self.rows(&blockers_query(filter), params![id as i64], |row| {
             Ok((
                 (row.get::<_, i64>(0)?, row.get::<_, bool>(1)?),
@@ -133,84 +144,113 @@ impl Items<'_> {
                     row.get::<_, bool>(4)?,
                 ),
                 (row.get::<_, Option<String>>(5)?, row.get::<_, Option<bool>>(6)?),
+                (row.get::<_, bool>(7)?, row.get::<_, bool>(8)?),
+                row.get::<_, i64>(9)?,
             ))
         })?
         .into_iter()
-        .map(|((item, waived), (by, project, closed), (issue, finished))| {
-            let (by, finished) = match (by, project, issue, finished) {
-                (Some(by), Some(project), None, None) => (
-                    Blocking::Item {
-                        item: ItemId(by as u64),
-                        project: ProjectId(project as u64),
-                    },
-                    closed,
-                ),
-                (None, None, Some(issue), Some(finished)) => {
-                    let id = TrackerItemId::parse(&issue)
-                        .ok_or_else(|| self.corrupt(format!("item {item}: it waits for {issue:?}")))?;
-                    (Blocking::Issue(id), finished)
-                }
-                _ => return Err(self.corrupt(format!("item {item}: what blocks it"))),
-            };
-            let hold = Hold::of(finished, waived);
-            Ok((ItemId(item as u64), Blocker { by, hold }))
-        })
+        .map(
+            |((item, waived), (by, project, closed), (issue, finished), (gone, retired), id)| {
+                let (by, finished) = match (by, project, issue, finished) {
+                    (Some(by), Some(project), None, None) => (
+                        Blocking::Item {
+                            item: ItemId(by as u64),
+                            project: ProjectId(project as u64),
+                        },
+                        closed,
+                    ),
+                    (None, None, Some(issue), Some(finished)) => {
+                        let issue = TrackerItemId::parse(&issue)
+                            .ok_or_else(|| self.corrupt(format!("item {item}: it waits for {issue:?}")))?;
+                        let followed = match (retired, gone) {
+                            (true, _) => Followed::Disconnected,
+                            (false, true) => Followed::Gone,
+                            (false, false) => Followed::Read,
+                        };
+                        (Blocking::Issue { issue, followed }, finished)
+                    }
+                    _ => return Err(self.corrupt(format!("item {item}: what blocks it"))),
+                };
+                let hold = Hold::of(finished, waived);
+                let blocker = Blocker { by, hold };
+                Ok((ItemId(item as u64), KeptBlocker { id, blocker }))
+            },
+        )
         .collect()
     }
 
-    fn item_blockers(&self, item: ItemId) -> Result<Vec<Blocker>> {
+    pub(super) fn item_blockers(&self, item: ItemId) -> Result<Vec<Blocker>> {
         let blockers = self.blockers("i.id = ?1", item.0)?;
         Ok(blockers.into_iter().map(|(_, blocker)| blocker).collect())
-    }
-
-    fn known_issue(&self, issue: &TrackerItemId) -> Result<Option<i64>> {
-        self.sql(
-            self.conn
-                .query_row(
-                    "SELECT id FROM known_issues WHERE tracker_item = ?1",
-                    params![issue.to_string()],
-                    |row| row.get(0),
-                )
-                .optional(),
-        )
-    }
-
-    /// Where `by` is in the rows; none for an issue nothing waited for yet.
-    fn by_column(&self, by: &BlockedBy) -> Result<Option<ByColumn>> {
-        Ok(match by {
-            BlockedBy::Item(item) => Some(ByColumn {
-                condition: "by_item = ?1",
-                id: item.0 as i64,
-            }),
-            BlockedBy::Issue(issue) => self.known_issue(issue)?.map(|id| ByColumn {
-                condition: "by_remote = ?1",
-                id,
-            }),
-        })
     }
 
     // ───── Changes ─────
 
     fn change_blockers(&self, item: ItemId, change: BlockerChange, by: Mover, at: u64) -> Result<()> {
-        self.known(item)?;
-        let before = self.item_blockers(item)?;
-        let has = |by: &BlockedBy| before.iter().find(|kept| kept.by.named() == *by);
+        let project = self.known(item)?.project;
+        let kept: Vec<KeptBlocker> = {
+            let kept = self.kept_blockers("i.id = ?1", item.0)?;
+            kept.into_iter().map(|(_, kept)| kept).collect()
+        };
+        let before: Vec<Blocker> = kept.iter().map(|kept| kept.blocker.clone()).collect();
+        let has = |by: &BlockedBy| kept.iter().find(|kept| kept.blocker.by.named() == *by);
         match change {
             BlockerChange::Add(new) => {
+                // An issue that's an item's copy blocks as that item does, once it's sure that the read still counts.
+                let new = match new {
+                    NewBlocker::Issue { ref issue, through, .. } => {
+                        let read = self.live(project, through, issue)?;
+                        match self.owner(read.issue)? {
+                            Some(owner) => NewBlocker::Item(owner),
+                            None => new,
+                        }
+                    }
+                    NewBlocker::Item(_) => new,
+                };
                 let by = match &new {
                     NewBlocker::Item(blocker) => BlockedBy::Item(*blocker),
                     NewBlocker::Issue { issue, .. } => BlockedBy::Issue(issue.clone()),
                 };
-                if has(&by).is_some() {
-                    return Ok(());
+                if let Some(has) = has(&by) {
+                    return match (&has.blocker.by, new) {
+                        // It was known through a tracker that's disconnected, and is through the connected one now.
+                        (
+                            Blocking::Issue {
+                                followed: Followed::Disconnected,
+                                ..
+                            },
+                            NewBlocker::Issue {
+                                issue,
+                                through,
+                                standing,
+                                at,
+                            },
+                        ) => {
+                            let remote = self.know(&self.live(project, through, &issue)?, standing, at)?;
+                            self.follow_again(item, has.id, &issue, remote)?;
+                            self.touch(item, at)
+                        }
+                        (Blocking::Item { .. } | Blocking::Issue { .. }, _) => Ok(()),
+                    };
                 }
-                let (column, id) = match new {
+                let ByColumn { name, id } = match new {
                     NewBlocker::Item(blocker) if blocker == item => return Err(ItemRefusal::BlocksItself.into()),
-                    NewBlocker::Item(blocker) => ("by_item", self.known(blocker)?.id.0 as i64),
-                    NewBlocker::Issue { issue, standing, at } => ("by_remote", self.read_issue(&issue, standing, at)?),
+                    NewBlocker::Item(blocker) => ByColumn {
+                        name: "by_item",
+                        id: self.known(blocker)?.id.0 as i64,
+                    },
+                    NewBlocker::Issue {
+                        issue,
+                        through,
+                        standing,
+                        at,
+                    } => ByColumn {
+                        name: "by_remote",
+                        id: self.know(&self.live(project, through, &issue)?, standing, at)?,
+                    },
                 };
                 self.write(
-                    &format!("INSERT INTO blockers (item, {column}) VALUES (?1, ?2)"),
+                    &format!("INSERT INTO blockers (item, {name}) VALUES (?1, ?2)"),
                     params![item.0 as i64, id],
                 )?;
                 if waits(&self.item_blockers(item)?) {
@@ -218,33 +258,32 @@ impl Items<'_> {
                 }
             }
             BlockerChange::Remove { blocker, by_attempt } => {
+                let blocker = match blocker {
+                    BlockedBy::Issue(issue) => match self.owner(&issue)? {
+                        Some(owner) => BlockedBy::Item(owner),
+                        None => BlockedBy::Issue(issue),
+                    },
+                    BlockedBy::Item(_) => blocker,
+                };
                 let Some(removed) = has(&blocker) else {
                     return Ok(());
                 };
-                if let Some(column) = self.by_column(&blocker)? {
-                    self.write(
-                        &format!("DELETE FROM blockers WHERE {} AND item = ?2", column.condition),
-                        params![column.id, item.0 as i64],
-                    )?;
-                }
+                self.write("DELETE FROM blockers WHERE id = ?1", params![removed.id])?;
                 if waits(&before) {
-                    self.wait_may_be_over(item, &removed.by, WaitEnd::Removed, by_attempt)?;
+                    self.wait_may_be_over(item, &removed.blocker.by, WaitEnd::Removed, by_attempt)?;
                 }
             }
             BlockerChange::Waive => {
                 check_waive(by)?;
-                for blocker in &before {
-                    match (blocker.hold, self.by_column(&blocker.by.named())?) {
-                        (Hold::Waits, Some(column)) => {
+                for KeptBlocker { id, blocker } in &kept {
+                    match blocker.hold {
+                        Hold::Waits => {
                             self.write(
-                                &format!(
-                                    "UPDATE blockers SET waived_at = ?3 WHERE {} AND item = ?2",
-                                    column.condition
-                                ),
-                                params![column.id, item.0 as i64, at as i64],
+                                "UPDATE blockers SET waived_at = ?2 WHERE id = ?1",
+                                params![id, at as i64],
                             )?;
                         }
-                        (Hold::Waits, None) | (Hold::Waived | Hold::Finished, _) => {}
+                        Hold::Waived | Hold::Finished => {}
                     }
                 }
             }
@@ -255,59 +294,53 @@ impl Items<'_> {
         }
     }
 
-    /// Keeps how far `issue` is, as read at `at`, unless a later read is kept; its row.
-    fn read_issue(&self, issue: &TrackerItemId, standing: Standing, at: u64) -> Result<i64> {
-        let known = self.sql(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM tracker_items WHERE id = ?1)",
-            params![issue.to_string()],
-            |row| row.get::<_, bool>(0),
+    /// By its relation `blocker`, `item` waits for `issue` through the row `remote` from now on. It was known through a tracker
+    /// that's disconnected, and may have finished or been reopened since. It's the same blocker, so the item didn't change.
+    fn follow_again(&self, item: ItemId, blocker: i64, issue: &TrackerItemId, remote: i64) -> Result<()> {
+        let Some((_, was)) = self.blockers("b.id = ?1", blocker as u64)?.pop() else {
+            return Ok(());
+        };
+        let finished: bool = self.sql(self.conn.query_row(
+            "SELECT finished FROM remote_items WHERE id = ?1",
+            params![remote],
+            |row| row.get(0),
         ))?;
-        if !known {
-            return Err(ItemRefusal::UnknownIssue.into());
-        }
-        let finished = issue_finished(standing);
-        let kept = self.sql(
-            self.conn
-                .query_row(
-                    "SELECT id, finished, read_at FROM known_issues WHERE tracker_item = ?1",
-                    params![issue.to_string()],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?, row.get::<_, i64>(2)?)),
-                )
-                .optional(),
+        self.write(
+            "UPDATE blockers SET by_remote = ?2, waived_at = CASE WHEN ?3 THEN NULL ELSE waived_at END WHERE id = ?1",
+            params![blocker, remote, finished],
         )?;
-        match kept {
-            None => {
-                self.write(
-                    "INSERT INTO known_issues (tracker_item, finished, read_at) VALUES (?1, ?2, ?3)",
-                    params![issue.to_string(), finished, at as i64],
-                )?;
-                Ok(self.conn.last_insert_rowid())
-            }
-            Some((id, _, read_at)) if read_at > at as i64 => Ok(id),
-            Some((id, was, _)) => {
-                self.write(
-                    "UPDATE known_issues SET finished = ?2, read_at = ?3 WHERE id = ?1",
-                    params![id, finished, at as i64],
-                )?;
-                if was != finished {
-                    self.blocker_moved(&Blocking::Issue(issue.clone()), finished)?;
-                }
-                Ok(id)
-            }
+        match (was.hold, finished) {
+            (Hold::Waits, true) => self.wait_may_be_over(item, &followed(issue), WaitEnd::Finished, None),
+            (Hold::Finished, false) => self.waits_again(item),
+            (Hold::Waits | Hold::Waived, false) | (Hold::Waived | Hold::Finished, true) => Ok(()),
         }
     }
 
     // ───── The end of a wait ─────
 
-    /// `by` was just finished or reopened: what waited for it may go on, or waits again.
-    pub(super) fn blocker_moved(&self, by: &Blocking, finished: bool) -> Result<()> {
-        let Some(column) = self.by_column(&by.named())? else {
-            return Ok(());
+    /// The item `by` was just finished or reopened: what waited for it may go on, or waits again.
+    pub(super) fn item_moved(&self, by: ItemId, project: ProjectId, finished: bool) -> Result<()> {
+        let column = ByColumn {
+            name: "by_item",
+            id: by.0 as i64,
         };
+        self.blocker_moved(column, &Blocking::Item { item: by, project }, finished)
+    }
+
+    /// The same of `issue`, which Piton only knows about, in its row `remote`.
+    pub(super) fn remote_moved(&self, remote: i64, issue: &TrackerItemId, finished: bool) -> Result<()> {
+        let column = ByColumn {
+            name: "by_remote",
+            id: remote,
+        };
+        self.blocker_moved(column, &followed(issue), finished)
+    }
+
+    fn blocker_moved(&self, column: ByColumn, by: &Blocking, finished: bool) -> Result<()> {
         let held: Vec<(ItemId, bool)> = self.rows(
             &format!(
-                "SELECT item, waived_at IS NOT NULL FROM blockers WHERE {} ORDER BY id",
-                column.condition
+                "SELECT item, waived_at IS NOT NULL FROM blockers WHERE {} = ?1 ORDER BY id",
+                column.name
             ),
             params![column.id],
             |row| Ok((ItemId(row.get::<_, i64>(0)? as u64), row.get(1)?)),
@@ -319,7 +352,7 @@ impl Items<'_> {
             return held.into_iter().try_for_each(|(item, _)| self.waits_again(item));
         }
         self.write(
-            &format!("UPDATE blockers SET waived_at = NULL WHERE {}", column.condition),
+            &format!("UPDATE blockers SET waived_at = NULL WHERE {} = ?1", column.name),
             params![column.id],
         )?;
         // One the user had waived held nothing up.
@@ -331,7 +364,7 @@ impl Items<'_> {
 
     /// `item` waited until `by` was gone by `end`. When it doesn't wait any more, that's owed to the attempts it held up,
     /// but `knows`.
-    fn wait_may_be_over(
+    pub(super) fn wait_may_be_over(
         &self,
         item: ItemId,
         by: &Blocking,
@@ -354,7 +387,7 @@ impl Items<'_> {
     }
 
     /// What was owed to `item`'s attempts is old news.
-    fn waits_again(&self, item: ItemId) -> Result<()> {
+    pub(super) fn waits_again(&self, item: ItemId) -> Result<()> {
         self.write(
             "UPDATE attempts SET wait_over = NULL WHERE item = ?1 AND wait_over IS NOT NULL",
             params![item.0 as i64],
