@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Daemon,
+    pi_files::{Deleting, Holder},
     places::{self, kept_checkout},
 };
 use crate::{
@@ -25,7 +26,8 @@ use crate::{
     },
     project::{
         Relation, WorkerPhase, WorkerRefusal,
-        deletion::{DeletionState, WorkerDeletion, WorkerSessions},
+        deletion::{DeletionState, FolderOnDisk, WorkerDeletion, WorkerSessions},
+        identity::FolderId,
         name::Naming,
         place::{CheckoutPlace, PlaceRefusal},
         remote::RemoteRetry,
@@ -338,13 +340,37 @@ impl FirstPrompt {
 #[derive(Debug)]
 struct NewSession {
     project: PathBuf,
-    checkout: NewCheckout,
+    checkout: CheckedCheckout,
     runtime: SessionRuntime,
     item: Option<TrackerItem>,
     choice: Box<crate::pi::models::ModelChoice>,
     gates: session::gates::Gates,
     title: Option<String>,
     prompt: FirstPrompt,
+}
+
+/// A [`NewCheckout`] that was looked at.
+#[derive(Debug)]
+enum CheckedCheckout {
+    Source,
+    NewWorker,
+    /// An existing worker, and its clone's folder, by number and on disk: the session is saved for that one only.
+    Worker {
+        name: String,
+        folder: FolderId,
+        path: PathBuf,
+        clone: FolderOnDisk,
+    },
+}
+
+impl CheckedCheckout {
+    fn requested(&self) -> NewCheckout {
+        match self {
+            CheckedCheckout::Source => NewCheckout::Source,
+            CheckedCheckout::NewWorker => NewCheckout::NewWorker,
+            CheckedCheckout::Worker { name, .. } => NewCheckout::Worker { name: name.clone() },
+        }
+    }
 }
 
 /// A creation request's check: ready to create, or the repository's trust question first.
@@ -409,18 +435,14 @@ impl Records {
             .collect()
     }
 
+    /// Asks `question` with every record held: none changes meanwhile.
+    pub(super) fn read<T>(&self, question: impl FnOnce(&BTreeMap<SessionKey, Record>) -> T) -> T {
+        question(&lock(&self.records))
+    }
+
     /// Every record, whoever's.
     pub fn all(&self) -> Vec<Record> {
         lock(&self.records).values().cloned().collect()
-    }
-
-    /// The sessions in `project`'s worker `name`, active or archived.
-    pub fn in_worker(&self, project: &Path, name: &str) -> Vec<Record> {
-        lock(&self.records)
-            .values()
-            .filter(|r| r.project == project && r.placement.worker_name() == Some(name))
-            .cloned()
-            .collect()
     }
 }
 
@@ -432,13 +454,13 @@ impl Daemon {
     pub(super) fn load_sessions(&self) -> std::result::Result<Vec<SessionKey>, crate::state::StateError> {
         let mut interrupted = Vec::new();
         let mut unread = Vec::new();
-        let state = lock(&self.state);
-        let mut records = lock(&self.records.records);
-        for record in state.sessions()? {
+        // What the deletions and the disk say comes first: the lock order is in `clone_members`.
+        let saved = lock(&self.state).sessions()?;
+        let saved = saved.into_iter().map(|record| {
             // Gone only when nothing is there: what can't be looked at now, or is another project's, keeps its sessions,
             // which don't launch meanwhile.
             let there = record.workspace().is_some() && !places::place_gone(&record);
-            let worker = match (self.session_deletion(&record), there) {
+            let worker = match (self.place_deletion(&record), there) {
                 // Its folder may be moved aside already: its session goes when the deletion is over.
                 (
                     Some(DeletionState::Deleting | DeletionState::Clearing | DeletionState::NotCleared { .. }),
@@ -448,6 +470,12 @@ impl Daemon {
                 (Some(DeletionState::Failed { .. }) | None, false) => CheckoutAtStart::Gone,
                 (None, true) => CheckoutAtStart::There,
             };
+            (record, worker)
+        });
+        let saved: Vec<(Record, CheckoutAtStart)> = saved.collect();
+        let mut records = lock(&self.records.records);
+        let state = lock(&self.state);
+        for (record, worker) in saved {
             let key = record.key;
             match at_start(&record.placement, worker) {
                 None => {
@@ -945,10 +973,25 @@ impl Daemon {
         if let Some(needed) = self.trust_question(&request, caller)? {
             return Ok(Checked::TrustNeeded(needed));
         }
-        match &checkout {
-            NewCheckout::Worker { name } => self.enter_worker(&project, name)?,
-            NewCheckout::Source | NewCheckout::NewWorker => {}
-        }
+        let checkout = match checkout {
+            NewCheckout::Worker { name } => {
+                self.enter_worker(&project, &name)?;
+                let worker = CheckoutPlace::kept_worker(&project, &name)?;
+                let folder = lock(&self.state).clone_folder(worker.source(), worker.checkout())?;
+                let path = worker.checkout().to_path_buf();
+                let clone = FolderOnDisk::of(&path).map_err(|e| RouteError::Project {
+                    message: format!("can't read {}: {e}", path.display()),
+                })?;
+                CheckedCheckout::Worker {
+                    name,
+                    folder,
+                    path,
+                    clone,
+                }
+            }
+            NewCheckout::Source => CheckedCheckout::Source,
+            NewCheckout::NewWorker => CheckedCheckout::NewWorker,
+        };
         Ok(Checked::Ready(Box::new(NewSession {
             project,
             checkout,
@@ -985,7 +1028,10 @@ impl Daemon {
         let has_title = title.is_some();
         let needs = |step: Step| match step {
             Step::Title => !has_title,
-            Step::Worker => matches!(checkout, NewCheckout::NewWorker),
+            Step::Worker => match checkout {
+                CheckedCheckout::NewWorker => true,
+                CheckedCheckout::Source | CheckedCheckout::Worker { .. } => false,
+            },
             Step::Launch | Step::Prompt => true,
         };
         let record = Record {
@@ -998,26 +1044,40 @@ impl Daemon {
             started_by: caller.started_by(),
             title,
             item,
-            placement: Placement::created(&checkout, session::first_step(needs), *choice),
+            placement: Placement::created(checkout.requested(), session::first_step(needs), *choice),
             created_at: now,
             updated_at: now,
             message_at: None,
             model: None,
         };
-        // Asked again: looking the item up may have taken a while, and its worker may be in deletion or gone by now.
-        match &checkout {
-            NewCheckout::Worker { name } => {
-                self.enter_worker(&project, name)?;
-                if !crate::project::workers_dir(&project).is_some_and(|dir| dir.join(name).is_dir()) {
-                    return Err(RouteError::Project {
-                        message: format!("the worker {name} is gone"),
-                    });
-                }
-            }
-            NewCheckout::Source | NewCheckout::NewWorker => {}
-        }
         let held = self.records.lock_of(key).lock_owned().await;
-        self.insert(&record, Some(draft))?;
+        match &checkout {
+            // Asked again, and saved before a deletion of the worker can be accepted: looking the item up may have taken a
+            // while, and the worker may be in deletion, gone, or another one by now. On disk too, where it may have been
+            // removed or replaced by hand: the prompt stays a draft then.
+            CheckedCheckout::Worker {
+                name,
+                folder,
+                path,
+                clone,
+            } => {
+                let gone = || RouteError::Project {
+                    message: format!("the worker {name} is gone"),
+                };
+                match FolderOnDisk::of(path) {
+                    Ok(there) if there == *clone => {}
+                    Ok(_) | Err(_) => return Err(gone()),
+                }
+                self.join_worker(&project, name, || {
+                    let present = lock(&self.state).folder_present(*folder)?;
+                    match present {
+                        true => self.insert(&record, Some(draft)),
+                        false => Err(gone()),
+                    }
+                })?
+            }
+            CheckedCheckout::Source | CheckedCheckout::NewWorker => self.insert(&record, Some(draft))?,
+        }
         // A project the user started a session in; a chat's own session is no such start.
         match record.owner {
             session::Owner::Standalone => {
@@ -1388,7 +1448,10 @@ impl Daemon {
             model: None,
         };
         let key = record.key;
-        self.insert(&record, None)?;
+        match record.placement.worker_name().map(str::to_string) {
+            Some(name) => self.join_worker(&record.project, &name, || self.insert(&record, None))?,
+            None => self.insert(&record, None)?,
+        }
         self.resume_session(key, caller).await?;
         Ok(key)
     }
@@ -1535,7 +1598,7 @@ impl Daemon {
             return Err(refuse("live"));
         }
         if let Some(file) = record.placement.file() {
-            remove_pi_file(file)?;
+            self.remove_pi_file(file, Deleting::Session(key))?;
         }
         self.forget(key)?;
         crate::log!("session {key}: deleted");
@@ -1550,31 +1613,31 @@ impl Daemon {
             path: file.to_path_buf(),
         };
         let file = std::fs::canonicalize(file).map_err(|_| not_one())?;
-        self.refuse_chat_file(&file)?;
-        if let Some(record) = self.records.with_file(&file) {
-            return Err(RouteError::Recorded { session: record.key });
-        }
         if let Some(live) = self.live_with_file(&file.to_string_lossy(), 0) {
             return Err(RouteError::FileInUse { session: live.key });
         }
         if !self.is_project_session_file(project, &file).await {
             return Err(not_one());
         }
+        // Whoever has it, by any of its paths. Right before it's removed: looking at the folder took a while.
+        match self.pi_file_holder(&file, Deleting::File)? {
+            Some(Holder::Session(session)) => return Err(RouteError::Recorded { session }),
+            Some(Holder::Chat(chat)) => return Err(RouteError::ChatFile { chat }),
+            None => {}
+        }
         // Before it's gone: pi may have named it another way.
         let left = lock(&self.state).conversations_in(&file)?;
-        remove_pi_file(&file)?;
+        self.remove_pi_file(&file, Deleting::File)?;
         lock(&self.state).forget_left(&left)?;
         crate::log!("pi session file deleted from {}", project.display());
         Ok(())
     }
 
-    /// Waits for the route lock of every session in `project`'s worker `name`, in key order: a step running there ends
-    /// first, and no step starts until the guards drop. A worker deletion holds them while it stops the pis and moves the
-    /// folder aside, and again for `archive_worker_sessions` once its files are gone; in between, nothing launches in a
-    /// worker in deletion (`enter_worker`, the launch step).
-    pub(super) async fn hold_worker_sessions(&self, project: &Path, name: &str) -> HeldSessions {
-        let mut keys: Vec<SessionKey> = self.records.in_worker(project, name).iter().map(|r| r.key).collect();
-        keys.sort_unstable();
+    /// Waits for the route lock of every session of `keys`, which are in their order: a step running there ends first, and no
+    /// step starts until the guards drop. A worker deletion holds its sessions' while it stops the pis and moves the folder
+    /// aside, and again for `archive_worker_sessions` once its files are gone; in between, nothing launches in a worker in
+    /// deletion (`enter_worker`, the launch step).
+    pub(super) async fn hold_sessions(&self, keys: Vec<SessionKey>) -> HeldSessions {
         let mut held = Vec::with_capacity(keys.len());
         for key in keys {
             held.push((key, self.records.lock_of(key).lock_owned().await));
@@ -1582,53 +1645,53 @@ impl Daemon {
         HeldSessions(held)
     }
 
-    /// Applies a deleted worker to its sessions (`CheckoutDeleted`), or deletes the ones its confirmation listed with
-    /// their pi files, under the locks `held` took. Their pis must have ended.
-    pub(super) fn archive_worker_sessions(&self, deletion: &WorkerDeletion, held: HeldSessions) {
+    /// Applies a deleted worker to its sessions, those of `there` whose locks are `held` (`CheckoutDeleted`), or deletes the
+    /// ones its confirmation listed with their pi files. One that runs again, in another folder, is left alone. Each is tried;
+    /// the first error is the answer, and doing it again goes on with what's left.
+    pub(super) fn archive_worker_sessions(
+        &self,
+        deletion: &WorkerDeletion,
+        there: &[SessionKey],
+        held: HeldSessions,
+    ) -> Result<()> {
         let name = &deletion.name;
+        let mut failed = None;
         for (key, _guard) in held.0 {
+            if !there.contains(&key) || self.session(key).is_some() {
+                continue;
+            }
             let Some(record) = self.records.get(key) else { continue };
             // A chat's session keeps its conversation: the chat goes to History with it (`retire_chat`).
+            // So does one that went on in another conversation since it was listed: nobody agreed to lose that.
             let fate = match record.owner {
-                session::Owner::Standalone if deletion.listed.contains(&key) => deletion.sessions,
-                session::Owner::Standalone | session::Owner::Chat { .. } => WorkerSessions::Archive,
+                session::Owner::Standalone => deletion.sessions_end(key, record.placement.file()),
+                session::Owner::Chat { .. } => WorkerSessions::Archive,
             };
             let outcome = match fate {
-                WorkerSessions::Archive => match self.record(key).map(|r| r.placement) {
-                    Ok(Placement::Worker {
+                WorkerSessions::Archive => match record.placement {
+                    Placement::Worker {
                         worker: WorkerPlacement::Archived { .. },
-                    }) => Ok(()),
-                    Ok(_) => self.transition(key, Event::CheckoutDeleted).map(|after| match after {
-                        Some(_) => crate::log!("session {key}: archived: its worker {name} was deleted"),
-                        None => crate::log!("session {key}: removed with its worker {name}"),
-                    }),
-                    Err(e) => Err(e),
+                    } => Ok(()),
+                    Placement::Worker { .. } | Placement::Source { .. } => {
+                        self.transition(key, Event::CheckoutDeleted).map(|after| match after {
+                            Some(_) => crate::log!("session {key}: archived: its worker {name} was deleted"),
+                            None => crate::log!("session {key}: removed with its worker {name}"),
+                        })
+                    }
                 },
                 WorkerSessions::Delete => {
-                    let file = record.placement.file().filter(|file| self.only_session_with(key, file));
-                    file.map_or(Ok(()), |f| remove_pi_file(f))
+                    let file = record.placement.file();
+                    file.map_or(Ok(()), |file| self.remove_pi_file(file, Deleting::Session(key)))
                         .and_then(|()| self.forget(key))
                         .map(|()| crate::log!("session {key}: deleted with its worker {name}"))
                 }
             };
             if let Err(e) = outcome {
                 crate::log!("session {key}: {e}");
+                failed.get_or_insert(e);
             }
         }
-    }
-
-    /// Whether pi's `file` is session `key`'s alone: no other session and no chat has it, by any path. When that can't be
-    /// told, it isn't.
-    fn only_session_with(&self, key: SessionKey, file: &Path) -> bool {
-        let Ok(chats) = lock(&self.state).chat_files() else {
-            return false;
-        };
-        let records = self.records.all();
-        let others = records.iter().filter(|r| r.key != key);
-        !others
-            .filter_map(|r| r.placement.file())
-            .chain(&chats)
-            .any(|other| may_be_same_file(other, file))
+        failed.map_or(Ok(()), Err)
     }
 
     /// Renames a session in any state; a live one's pi gets the name too.
@@ -1869,10 +1932,21 @@ impl Daemon {
             let event = match outcome {
                 Ok(Done::Step) => Event::StepDone { next: next() },
                 Ok(Done::Launched { file }) => Event::Launched { file, next: next() },
-                Ok(Done::WorkerCreated { name }) => Event::WorkerCreated {
-                    name,
-                    next: next().unwrap_or(Step::Launch),
-                },
+                Ok(Done::WorkerCreated { name }) => {
+                    let event = Event::WorkerCreated {
+                        name: name.clone(),
+                        next: next().unwrap_or(Step::Launch),
+                    };
+                    match self.join_worker(&record.project, &name, || self.transition(key, event)) {
+                        Ok(_) => continue,
+                        // Someone deletes the worker already: the session still waits for one, with its prompt.
+                        Err(RouteError::WrongState { message, .. }) => {
+                            let refusal = WorkerRefusal::Failed { message };
+                            return self.step_failed(key, StepError::Worker { refusal });
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
                 Ok(Done::CheckoutGone) => {
                     crate::log!("session {key}: its worker is gone");
                     Event::CheckoutDeleted
@@ -2079,7 +2153,7 @@ impl Daemon {
         };
         // Its deletion may have been accepted since the run began: the user ended it, so no one is told it failed. Before
         // its folder is looked at: it may be moved aside already, and the deletion decides what becomes of the session.
-        match self.session_deletion(record) {
+        match self.place_deletion(record) {
             Some(DeletionState::Deleting | DeletionState::Clearing | DeletionState::NotCleared { .. }) => {
                 return Err(StepError::Stopped);
             }
@@ -2088,6 +2162,10 @@ impl Daemon {
         // Whose checkout is there now decides whose trust and settings it would run with: only its own project's.
         let place = match (record.workspace(), self.record_place(record)) {
             (Some(_), Ok(place)) => place,
+            // A prompt it hasn't sent stays with it, to be read or copied: removed with it, it would be lost.
+            (Some(_), Err(PlaceRefusal::Gone { .. })) if run.file().is_none() && self.has_unsent(record.key) => {
+                return Err(StepError::launch(WORKER_GONE));
+            }
             (Some(_), Err(PlaceRefusal::Gone { .. })) | (None, _) => return Ok(Done::CheckoutGone),
             (Some(_), Err(refusal)) => return Err(LaunchError::from(refusal).into()),
         };
@@ -2113,7 +2191,16 @@ impl Daemon {
             }
         }
         self.mark_project(record, &place);
-        self.keep_folder(record, &place);
+        // By the place that was found: a project that was moved has another source than its session's record.
+        if let Relation::Worker { source, name } = place.relation() {
+            let kept = self.join_worker(source, name, || self.keep_folder(record, &place));
+            match kept {
+                Ok(()) => {}
+                // Its deletion was accepted since it was asked above.
+                Err(RouteError::WrongState { .. }) => return Err(StepError::Stopped),
+                Err(e) => return Err(StepError::launch(e.to_string())),
+            }
+        }
         let handle = self
             .integrations
             .fnox_daemon
@@ -2324,15 +2411,11 @@ fn at_start(placement: &Placement, checkout: CheckoutAtStart) -> Option<Placemen
     Some(placement.at_start())
 }
 
-/// The route locks of a worker's sessions, held for a deletion (`hold_worker_sessions`).
-pub(super) struct HeldSessions(Vec<(SessionKey, tokio::sync::OwnedMutexGuard<()>)>);
+/// Why a session whose worker was removed by hand doesn't start.
+const WORKER_GONE: &str = "its worker is gone. The prompt is kept here: copy it to start another session with it";
 
-impl HeldSessions {
-    /// Whether session `key` is one of the worker's.
-    pub(super) fn has(&self, key: SessionKey) -> bool {
-        self.0.iter().any(|(held, _)| *held == key)
-    }
-}
+/// The route locks of a worker's sessions, held for a deletion (`hold_sessions`).
+pub(super) struct HeldSessions(Vec<(SessionKey, tokio::sync::OwnedMutexGuard<()>)>);
 
 /// What a step that succeeded comes to.
 enum Done {
@@ -2378,56 +2461,9 @@ async fn within_local_time<T>(
     }
 }
 
-/// Whether two paths are one file, also through a link, or may be: one of them can't be looked at.
-fn may_be_same_file(a: &Path, b: &Path) -> bool {
-    use std::{io::ErrorKind, os::unix::fs::MetadataExt};
-    if a == b {
-        return true;
-    }
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
-        (Err(e), _) | (_, Err(e)) if e.kind() == ErrorKind::NotFound => false,
-        (Err(_), _) | (_, Err(_)) => true,
-    }
-}
-
-/// Removes pi's session file; one that's already gone is fine.
-fn remove_pi_file(file: &Path) -> Result<()> {
-    match std::fs::remove_file(file) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(RouteError::State {
-            message: format!("can't delete {}: {e}", file.display()),
-        }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn one_file_by_two_paths() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let at = |path: &str| dir.path().join(path);
-        std::fs::create_dir(at("sessions")).unwrap();
-        std::os::unix::fs::symlink(at("sessions"), at("link")).unwrap();
-        for file in ["sessions/a.jsonl", "sessions/b.jsonl"] {
-            std::fs::write(at(file), "{}").unwrap();
-        }
-        assert!(may_be_same_file(&at("sessions/a.jsonl"), &at("link/a.jsonl")));
-        assert!(!may_be_same_file(&at("sessions/a.jsonl"), &at("link/b.jsonl")));
-        assert!(!may_be_same_file(&at("sessions/a.jsonl"), &at("link/gone")));
-        // One that can't be looked at may be any.
-        std::fs::create_dir(at("closed")).unwrap();
-        std::fs::write(at("closed/c.jsonl"), "{}").unwrap();
-        let mode = |mode| std::fs::set_permissions(at("closed"), std::fs::Permissions::from_mode(mode)).unwrap();
-        mode(0o000);
-        let unknown = may_be_same_file(&at("closed/c.jsonl"), &at("sessions/a.jsonl"));
-        mode(0o755);
-        assert!(unknown);
-    }
 
     /// Waiting for another worker and reading the remote may take any time; work on this Mac adds up to the limit.
     #[tokio::test(start_paused = true)]

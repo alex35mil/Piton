@@ -67,6 +67,14 @@ let windowScreens: [Screen] = [
         "session-picker-stages", "The session picker over sessions in every stage", data: Fixtures.stages,
         steps: ["key command+t"]),
     window("session-actions", "A session's actions", session: Fixtures.Session.idle, steps: ["key command+k"]),
+    window(
+        "delete-worker", "What deleting a worker takes, with an agent still working in it",
+        session: Fixtures.Session.working, data: Fixtures.deletingWorker,
+        steps: ["key command+k", "wait 200", "type delete worker", "wait 200", "key return", "wait 400"]),
+    window(
+        "delete-worker-chat", "What deleting a worker takes whose chat stays in the list",
+        session: Fixtures.Session.working, data: Fixtures.deletingUnknownWorker,
+        steps: ["key command+k", "wait 200", "type delete worker", "wait 200", "key return", "wait 400"]),
     window("project-picker", "New Session's projects", session: Fixtures.Session.idle, steps: ["key command+n"]),
     window(
         "new-session", "A new session's prompt", session: Fixtures.Session.idle, steps: ["key shift+command+n"]),

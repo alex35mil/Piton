@@ -848,7 +848,7 @@ impl Placement {
 
     /// A new session's first state, at its first step: in `checkout`, or waiting for its new worker, to launch with
     /// `choice`.
-    pub fn created(checkout: &super::draft::NewCheckout, first: Step, choice: ModelChoice) -> Placement {
+    pub fn created(checkout: super::draft::NewCheckout, first: Step, choice: ModelChoice) -> Placement {
         let creating = Lifecycle::Creating {
             run: Run::first(choice.clone()),
             step: first,
@@ -857,7 +857,7 @@ impl Placement {
             super::draft::NewCheckout::Source => Placement::Source { lifecycle: creating },
             super::draft::NewCheckout::Worker { name } => Placement::Worker {
                 worker: WorkerPlacement::Active {
-                    name: name.clone(),
+                    name,
                     lifecycle: creating,
                 },
             },
@@ -939,7 +939,7 @@ mod tests {
     #[test]
     fn a_first_run_goes_live_on_the_file_pi_named() {
         let creating = Placement::created(
-            &super::super::draft::NewCheckout::Source,
+            super::super::draft::NewCheckout::Source,
             Step::Title,
             ModelChoice::default(),
         );
@@ -975,7 +975,7 @@ mod tests {
     #[test]
     fn a_new_worker_waits_then_becomes_active() {
         let creating = Placement::created(
-            &super::super::draft::NewCheckout::NewWorker,
+            super::super::draft::NewCheckout::NewWorker,
             Step::Title,
             ModelChoice::default(),
         );

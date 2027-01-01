@@ -105,6 +105,7 @@ impl Daemon {
             }
         };
         if let Some(path) = &path {
+            self.failed_deletion_over(path);
             recorded(lock(&self.state).making_clone(path, crate::session::now_ms()), path);
         }
         let made = self.make_worker(source, request, phase).await;

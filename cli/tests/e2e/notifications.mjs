@@ -1095,6 +1095,25 @@ const tests = {
         phone.close();
         mac.close();
     },
+    async "an unread session deleted with its worker has its notification taken back"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        for (const more of [{ delete_sessions: true }, {}]) {
+            const session = await liveSession(phone, ctx.ws, { title: "Done", checkout: "new_worker" });
+            assert.ok(session.key, session.error);
+            const shown = await service.wait(shows(session.key));
+            const from = service.pushes.length;
+            const path = session.workspace;
+            const { seen } = await phone.req("worker.delete_check", { path });
+            assert.deepEqual(await phone.req("worker.delete", { path, seen, ...more }), { state: "deleting" });
+            const back = await service.wait(handled(session.key), from);
+            assert.equal(back.body.piton.at, shown.body.piton.at);
+            await until(async () => !(await entryOf(phone, session.key)), "gone from the list");
+            assert.equal(sql(ctx, "SELECT COUNT(*) FROM unread_sessions"), "0");
+            assert.equal(sql(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ${session.key}`), more.delete_sessions ? "0" : "1");
+        }
+        phone.close();
+    },
     "a worker that vanished while the daemon was down has its sessions' notifications taken back": {
         // Keeps one session at its launch, before pi names a file.
         options: { slowPi: SLOW_PI },

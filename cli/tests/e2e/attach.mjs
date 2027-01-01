@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { piton, pitonArgs, startSession, testEnv, writeConfig } from "./config.mjs";
+import { piton, pitonArgs, startOf, startSession, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
@@ -111,18 +111,6 @@ async function pitonCli(ctx, args) {
     p.stderr.on("data", (d) => (err += d));
     const { code } = await new Promise((r) => p.on("exit", (code) => r({ code })));
     return { code, out, err };
-}
-
-/// When process `pid` started, in microseconds since 1970, as the kernel has it (`kern.proc.pid`).
-function startOf(pid) {
-    const read = `
-import ctypes, struct, sys
-name = (ctypes.c_int * 4)(1, 14, 1, int(sys.argv[1]))
-info, size = ctypes.create_string_buffer(648), ctypes.c_size_t(648)
-assert ctypes.CDLL(None).sysctl(name, 4, info, ctypes.byref(size), None, ctypes.c_size_t(0)) == 0
-seconds, micros = struct.unpack_from("<qi", info.raw, 0)
-print(seconds * 1000000 + micros)`;
-    return BigInt(execFileSync("python3", ["-I", "-c", read, String(pid)], { encoding: "utf8" }).trim());
 }
 
 function alive(pid) {

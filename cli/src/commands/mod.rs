@@ -532,6 +532,10 @@ enum WorkerAction {
         /// name them).
         #[usage(long)]
         with_children: bool,
+        /// The `seen` of an earlier refusal (`--json`): the flags answer for what that named, and nothing else. Refused when
+        /// the worker changed since (default: they answer for whatever is there).
+        #[usage(long)]
+        seen: Option<String>,
     },
 }
 

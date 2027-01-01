@@ -467,34 +467,76 @@ says "worker".
   or Canceled); the Neovim plugin asks once and sends it again. Children still in progress don't refuse. It refuses with
   the uncommitted changes and unpushed commits (`lines`) and the sessions the user flagged (`flagged`, "Flags") unless
   forced, before changing anything, for every worker it deletes. Both are in one `leftovers` refusal, so forcing it
-  answers for nothing that wasn't shown. Then it deletes the worker as below and waits until its clone is
+  answers for nothing that wasn't shown. Each of the two refusals carries what it's about (`seen`, text to pass back as it is):
+  `--seen` with the flags makes them answer for that and no more, and anything else there by then is `changed`. The Neovim
+  plugin asks that way. Without `--seen` the flags mean whatever is there. Then it deletes the worker as below and waits until its clone is
   moved aside. For one whose files couldn't all be removed, it tries again, waits for that, and refuses with
   `not_cleared` when some are still left.
 - **Deleting a worker** (`daemon/worker_deletions.rs`, over `project/deletion.rs`) is one operation in the background
   for every caller. It uses no network and leaves the source as it is.
-  1. **Accepted** after local checks only: the worker exists, nothing differs from what the user confirmed, nothing
-     would be lost unforced, and mise is installed when it's on. It never waits for the source's lock or a session's
-     running step. The deletion of each worker is saved (`worker_deletions`) with what was agreed to: which folder it is
-     (device and inode) and the sessions the confirmation listed. The apps get their answer. The folder is the one the
-     user was asked about: another one at the path by then (the worker deleted and made again, say) is `changed`, for an
-     agent's `delete_worker` too.
-  2. **Stopping:** nothing launches in the workers from here on (a resume, a new session, or a message is refused).
-     Their pis stop at once, then their sessions' locks are taken, so a step going on ends first. Work that a session
-     left behind meanwhile refuses an unforced deletion.
-  3. **Moved aside:** the clone is renamed to `<repo>.workers/.deleted/<name>-<time>`, in one step, so a failure leaves
-     the whole worker. Only the folder that was agreed to is moved: with another one or a link at its path, or when it
-     can't be told, the deletion fails. All the workers' folders are looked at before the first is moved. mise's trust in it is dropped just before, and given back when the rename fails. Its row goes,
-     and whoever waits (the CLI, an agent) gets their answer. Its sessions stay listed as deleting, and its name taken.
-  4. **Cleared:** its files are removed (another folder at the place it was moved to stays, as `NotCleared`), `.piton/.local` first, as a link; the clones of one deletion at the same time,
+  1. **Accepted** after local checks only: the worker exists, nothing differs from what the user was shown, nothing
+     would be lost unasked, and mise is installed when it's on. It never waits for the source's lock or a session's
+     running step. Each worker's deletion is saved (`clone_deletions`, by its folder's number), a parent's and its children's
+     in one transaction. The apps get their answer.
+  2. **Stopping:** nothing launches in the workers from here on (a resume, a new session, or a message is refused). What puts a
+     session into a clone goes through `Daemon::join_worker`: a new session, one whose worker was just made, a resumed file, and
+     a launch, which takes the clone it found. Accepting a deletion excludes all of them, and looks once more at the sessions,
+     their conversations, flags, and unsent prompts, and the chat, in one step with saving it (`daemon/clone_members.rs`, which has
+     the order of the locks). So each comes before it and counts as a change, or after it and is refused. Their pis stop at once, then their sessions' locks
+     are taken, so a step going on ends first. A process of theirs that can't be ended fails the deletion, unless it was
+     forced by hand.
+  3. **Looked at again:** every clone is where it was, and its work is what was agreed to. This is after the sessions ended
+     and after a restart, so none of them adds anything between the look and the move. A difference fails the deletion with all
+     workers whole, their sessions stopped. A clone that a daemon that stopped had moved already is saved as moved before that, so
+     its record and its sessions are seen to whatever becomes of the others.
+  4. **Moved aside:** the clone is renamed to `<repo>.workers/.deleted/<name>-<time>`, in one step, so a failure leaves
+     the whole worker. mise's trust in it is dropped first, and given back when the rename fails. Then its work is compared
+     again, its files last, with only the rename after it: the others were looked at, and moved, meanwhile. What's saved
+     while that look runs can be missed (the log says how long it was). What was moved is
+     looked at once more: another folder goes back. That it's moved is saved, with its row marked deleted, before any file is
+     removed, and whoever waits (the CLI, an agent) gets their answer. Its sessions stay listed as deleting, and its name taken.
+  5. **Cleared:** its files are removed, `.piton/.local` first, as a link, and only when `.piton` is the clone's own folder; the clones of one deletion at the same time,
      which is faster than one by one. Then its sessions are archived, or the ones the confirmation listed are deleted,
-     each with its pi file unless another session or a chat has that file too. Conversations that were archived before
-     stay, also those of an earlier worker of the same name. A parent's chat moves to History (unless it went on in
-     another worker meanwhile). Each worker leaves the list when its own files are gone.
+     each with its pi file unless someone else has it (`daemon/pi_files.rs`). One that's on another file than the confirmation
+     listed (pi's `new_session`) is archived. A parent's chat moves to History (unless it
+     went on in another worker meanwhile). Each worker leaves the list when its own files are gone.
+
+  **What it's for.** A deletion names one folder on disk, by its inode and when it was made (`FolderOnDisk`): a move keeps
+  both, and a copy, a link, or a folder made later at the path has others. Only that one is moved, and only its files are
+  removed. After a restart the clone is at its path, or aside because the daemon stopped right after the move. At neither, or
+  when it can't be told, the deletion fails and nothing is deleted.
+
+  **Its sessions** are those whose folder is the clone's row, and the one that runs the worker's parent's chat there
+  (`CloneMembers::of`): what's listed, stopped, and archived goes by that. One that only has the worker's name, from a clone that
+  was removed without Piton, isn't listed and isn't touched; while it runs, the deletion is refused, since it has the same folder.
+  Until they and the chat are put away, the deletion isn't over: an error there is `NotCleared` too, and tried again. In a clone
+  Piton has no record of, which is nobody's, the chat that has a session there is named in the confirmation and stays: only that
+  session is archived.
+
+  **What the user was shown** (`DeleteSeen`) comes back with their answer, from the apps, an agent's questions, and the plugin,
+  and is compared as far as it was shown: the folder, the sessions, the parent's chat with its session, and which were busy; the
+  children's workers; the work, the flagged sessions, and those with an unsent prompt; and each session's conversation, when the
+  sessions are deleted too: its file, and its newest message unless it was shown doing something. The work is two fingerprints. One has the files' names and kinds of
+  change, the names of everything in listed folders and submodules, and the commits. The other has each of these files' size,
+  inode, and times, and the indexes that go with the worker, each file in them with its content's hash, so more edits to a listed file
+  and another staged version of it ask again. An unsent prompt counts by a hash of its text and images. Not when the confirmation showed an agent at work there: it edits all the time, and the question says that its further
+  edits to these files go too. A new file, commit, or session always asks again.
+
+  **The work that would be lost** (`project/leftovers.rs`, `project/only_here.rs`, `project/linked_worktrees.rs`): changed and new files, whatever the settings
+  show, and the commits only this clone has: of branches and `HEAD` when no remote has them; of tags and other refs, each
+  stash, what an unfinished rebase, merge, or cherry-pick holds (a rebase's autostash is in no list), linked worktrees, and
+  submodules, unless the source has them too, since a clone starts as its copy. Of a linked worktree also what's staged, which the
+  clone's Git folder keeps, and every change when it's inside the clone. Left out: ignored files, files Git was told not
+  to look at, and what only the reflog has. Git that fails is listed as work that may be lost.
 
   A parent's children go first, deepest first; the first failure ends it, and the workers not reached yet stay. A failed
   deletion is kept on the worker that was asked for, until the user keeps the worker (`worker.keep`, or by resuming or
   starting a session there) or deletes it again. A daemon restart goes on where it was, without resuming the workers'
   sessions. Asking again while it goes on joins it. Each step is logged with how long it took.
+
+  **When the record can't be saved,** a deletion isn't accepted, no file is removed after the move (`NotCleared`, tried again by
+  the user or the next start), and a worker whose failed deletion can't be forgotten stays shown as failed: a restart would go
+  on with it.
 
   **Files that can't be removed.** While a folder's files are being deleted, macOS's listing of it can skip a run of
   them (seen in 3 of 16 clones of about 100,000 files; not reproduced since), and `remove_dir_all` then fails on a
@@ -575,16 +617,11 @@ says "worker".
     source checkout's chain. `"allow"` writes the protected files without asking, through the same approval path;
     `"deny"` refuses creation (`update_denied`) and leaves the source as it is after shipping, saying why; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
     `"allow"` counts only once the user trusts the repository.
-  - An incoming-PR review that the pi package's `/pr` tools left untouched isn't an uncommitted change. Piton reads
-    `.piton/.local/pull-requests/<number>/checkout.json`, which pi writes, and checks four fields: `phase`,
-    `location.root`, and `workspace.{headSha, indexTree, diskCommit}`.
-  - The review is untouched when all of these hold: the phase is `contributorReview` or `fixes`, the record's root is
-    this worker, HEAD is detached at `headSha`, the index tree is `indexTree`, and the files on disk equal
-    `diskCommit` with nothing untracked.
-  - Any edit, untracked file, or staging change is still a leftover. Unpushed commits are reported as usual.
-  - A review in `rebasing`, `rebased`, `committingFixes`, or `committedFixes` is always a leftover. The tools keep
-    HEAD detached, so an unpublished fix commit, rebase result, or rebase in progress is on no branch, and Git
-    status can be clean.
+  - An incoming-PR review of the pi package's `/pr` tools stages the pull request's files, so a worker with one that isn't
+    finished or restored has uncommitted changes like any other, also while nobody touched it. Piton reads
+    `.piton/.local/pull-requests/<number>/checkout.json`, which pi writes, for two fields: `phase` and `location.root`.
+    The record only adds to the list: that a review in
+    `rebasing`, `rebased`, `committingFixes`, or `committedFixes` has work that isn't published.
 - **`piton tools`:** prints the registry of tools a repository can configure for itself, as JSON. The registry
   (`project/tools.rs`) covers environment managers (mise, direnv, Nix, devbox), agents (`AGENTS.md`, `.agents/`,
   `.pi/`, `.piton/`), and editors (Neovim, VS Code, Zed, JetBrains). Each entry lists the repository files the tool
@@ -609,7 +646,7 @@ says "worker".
     source's workers is refused (`not_a_worker`, `outside_project`).
   - Follow-up questions come after the first answer and before anything changes: a parent's children's workers, and
     uncommitted or unpushed work or flagged sessions, which offer "Delete anyway" every time, whatever the settings
-    say. The agent hears only that the user kept the worker, never of a flag.
+    say. Each answer is for what its question showed: when that's different by then, the agent hears `changed`. The agent hears only that the user kept the worker, never of a flag.
   - The questions wait their turn in the session's questions ("Questions" under "The channel to the daemon"); a
     delete the user allowed for this session while its question waited is answered without showing it.
   - Only the wait for the first answer is tied to the agent's connection: closing it withdraws the question. Once
@@ -916,11 +953,13 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   `clear_failed {message}` (they can't resume); none of these is in the record. With "Delete
   Sessions Too", the ones the confirmation listed are deleted instead, each with its file unless another session or a
   chat has that file too (`archive_worker_sessions`, `daemon/route.rs`).
+- **Removing pi's file** goes through `daemon/pi_files.rs`, for a session, a chat, a worker, or a file in History: it stays while
+  another session or chat has it, by the file and not its path, since an extension can switch a session onto another's.
 - **Discarding** (`session.discard`): a failed first run is removed (a first run pi saved stops on its file
   instead). A failed resume goes back to `stopped`. A worker it created stays: deleting it is the worker's deletion.
 - **Deleting** (`session.delete {session}`) removes a session for good: its record, its draft, and pi's file. Not
   while it's live or creating (`WrongState`: stop it first). `session.delete {project, file}` deletes a pi file of the
-  project's History that no record has; refused when a record holds it (`recorded`), a live pi holds it
+  project's History that no record has; refused when a record holds it, by any path (`recorded`), a live pi holds it
   (`file_in_use`), or it isn't a pi session file directly in one of the project's checkouts' session folders
   (`not_a_session_file`). The apps always confirm first.
 - **Renaming** (`session.rename`) works in any state; a live session's pi gets the name too (`set_session_name`).
@@ -1849,10 +1888,10 @@ arrive out of request order.
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
-| `worker.delete_check {path}` | `{state: "deleting"}` (it's being deleted already), `{state: "gone"}`, or `{state: "ready", worker: {name, path, label?}, sessions: [{key, title?, now, fate, flag?}], chat?: {chat, name, now, flag?}, leftovers: {review?, changes, commits}, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what it's doing (`starting`, `idle`, `working`, `needs_input`, `stopping`, `stopped`) and what deleting does to it (`archived`, `removed`), the parent's chat that moves to History with it, the work it would lose (`changes` and `commits` are each `{state: "listed", first, total}`, at most 200 listed, or `{state: "unreadable", message}` when Git fails; `review` is an incoming PR's unpublished work), and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
+| `worker.delete_check {path}` | `{state: "deleting"}` (it's being deleted already), `{state: "gone"}`, or `{state: "ready", worker: {name, path, label?}, sessions: [{key, title?, now, fate, flag?, unsent}], chat?: {chat, name, now, fate, flag?}, leftovers: {review?, changes, commits}, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what it's doing (`starting`, `idle`, `working`, `needs_input`, `stopping`, `stopped`) and what deleting does to it (`archived`, `removed`), whether its box has a prompt that was never sent, the chat that runs there (`fate`: `history`, its parent's, which moves to History with it, or `stays`), the work it would lose (`changes` and `commits` are each `{state: "listed", first, total}`, at most 200 listed, or `{state: "unreadable", message}` when Git fails; `commits` has the stashes too; `review` is an incoming PR's unpublished work), and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
 | `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
-| `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's folder, sessions, or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
+| `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's folder, sessions, or leftovers differ from `seen`, a listed file was written again with no agent shown at work, a session is busy or flagged that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
 | `trust.decide {workspace, about, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` as `about` says (`repository`, `folder`, or `fnox`; one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
@@ -4136,7 +4175,8 @@ who has it, as JSON; "Failed starts" under "Sessions"), `previews` and `preview_
 its session's project and a place for the item it's for, which nothing fills in yet; the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
 on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
-project folder's number, and the ones the user always allows on the host; "Project apps"), and `items`, `comments`,
+project folder's number, and the ones the user always allows on the host; "Project apps"), `clone_deletions` (the worker
+deletions that aren't over, each by its clone's folder; "Workers"), and `items`, `comments`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
 `pull_requests` (the work done on it; "Attempts" below), and `blockers` (what it waits for; "What blocks an
 item" below), and `trackers` and `remote_items` (a project's connections, and the issues known through them; "Issues on a
@@ -4150,6 +4190,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   the new place is a new project, and the sessions of its missing workers are archived, or removed when they never had a
   conversation.
 - A project can be known without being used: a favorite's chat needs one. The recent list has only used ones.
+- A clone's row is `deleting` from when its deletion is accepted, and changes with that deletion (`state/worker_deletions.rs`).
 - A deleted clone's row stays, and a clone made later at its path is another row. So a session, which keeps its folder, still
   names the clone it ran in after that was deleted. A clone listed while it's being made keeps that number.
 - A row answers only for its own kind and project: a repository put where a worker's clone was is a project of its own. Only
@@ -4203,7 +4244,8 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - A clone Piton has no record of making gets a row without a base when a session or a list has to name it. It stays
   unrecorded: no item, and no parent's work claims it.
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git
-  configuration, read when it's needed. Trust, host answers for project apps, chats, drafts, relations, and deletions still
+  configuration, read when it's needed. A deletion is kept under its folder's number, and still removes only the folder on disk
+  it was agreed to for. Trust, host answers for project apps, chats, drafts, and relations still
   refer to a project by its path.
 
 **Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Nothing calls it yet:

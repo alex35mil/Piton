@@ -205,6 +205,21 @@ impl State {
             .map(|kept| kept.map(|folder| FolderId(folder as u64)))
     }
 
+    /// The sessions whose folder is `folder`: that run in it, or, archived, ran there.
+    pub fn sessions_in_folder(&self, folder: FolderId) -> Result<Vec<SessionKey>, StateError> {
+        let keys = self
+            .conn()
+            .prepare("SELECT id FROM sessions WHERE folder = ?1 ORDER BY id")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([folder.0 as i64], |row| {
+                        row.get::<_, i64>(0).map(|key| key as SessionKey)
+                    })?
+                    .collect()
+            });
+        self.sql(keys)
+    }
+
     /// Session `key` launches in `source`'s clone just found at `path`: it's the session's folder from now on, also when the
     /// one it had was removed without Piton and this one was made in its place.
     pub fn session_in_clone(&self, key: SessionKey, source: &Path, path: &Path) -> Result<(), StateError> {

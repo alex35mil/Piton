@@ -722,9 +722,9 @@ fn handle(
         ViewRequest::WorkerKeep { path } => {
             // Known by its source, as one that's gone: another folder may be at its path.
             let known = daemon.failed_deletion_source(&path).unwrap_or_else(|| path.clone());
-            Handled::Now(checked_worker(daemon, &known).map(|_| {
-                daemon.keep_worker(&path);
-                json!({})
+            Handled::Now(checked_worker(daemon, &known).and_then(|_| {
+                daemon.keep_worker(&path).map_err(|e| e.to_string())?;
+                Ok(json!({}))
             }))
         }
         // The session list shows how it goes on.
@@ -1015,6 +1015,9 @@ fn handle(
                 mode,
                 from: crate::session::SentBy::User,
             };
+            if let Err(e) = daemon.enter_session_worker(session) {
+                return Handled::Now(Err(e.to_string()));
+            }
             let daemon = daemon.clone();
             match view_command(find(session), watcher, command) {
                 Handled::Now(result) => Handled::Now(result),

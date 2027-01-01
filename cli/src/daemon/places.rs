@@ -164,17 +164,17 @@ impl Daemon {
 
     /// Keeps the clone a launch found `record`'s session in as its folder. One found through a link the user left when they
     /// moved the project stays named by the place it was kept with.
-    pub(super) fn keep_folder(&self, record: &Record, place: &CheckoutPlace) {
+    ///
+    /// In [`Daemon::join_worker`]. One that can't be kept is an error: a deletion goes by it.
+    pub(super) fn keep_folder(&self, record: &Record, place: &CheckoutPlace) -> Result<(), RouteError> {
         match &record.placement {
             Placement::Worker {
                 worker: WorkerPlacement::Active { .. },
             } if place.source() == record.project && record.workspace().as_deref() == Some(place.checkout()) => {
-                let kept = lock(&self.state).session_in_clone(record.key, place.source(), place.checkout());
-                if let Err(e) = kept {
-                    crate::log!("session {}: can't keep the folder it runs in: {e}", record.key);
-                }
+                lock(&self.state).session_in_clone(record.key, place.source(), place.checkout())?;
+                Ok(())
             }
-            Placement::Worker { .. } | Placement::Source { .. } => {}
+            Placement::Worker { .. } | Placement::Source { .. } => Ok(()),
         }
     }
 

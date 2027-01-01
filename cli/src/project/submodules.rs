@@ -69,6 +69,30 @@ pub(super) fn with_work(checkout: &Path, counted: Counted) -> Result<Vec<String>
     Ok(found)
 }
 
+/// The Git folders of `checkout`'s checked-out submodules, nested ones too, wherever each one's `.git` says it is.
+pub(super) fn git_folders(checkout: &Path) -> Result<Vec<PathBuf>, String> {
+    fn add(repository: &Repository<'_>, found: &mut Vec<PathBuf>) -> Result<(), String> {
+        for (path, submodule) in repository.submodules()? {
+            let folder = git::read(&submodule.folder, &["rev-parse", "--absolute-git-dir"])
+                .map_err(|e| format!("submodule {path}: {e}"))?;
+            found.push(PathBuf::from(folder));
+            add(&submodule, found)?;
+        }
+        Ok(())
+    }
+    let folder = checkout
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", checkout.display()))?;
+    let mut found = Vec::new();
+    let repository = Repository {
+        checkout: &folder,
+        folder: folder.clone(),
+        parts: Vec::new(),
+    };
+    add(&repository, &mut found)?;
+    Ok(found)
+}
+
 /// The submodules of `checkout` that are set never to show as changed on disk, at another commit either
 /// (`ignore = all`), nor when their folder is gone: the daemon's Git lists those, since it's told on the command line what to ignore.
 pub(super) fn hidden(checkout: &Path) -> HashSet<String> {

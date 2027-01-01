@@ -391,6 +391,69 @@ test("a deletion the user turns down keeps the agent and its tab", function()
     equal(tabs_before - 1, #vim.api.nvim_list_tabpages())
 end)
 
+test("an edit made while the agent is deleted is asked about, and kept on no", function()
+    local agent = { path = directory("edited worker"), label = "Edited" }
+    local function open(name, text)
+        local buf = vim.fn.bufadd(agent.path .. "/" .. name)
+        vim.fn.bufload(buf)
+        if text then vim.api.nvim_buf_set_lines(buf, 0, -1, false, { text }) end
+        return buf
+    end
+    local function run(list)
+        local agreed, later, plain = open("agreed", "one"), open("later"), open("plain")
+        local agreed_too = open("agreed too", "one")
+        replace(cli, "delete", function()
+            -- Neovim goes on while piton deletes.
+            vim.api.nvim_buf_set_lines(later, 0, -1, false, { "typed meanwhile" })
+            vim.api.nvim_buf_set_lines(agreed_too, 0, -1, false, { "more of it" })
+            return { kind = "deleted", stopped = 0 }
+        end)
+        local asked = answers(list)
+        close.delete(agent)
+        equal(2, #asked)
+        assert(asked[1]:find("agreed\nagreed too", 1, true), asked[1])
+        assert(asked[2]:find("later\nagreed too", 1, true), asked[2])
+        equal({ false, false }, { vim.api.nvim_buf_is_valid(agreed), vim.api.nvim_buf_is_valid(plain) })
+        return later, agreed_too
+    end
+    local later, agreed_too = run({ true, false })
+    equal({ "typed meanwhile" }, vim.api.nvim_buf_get_lines(later, 0, -1, false))
+    equal({ "more of it" }, vim.api.nvim_buf_get_lines(agreed_too, 0, -1, false))
+    vim.api.nvim_buf_delete(later, { force = true })
+    vim.api.nvim_buf_delete(agreed_too, { force = true })
+    later, agreed_too = run({ true, true })
+    equal({ false, false }, { vim.api.nvim_buf_is_valid(later), vim.api.nvim_buf_is_valid(agreed_too) })
+end)
+
+test("each answer is for what its question showed, and a change since keeps the agent and its tab", function()
+    local agent = { path = directory("changed worker"), label = "Changed" }
+    vim.cmd("tabnew")
+    vim.cmd("tcd " .. vim.fn.fnameescape(agent.path))
+    local tabs_before = #vim.api.nvim_list_tabpages()
+    local replies = {
+        { kind = "has_children", path = agent.path, children = { "#13 oauth" }, seen = '{"n":1}' },
+        { kind = "leftovers", path = agent.path, lines = { "dirty" }, seen = '{"n":2}' },
+        { kind = "changed", path = agent.path },
+    }
+    local commands = {}
+    replace(util, "exec", function(cmd)
+        commands[#commands + 1] = table.concat(vim.list_slice(cmd, 5), " ")
+        local refusal = table.remove(replies, 1)
+        return { code = 4, stdout = vim.json.encode({ type = "worker_refused", refusal = refusal }) }
+    end)
+    local told = {}
+    replace(vim, "notify", function(message)
+        told[#told + 1] = message
+    end)
+    local asked = answers({ true, true })
+    close.delete(agent)
+    equal({ "--json", '--with-children --seen {"n":1} --json', '--force --with-children --seen {"n":2} --json' }, commands)
+    equal(2, #asked)
+    equal(tabs_before, #vim.api.nvim_list_tabpages())
+    assert(table.concat(told, "\n"):find("changed since you were asked; nothing was deleted", 1, true), vim.inspect(told))
+    vim.cmd("tabclose")
+end)
+
 test("cli passes the answers and describes the new refusals", function()
     local commands = {}
     replace(util, "exec", function(cmd)

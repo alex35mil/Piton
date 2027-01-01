@@ -145,7 +145,7 @@ The named checkout tools, registered by the PR extension, work in the **current 
 - `restore_incoming_pr_checkout` ends the review in this checkout and returns it to the recorded start: the same branch at the same revision, or the same detached revision. When that branch moved or was deleted meanwhile, the checkout stays detached at the starting revision and says so.
 - It refuses while there are edits, untracked files, an unpublished fix commit, or an active rebase; resolve those through the tools first.
 - Confirm unsaved buffers are safe before restoring.
-- Deleting a worker whose review is untouched needs no restore: `piton worker delete` treats it as clean, and the next checkout of the PR takes the record over.
+- Deleting a worker needs no restore, and the next checkout of the PR takes the record over. An unfinished review's staged files count as uncommitted changes, so the deletion asks the user.
 
 **Cleanup:**
 

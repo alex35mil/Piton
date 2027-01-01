@@ -35,6 +35,60 @@ function M.close_tab(agent)
     })
 end
 
+--- The names of `buffers`, for a question.
+---@param buffers AgentBuffer[]
+---@return string
+local function names(buffers)
+    local all = vim.tbl_map(function(buffer)
+        return buffer.name
+    end, buffers)
+    return table.concat(util.head(all, 15), "\n")
+end
+
+--- Closes the deleted agent's tab and its buffers: their files are gone. An edit the user didn't agree to discard, made while
+--- the deletion ran, has its only copy in its buffer, so they're asked; on no, those buffers and the tab stay.
+---@param agent Agent
+---@param discarded table<integer, integer> The `changedtick` each unsaved buffer had when the user agreed to discard it.
+local function close_deleted(agent, discarded)
+    local edited = vim.tbl_filter(function(buffer)
+        return buffer.modified and discarded[buffer.buf] ~= buffer.tick
+    end, M.agent_buffers(agent.path))
+    local keep = {}
+    if #edited > 0 then
+        local message = "Agent "
+            .. agent.label
+            .. " is deleted. Edited meanwhile, and never saved:\n"
+            .. names(edited)
+        if not config.confirm(message .. "\n\nDiscard these edits?") then
+            for _, buffer in ipairs(edited) do
+                keep[buffer.buf] = true
+            end
+        end
+        -- The question let the user edit again, where it doesn't block.
+        for _, buffer in ipairs(M.agent_buffers(agent.path)) do
+            local asked = vim.iter(edited):any(function(other)
+                return other.buf == buffer.buf and other.tick == buffer.tick
+            end)
+            if buffer.modified and not asked and discarded[buffer.buf] ~= buffer.tick then
+                keep[buffer.buf] = true
+            end
+        end
+    end
+    local tab = tabs.find(agent.path)
+    if tab and vim.tbl_isempty(keep) then
+        vim.cmd("tabclose " .. vim.api.nvim_tabpage_get_number(tab))
+    end
+    for _, buffer in ipairs(M.agent_buffers(agent.path)) do
+        if not keep[buffer.buf] then
+            pcall(vim.api.nvim_buf_delete, buffer.buf, { force = true })
+        end
+    end
+    log.info("Deleted agent: " .. agent.path)
+    if not vim.tbl_isempty(keep) then
+        log.info("Its unsaved buffers stay open: save them somewhere else")
+    end
+end
+
 --- Deletes the agent after every question is answered; its tab stays open until then.
 ---@param agent Agent
 function M.delete(agent)
@@ -42,14 +96,12 @@ function M.delete(agent)
         local unsaved = vim.tbl_filter(function(buffer)
             return buffer.modified
         end, M.agent_buffers(agent.path))
+        local discarded = {}
         if #unsaved > 0 then
-            local names = vim.tbl_map(function(buffer)
-                return buffer.name
-            end, unsaved)
-            local message = "Unsaved changes in agent "
-                .. agent.label
-                .. ":\n"
-                .. table.concat(util.head(names, 15), "\n")
+            for _, buffer in ipairs(unsaved) do
+                discarded[buffer.buf] = buffer.tick
+            end
+            local message = "Unsaved changes in agent " .. agent.label .. ":\n" .. names(unsaved)
             if not config.confirm(message .. "\n\nDiscard and delete?") then
                 log.info("Kept agent: " .. agent.path)
                 return
@@ -57,7 +109,7 @@ function M.delete(agent)
         end
 
         -- The daemon checks a parent's children, then leftovers with flagged sessions, before it changes anything: each
-        -- answer retries.
+        -- answer retries, for what its question showed.
         local force, with_children = false, false
         local result = cli.delete(agent.path, force, with_children)
         if result.kind == "refused" and result.refusal.kind == "has_children" then
@@ -70,7 +122,7 @@ function M.delete(agent)
                 return
             end
             with_children = true
-            result = cli.delete(agent.path, force, with_children)
+            result = cli.delete(agent.path, force, with_children, result.refusal.seen)
         end
         if result.kind == "refused" and result.refusal.kind == "leftovers" then
             local message = "Agent " .. agent.label .. cli.leftovers(result.refusal)
@@ -79,21 +131,13 @@ function M.delete(agent)
                 return
             end
             force = true
-            result = cli.delete(agent.path, force, with_children)
+            result = cli.delete(agent.path, force, with_children, result.refusal.seen)
         end
 
         if result.kind == "refused" then
             util.refuse("Can't delete agent " .. agent.label .. ": " .. cli.describe(result.refusal))
         elseif result.kind == "deleted" then
-            local tab = tabs.find(agent.path)
-            if tab then
-                vim.cmd("tabclose " .. vim.api.nvim_tabpage_get_number(tab))
-            end
-            -- Its files are gone; buffers left open would point at nothing.
-            for _, buffer in ipairs(M.agent_buffers(agent.path)) do
-                pcall(vim.api.nvim_buf_delete, buffer.buf, { force = true })
-            end
-            log.info("Deleted agent: " .. agent.path)
+            close_deleted(agent, discarded)
         end
     end)
 end
@@ -102,6 +146,7 @@ end
 ---@field buf integer
 ---@field name string Path relative to the agent.
 ---@field modified boolean
+---@field tick integer Its `changedtick`: another one after every edit.
 
 --- Buffers whose file is inside the agent.
 ---@param path string
@@ -112,7 +157,12 @@ function M.agent_buffers(path)
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
         local name = vim.api.nvim_buf_get_name(buf)
         if vim.startswith(name, prefix) then
-            table.insert(buffers, { buf = buf, name = name:sub(#prefix + 1), modified = vim.bo[buf].modified })
+            table.insert(buffers, {
+                buf = buf,
+                name = name:sub(#prefix + 1),
+                modified = vim.bo[buf].modified,
+                tick = vim.api.nvim_buf_get_changedtick(buf),
+            })
         end
     end
     return buffers

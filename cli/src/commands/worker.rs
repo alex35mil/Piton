@@ -67,11 +67,19 @@ pub async fn run(config: &DaemonConfig, action: WorkerAction, json: bool) -> Exi
             path,
             force,
             with_children,
-        } => ControlRequest::WorkerDelete {
-            path,
-            force,
-            with_children,
-        },
+            seen,
+        } => {
+            let seen = seen.as_deref().map(crate::project::deletion::DeleteSeen::decode);
+            match seen.transpose() {
+                Ok(seen) => ControlRequest::WorkerDelete {
+                    path,
+                    force,
+                    with_children,
+                    seen,
+                },
+                Err(message) => return report(Err(message)),
+            }
+        }
     };
     let response = match control(&config.socket, request).await {
         Ok(response) => response,
