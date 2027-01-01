@@ -22,7 +22,7 @@
 # whether it saw PITON_WORKSPACE_MARKER in `fake-fnox-env`; each start appends a line to `fake-fnox-starts`: how it reads
 # its secrets, `daemon` or `direct`; and its pid to `fake-fnox-pids`.
 # `daemon clear` appends its arguments to `fake-fnox-cleared`. Every call appends its command to `fake-fnox-commands`.
-# `config-files` fails in a folder whose `fnox.toml` says `broken`.
+# `config-files` lists `fake-fnox-imported` too while it's there, and fails while it or the folder's `fnox.toml` says `broken`.
 reading=daemon
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -78,12 +78,13 @@ case "$1 $2" in
     hang_while fake-fnox-starts-daemon
     ;;
 "config-files "*)
-    if grep -q broken "$PWD/fnox.toml" 2>/dev/null; then
+    if grep -q broken "$PWD/fnox.toml" "$FAKE_FNOX_DIR/fake-fnox-imported" 2>/dev/null; then
         echo 'Error: fnox::config::invalid_toml' >&2
         exit 1
     fi
     echo "$FAKE_FNOX_DIR/fake-fnox-config/config.toml"
     [ -e "$PWD/fnox.toml" ] && echo "$PWD/fnox.toml"
+    [ -e "$FAKE_FNOX_DIR/fake-fnox-imported" ] && echo "$FAKE_FNOX_DIR/fake-fnox-imported"
     true
     ;;
 "proxy run")

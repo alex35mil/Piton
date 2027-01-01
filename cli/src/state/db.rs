@@ -332,8 +332,25 @@ impl State {
         self.trust_changes.get()
     }
 
+    fn trust_changed(&self) {
+        self.trust_changes.set(self.trust_changes.get() + 1);
+    }
+
     /// Records what's known for `key`, replacing anything earlier.
     pub fn set_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
+        self.write_trust(key, record)?;
+        self.trust_changed();
+        Ok(())
+    }
+
+    /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
+    pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
+        let removed = self.delete_trust(key)?;
+        self.trust_changed();
+        Ok(removed)
+    }
+
+    fn write_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
         let grants = serde_json::to_string(&record.grants).map_err(|e| StateError::Encoding {
             path: self.path.clone(),
             reason: e.to_string(),
@@ -345,18 +362,14 @@ impl State {
                 params![key.source(), record.decision.name(), grants, record.decided_at],
             )
             .map_err(|source| sqlite(&self.path, source))?;
-        self.trust_changes.set(self.trust_changes.get() + 1);
         Ok(())
     }
 
-    /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
-    pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
-        let removed = self
-            .conn
+    fn delete_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
+        self.conn
             .execute("DELETE FROM trust WHERE source = ?1", params![key.source()])
-            .map_err(|source| sqlite(&self.path, source))?;
-        self.trust_changes.set(self.trust_changes.get() + 1);
-        Ok(removed > 0)
+            .map(|n| n > 0)
+            .map_err(|source| sqlite(&self.path, source))
     }
 
     /// Records each of `records`, or forgets the key of one that's `None`: all of them, or none when one fails.
@@ -366,11 +379,13 @@ impl State {
         let tx = self.conn.unchecked_transaction().map_err(failed)?;
         for (key, record) in records {
             match record {
-                Some(record) => self.set_trust(*key, record)?,
-                None => self.reset_trust(*key).map(drop)?,
+                Some(record) => self.write_trust(*key, record)?,
+                None => self.delete_trust(*key).map(drop)?,
             }
         }
-        tx.commit().map_err(failed)
+        tx.commit().map_err(failed)?;
+        self.trust_changed();
+        Ok(())
     }
 
     /// The tables with rows besides this host's identity: state an import over this database would lose.
@@ -611,11 +626,14 @@ mod tests {
             )
             .unwrap();
         let claims = [(first, Some(after.clone())), (second, Some(after.clone()))];
+        let changes = state.trust_changes();
         assert!(state.replace_trust(&claims).is_err());
+        assert_eq!(state.trust_changes(), changes, "nothing changed");
         assert_eq!(state.trust(first).unwrap(), Some(before));
         assert_eq!(state.trust(second).unwrap(), None);
         state.conn.execute_batch("DROP TRIGGER full").unwrap();
         state.replace_trust(&claims).unwrap();
+        assert_eq!(state.trust_changes(), changes + 1);
         assert_eq!(state.trust(second).unwrap(), Some(after.clone()));
         state.replace_trust(&[(first, None), (second, Some(after))]).unwrap();
         assert_eq!(state.trust(first).unwrap(), None);

@@ -708,6 +708,8 @@ async function listed(ctx) {
 
 const lists = {
     async "the session list starts no program, and shows changed settings, fnox files, and favorites"(ctx) {
+        const imported = join(ctx.dir, "fake-fnox-imported");
+        writeFileSync(imported, "");
         // The global folder in a repository, with a `.piton/` of its own: reading it asks Git.
         const global = join(ctx.dir, "config");
         mkdirSync(join(global, ".piton"));
@@ -738,6 +740,14 @@ const lists = {
         await touch();
         await comes(undefined);
         writeFileSync(join(ctx.ws, "fnox.toml"), "[proxy]\n# repaired\n");
+        await touch();
+        await comes("faux/faux-2");
+        // The same for one it imports from elsewhere, which fnox doesn't name while it's broken: seen before the retry, 30
+        // seconds later.
+        writeFileSync(imported, "broken\n");
+        await touch();
+        await comes(undefined);
+        writeFileSync(imported, "# repaired\n");
         await touch();
         await comes("faux/faux-2");
         // One where fnox looks too, not there before: its profile's, in `.config`. The next list has it looked at again.

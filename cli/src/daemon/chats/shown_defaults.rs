@@ -90,7 +90,7 @@ impl Work {
 
 /// What defaults were worked out from, as it was just before.
 struct Inputs {
-    files: Vec<(PathBuf, Stamp)>,
+    files: BTreeMap<PathBuf, Stamp>,
     /// `State::trust_changes`.
     trust: u64,
 }
@@ -98,9 +98,21 @@ struct Inputs {
 impl Inputs {
     fn of(files: impl IntoIterator<Item = PathBuf>, trust: u64) -> Self {
         Self {
-            files: files.into_iter().map(|file| (file.clone(), Stamp::of(&file))).collect(),
+            files: files
+                .into_iter()
+                .map(|file| {
+                    let stamp = Stamp::of(&file);
+                    (file, stamp)
+                })
+                .collect(),
             trust,
         }
+    }
+
+    /// These and the files of `earlier`.
+    fn and(mut self, earlier: Inputs) -> Self {
+        self.files.extend(earlier.files);
+        self
     }
 
     fn changed(&self, trust: u64) -> bool {
@@ -161,11 +173,14 @@ impl Daemon {
         let mut all = lock(&self.shown_defaults.0);
         let shown = all.entry(source.clone()).or_default();
         if shown.work.due(trust, Instant::now()) {
-            shown.work = Work::Running;
+            let earlier = match std::mem::replace(&mut shown.work, Work::Running) {
+                Work::Done { from, .. } => from.files.into_keys().collect(),
+                Work::NotYet | Work::Running => Vec::new(),
+            };
             let (daemon, scope) = (self.clone(), scope.clone());
             tokio::spawn(async move {
                 let working = daemon.clone();
-                let worked = tokio::task::spawn_blocking(move || working.work_out_defaults(&scope)).await;
+                let worked = tokio::task::spawn_blocking(move || working.work_out_defaults(&scope, earlier)).await;
                 let worked = worked.unwrap_or_else(|e| {
                     crate::log!("chats: working out the defaults ended: {e}");
                     (Inputs::of([], trust), None)
@@ -176,12 +191,17 @@ impl Daemon {
         shown.defaults.clone()
     }
 
-    /// `scope`'s defaults now, and what they come from; none when they can't be read. Starts Git and fnox.
-    fn work_out_defaults(&self, scope: &ChatScope) -> (Inputs, Option<ChatDefaults>) {
+    /// `scope`'s defaults now, and what they come from; none when they can't be read. Starts Git and fnox. What couldn't be
+    /// read may not say every file it comes from, so then the `earlier` ones count too: one of them may be what broke it.
+    fn work_out_defaults(&self, scope: &ChatScope, earlier: Vec<PathBuf>) -> (Inputs, Option<ChatDefaults>) {
         // What they come from first, so a change meanwhile counts as one.
         let trust = lock(&self.state).trust_changes();
+        let earlier = Inputs::of(earlier, trust);
         let from = Inputs::of(self.defaults_come_from(scope), trust);
-        (from, self.chat_defaults(scope).ok())
+        match self.chat_defaults(scope) {
+            Ok(defaults) => (from, Some(defaults)),
+            Err(_) => (from.and(earlier), None),
+        }
     }
 
     /// Every path whose change can change `scope`'s defaults. Read granting nothing, so a file that can't be used is there
