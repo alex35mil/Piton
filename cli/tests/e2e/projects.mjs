@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
 import { liveSession, projectID } from "./config.mjs";
-import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const socket = (ctx) => join(ctx.dir, "state/piton.sock");
 /// The rows `query` gives, each its columns joined with `|`.
@@ -160,20 +160,20 @@ await runCases({
         c.close();
     },
 
-    // The remote takes its time: the clone is there and listed before it's on its base branch and recorded.
+    // Its checkout waits: the clone is there and listed before it's done and recorded.
     async "a clone listed while it's being made keeps its number"(ctx) {
         await trust(ctx);
-        const slow = join(ctx.dir, "slow-upload-pack");
-        writeFileSync(slow, '#!/bin/sh\nsleep 3\nexec git-upload-pack "$@"\n', { mode: 0o755 });
-        git(ctx.source, "config", "remote.origin.uploadpack", slow);
+        const checkout = pausedCheckout(ctx);
         const c = viewClient(socket(ctx));
         const project = await projectID(c, ctx.source);
         const list = async () => (await c.req("project.workers", { project })).workers;
         let done = false;
         const making = create(ctx, "slow", "github:o/r#1").finally(() => (done = true));
+        await until(async () => checkout.reached(), "it didn't get to its checkout");
         let listed;
         await until(async () => ([listed] = await list()) && listed !== undefined, "it isn't listed");
         assert.deepEqual([done, listed.item_id, listed.base.kind], [false, undefined, "default"], "before it's done");
+        checkout.release();
         await making;
         const [made] = await list();
         assert.deepEqual([made.id, made.item_id, made.base], [listed.id, "github:o/r#1", { kind: "recorded", branch: "main" }]);

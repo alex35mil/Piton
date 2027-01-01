@@ -7,6 +7,7 @@
 
 pub mod changes;
 pub mod deletion;
+pub mod depot;
 pub mod diff;
 pub mod files;
 pub mod git;
@@ -15,6 +16,7 @@ mod leftovers;
 mod linked_worktrees;
 pub mod name;
 mod only_here;
+mod passed_on;
 pub mod place;
 mod pr_review;
 pub mod private_files;
@@ -23,6 +25,7 @@ pub mod shipped;
 mod submodules;
 pub mod tools;
 pub mod update;
+mod variables;
 mod worker;
 
 use std::path::{Path, PathBuf};

@@ -2,7 +2,7 @@
 // test's configuration, a view client that answers worker questions, the agent channel, and the loop that runs each test
 // against a daemon of its own.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import net from "node:net";
@@ -16,6 +16,16 @@ const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
+
+/// Holds the making of a worker at its checkout, in the project's own hook: `reached()` says whether one waits there, and
+/// `release()` lets it and later ones go on. It waits half a minute at most, also when nobody is left to release it.
+export function pausedCheckout(ctx) {
+    const [paused, released] = ["paused", "released"].map((name) => join(ctx.dir, `checkout-${name}`));
+    const wait = `i=0; while [ ! -e '${released}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done`;
+    mkdirSync(join(ctx.source, ".git/hooks"), { recursive: true });
+    writeFileSync(join(ctx.source, ".git/hooks/post-checkout"), `#!/bin/sh\ntouch '${paused}'\n${wait}\n`, { mode: 0o755 });
+    return { reached: () => existsSync(paused), release: () => writeFileSync(released, "") };
+}
 
 function setup(dir) {
     const agent = join(dir, "agent");

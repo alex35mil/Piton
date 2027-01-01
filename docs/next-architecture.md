@@ -327,10 +327,10 @@ It's a review item, and it keeps today's rules, which differ from those for the 
 The daemon's own Git, for clones, fetches, and pushes, uses the login the user's Git has, for any host:
 
 - **SSH:** the user's SSH agent and keys.
-- **HTTPS:** the user's own login helper: the keychain, `gh`, or another. It runs outside the sandbox, with only the user's and the system's Git configuration, so the keychain stays closed to sandboxed sessions.
+- **HTTPS:** the user's own login helper, when Piton knows it: the keychain, `gh`, or Git's `store` and `cache`. Others are refused with a message that says what works instead ("Git logins Piton can use" in `docs/daemon.md`). It runs outside the sandbox, with only the user's and the system's Git configuration, so the keychain stays closed to sandboxed sessions.
 - **A scope with its own Git login,** a key or a token, uses only that.
 
-**A login never meets the repository's code.** Hooks and settings in a clone can run programs that agents wrote. So the daemon talks to remotes from a small repository of its own, and moves commits between it and the clone without a login. The clone's hooks and settings don't apply there. The clone's record of the remote's branches is updated too, so pushed work doesn't look unpushed when the clone is deleted. Checking files out still runs in the clone's sandbox with the user's hooks, as today. A hook the project wants before a push runs first, in the clone, in the sandbox, without the login. Submodules and large files (Git LFS) need the same treatment, which #1070 has to work out before it replaces today's way.
+**A login never meets the repository's code.** Hooks and settings in a clone can run programs that agents wrote. So the daemon talks to remotes from a small repository of its own, and moves commits between it and the clone without a login. The clone's hooks and settings don't apply there. The clone's record of the remote's branches is updated too, so pushed work doesn't look unpushed when the clone is deleted. Checking files out still runs in the clone's sandbox with the user's hooks, as today. A hook the project wants before a push runs first, in the clone, in the sandbox, without the login. Submodules and large files (Git LFS) go the same way, from the addresses Piton remembers for the project. Where there's none it can use, Piton refuses and says what to do. How it works is in `docs/design.md`, "The project's depot".
 
 **An agent's own Git:**
 

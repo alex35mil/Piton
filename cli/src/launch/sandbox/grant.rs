@@ -413,6 +413,7 @@ pub fn liftability(rule: &Rule, credentials: Credentials) -> Liftability {
                 PitonArea::StateFolder => Floor(FloorItem::StateFolder),
                 PitonArea::ControlSocket => Floor(FloorItem::ControlSocket),
                 PitonArea::PiCredentials => Floor(FloorItem::PiCredentials),
+                PitonArea::GitLogin => Floor(FloorItem::Credential),
                 // Allows only; a deny of them would be new.
                 PitonArea::Logs
                 | PitonArea::SshWrapper

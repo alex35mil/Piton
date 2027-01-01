@@ -44,6 +44,8 @@ pub enum PitonArea {
     ControlSocket,
     /// pi's credentials in its agent directory ([`PI_CREDENTIALS`]), closed to the commands the daemon runs.
     PiCredentials,
+    /// Where the user's Git logins are, closed to what the daemon runs in a clone (`git_login.rs`).
+    GitLogin,
 }
 
 impl PitonArea {
@@ -79,6 +81,9 @@ impl PitonArea {
             PitonArea::PiCredentials => {
                 "pi's credentials (provider logins, MCP OAuth tokens): only pi's own process reads them; a command \
                  reaches them only on the host"
+            }
+            PitonArea::GitLogin => {
+                "a Git login of yours: the daemon signs in itself, and what it runs in a clone can't"
             }
         }
     }

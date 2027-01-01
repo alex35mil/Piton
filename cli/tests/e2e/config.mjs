@@ -162,9 +162,9 @@ export function insideSandbox(piton) {
 
 /// For a suite of the `cli:test:host` group: inside a sandbox, fails at once with one line naming why and how to run it,
 /// instead of skipping its tests.
-export function requireHost(piton, file, why) {
+export function requireHost(piton, file, why, task = "cli:test:host") {
     if (!insideSandbox(piton)) return;
-    console.error(`FAIL  ${file} needs the host (${why}); run it on the host: mise run cli:test:host`);
+    console.error(`FAIL  ${file} needs the host (${why}); run it on the host: mise run ${task}`);
     process.exit(1);
 }
 

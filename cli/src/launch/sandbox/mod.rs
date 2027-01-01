@@ -11,6 +11,7 @@ mod apply;
     expect(dead_code, reason = "only `work_files` asks, which has no use yet (#1125)")
 )]
 mod closed;
+mod git_login;
 pub mod grant;
 mod limits;
 pub mod network;
@@ -36,6 +37,7 @@ pub use self::rules::{Apps, Listen, ServiceGrant, Services};
 pub use self::{
     apply::{Contained, Containment, POLICY_ENV, Unreported, contained, containment, exec, inside, report_launched},
     closed::shared_folder_is_open,
+    git_login::GitLogins,
     limits::Limits,
     policy::{
         PitonArea, Provenance, Source, Switch, SwitchBase, WRITE_ROOTS, agent_dir_runtime, nono_version, switch_base,

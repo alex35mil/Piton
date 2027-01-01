@@ -19,6 +19,7 @@ mod control;
 mod conversation;
 mod credentials;
 mod defaults;
+mod depots;
 mod project_apps;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
@@ -77,6 +78,7 @@ pub use self::{
     chats::{ChatEntry, ChatRequestError, ChatState},
     conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
+    depots::folder as depot_folder,
     drafts::TargetRequest as DraftTargetRequest,
     failed_starts::RetryRefusal,
     merge_queue::MergeTurn,

@@ -153,8 +153,10 @@ impl Daemon {
         CheckoutPlace::moved_source(source, &mark).ok()
     }
 
-    /// Keeps what tells `record`'s project from other repositories, now that a launch found it at `place`.
+    /// Keeps what tells `record`'s project from other repositories, now that a launch found it at `place`, and its
+    /// remote's address, before an agent works there.
     pub(super) fn mark_project(&self, record: &Record, place: &CheckoutPlace) {
+        self.remember_address(place.source());
         if let Some(mark) = place.mark()
             && let Err(e) = lock(&self.state).mark_source(&record.project, &mark)
         {

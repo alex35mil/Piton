@@ -19,12 +19,14 @@
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{
+    depot::{CloneEnd, Depot},
     git,
     remote::{self, CommandFailure},
     submodules,
@@ -143,12 +145,40 @@ pub struct Blocked {
     pub files: Vec<String>,
 }
 
-/// How Git runs on a checkout for an update: contained by the sandbox a launch there gets, hooks on.
+/// The files a command reads and writes.
+pub struct Fed {
+    pub input: std::fs::File,
+    /// Where its stdout goes, when it isn't wanted as text.
+    pub output: Option<std::fs::File>,
+}
+
+impl Fed {
+    pub fn input(input: std::fs::File) -> Self {
+        Self { input, output: None }
+    }
+
+    /// `command` with them.
+    pub fn to(self, command: &mut Command) {
+        command.stdin(self.input);
+        if let Some(output) = self.output {
+            command.stdout(output);
+        }
+    }
+}
+
+/// How Git runs for an update: on a checkout contained by the sandbox a launch there gets, hooks on and without a login;
+/// for the remote in the project's depot.
 pub trait GitRunner {
     fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String>;
 
-    /// The same for a command that talks to the remote: ended once it printed nothing for `silence`.
-    fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure>;
+    /// The same with files for its stdin and stdout.
+    fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String>;
+
+    /// The checkout's end of a transfer (`upload-pack`, `receive-pack`), contained the same way.
+    fn clone_end(&self, service: &str) -> Result<CloneEnd, String>;
+
+    /// Runs a depot's command that talks to the remote, ended once it printed nothing for `silence`.
+    fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure>;
 }
 
 /// Why a checkout couldn't be fetched, checked out, or fast-forwarded.
@@ -162,15 +192,15 @@ pub enum UpdateError {
         attempts: u32,
         reason: String,
     },
-    #[error("can't fetch {checkout} inside the sandbox: {stderr}")]
+    #[error("can't fetch {checkout}: {stderr}")]
     Fetch { checkout: PathBuf, stderr: String },
-    #[error(
-        "can't fetch {checkout} inside the sandbox: {stderr}. Sandboxed Git authenticates the way an agent's does: over \
-         SSH, through the SSH agent (`\"$SSH_AUTH_SOCK\" = \"allow\"` in [sandbox.network.unix_socket_connections]), \
-         with `~/.ssh/config`, `~/.ssh/known_hosts`, and the public keys readable, which the standard profile grants; \
-         over HTTPS through the keychain, `\"~/Library/Keychains\" = \"read\"` in [sandbox.filesystem]"
-    )]
-    Authentication { checkout: PathBuf, stderr: String },
+    /// `advice` is what the user can do about it ([`Depot::advice`]).
+    #[error("can't fetch {checkout}: {stderr}. {advice}")]
+    Authentication {
+        checkout: PathBuf,
+        stderr: String,
+        advice: String,
+    },
     #[error("origin has no branch {branch} for {checkout}")]
     NoBranch { checkout: PathBuf, branch: String },
     /// Waits for the user, also when an approval names a commit the remote has since moved past.
@@ -247,10 +277,11 @@ fn decide(
     }
 }
 
-/// Fetches `branch` (what a shipped pull request merged into) inside the sandbox and decides how the source's branch gets to the
+/// Fetches `branch` (what a shipped pull request merged into) through the project's `depot` and decides how the source's branch gets to the
 /// remote's commit, whatever the source has checked out. Changes nothing but the fetched objects and refs.
 pub fn plan_source(
     runner: &dyn GitRunner,
+    depot: &Depot,
     checkout: &Path,
     branch: &str,
     requested: &SourceAnswer,
@@ -262,7 +293,7 @@ pub fn plan_source(
         SourceAnswer::Approve { target, files } => Approved::Files(target, files),
     };
     // Nobody watches this read, so its retries are only logged.
-    let target = match remote::branch_tip(runner, checkout, branch, &|_| {}) {
+    let target = match remote::branch_tip(runner, depot, checkout, branch, &|_| {}) {
         Ok(target) => target,
         Err(UpdateError::NoBranch { .. }) => return Ok(SourcePlan::Gone { branch: branch.into() }),
         Err(e) => return Err(e),
@@ -306,6 +337,14 @@ pub fn plan_source(
     if git::text(checkout, &["merge-base", "--is-ancestor", "HEAD", target.as_str()]).is_err() {
         return stale(format!("{branch} has commits origin/{branch} doesn't"));
     }
+    let fetch_failed = |stderr: String| UpdateError::Fetch {
+        checkout: checkout.to_path_buf(),
+        stderr,
+    };
+    // A partial clone may lack what the questions below look at.
+    depot
+        .complete_checkout(runner, checkout, target.as_str())
+        .map_err(fetch_failed)?;
     let hidden = submodules::hidden(checkout);
     let shown = |entry: &str| {
         let on_disk = entry.strip_prefix(" M ").or(entry.strip_prefix(" D "));
@@ -327,9 +366,10 @@ pub fn plan_source(
         }
         Err(e) => return stale(e),
     }
+    // Files will change: before anyone is asked about them.
+    remote::prepare_checkout(runner, depot, checkout, &target, &|_| {})?;
     let roots = roots(checkout, checkout);
-    let changed = read_fetching(
-        runner,
+    let changed = git::text(
         checkout,
         &[
             "diff",
@@ -388,7 +428,7 @@ pub fn reset_worker(
     // The sandbox can't write these, so the daemon makes each one what the target has, after asking: what differs in
     // the files on disk or in the index (the checkout rewrites a file whose index entry differs), and what's untracked
     // (which the clean would remove). Ignored files stay, as everywhere else.
-    let read = |args: &[&str]| read_fetching(runner, worker, args).map_err(failed);
+    let read = |args: &[&str]| git::text(worker, args).map_err(failed);
     let on_disk = read(&["diff", "--no-renames", "--name-only", "-z", target.as_str(), "--"])?;
     let staged = read(&[
         "diff",
@@ -418,7 +458,7 @@ pub fn reset_worker(
         reason,
     };
     let root = std::fs::canonicalize(worker).map_err(|e| apply_failed(e.to_string()))?;
-    let to = entries(runner, worker, target.as_str(), &approved).map_err(apply_failed)?;
+    let to = entries(worker, target.as_str(), &approved).map_err(apply_failed)?;
     set_entries(worker, &root, &to).map_err(apply_failed)?;
     // Files the daemon just wrote have new stat data: refreshed, the checkout sees them match and leaves them alone.
     // It exits 1 when other files still differ (edits, a conflict), which the checkout then replaces: not a failure.
@@ -487,7 +527,7 @@ pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Resu
     };
     let root = std::fs::canonicalize(checkout).map_err(|e| apply_failed(e.to_string()))?;
     // Everything is read and checked up front, so a refusal comes before anything is written.
-    let to = updates(runner, checkout, target, approved).map_err(apply_failed)?;
+    let to = updates(checkout, target, approved).map_err(apply_failed)?;
     let kept = approved
         .iter()
         .map(|path| Kept::read(checkout, &root, path))
@@ -507,14 +547,14 @@ pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Resu
 
 /// The approved files as `target` has them, for a fast-forward: `HEAD` must really be in its history, and a file it
 /// doesn't have must be one `HEAD` has, so only what the remote removed is removed.
-fn updates(runner: &dyn GitRunner, checkout: &Path, target: &Sha, approved: &[String]) -> Result<Vec<Entry>, String> {
+fn updates(checkout: &Path, target: &Sha, approved: &[String]) -> Result<Vec<Entry>, String> {
     if approved.is_empty() {
         return Ok(Vec::new());
     }
     let head = git::text(checkout, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-    check_history(runner, checkout, &head, target.as_str())?;
-    let from = entries(runner, checkout, &head, approved)?;
-    let to = entries(runner, checkout, target.as_str(), approved)?;
+    check_history(checkout, &head, target.as_str())?;
+    let from = entries(checkout, &head, approved)?;
+    let to = entries(checkout, target.as_str(), approved)?;
     for (from, to) in from.iter().zip(&to) {
         match (from, to) {
             (Entry::Missing { path }, Entry::Missing { .. }) => {
@@ -529,7 +569,7 @@ fn updates(runner: &dyn GitRunner, checkout: &Path, target: &Sha, approved: &[St
 
 /// Whether `ancestor` is in `commit`'s history, by the commits themselves: Git's answer also follows files in the
 /// checkout that say otherwise (grafts, a commit graph), so it only gives the way, and each commit on it is checked.
-fn check_history(runner: &dyn GitRunner, checkout: &Path, ancestor: &str, commit: &str) -> Result<(), String> {
+fn check_history(checkout: &Path, ancestor: &str, commit: &str) -> Result<(), String> {
     let missing = || format!("{ancestor} isn't in the history of {commit}");
     let range = format!("{ancestor}..{commit}");
     let listed = git::text(checkout, &["rev-list", "--parents", "--ancestry-path", &range])?;
@@ -554,7 +594,7 @@ fn check_history(runner: &dyn GitRunner, checkout: &Path, ancestor: &str, commit
     let mut at = ancestor;
     while at != commit {
         let child = *from.get(at).ok_or_else(missing)?;
-        let content = object(runner, checkout, ObjectKind::Commit, child)?;
+        let content = object(checkout, ObjectKind::Commit, child)?;
         let is_parent = commit_header(&content).any(|line| line.strip_prefix("parent ") == Some(at));
         if !is_parent {
             return Err(missing());
@@ -687,9 +727,9 @@ impl ObjectKind {
 }
 
 /// The content of the object `id`, checked against that hash, which the approved commit's leads to.
-fn object(runner: &dyn GitRunner, checkout: &Path, kind: ObjectKind, id: &str) -> Result<Vec<u8>, String> {
+fn object(checkout: &Path, kind: ObjectKind, id: &str) -> Result<Vec<u8>, String> {
     let read = ["cat-file", kind.name(), id];
-    let content = fetching(runner, checkout, &read, || git::bytes(checkout, &read))?;
+    let content = git::bytes(checkout, &read)?;
     // Only the hash: whether the content is as Git would write it today isn't asked.
     let hash = git::feed(
         checkout,
@@ -725,11 +765,11 @@ fn tree_entry(mut content: &[u8], name: &str, id_length: usize) -> Result<Option
 
 /// Each path as `commit` has it, every object on the way checked. A symlink or submodule among them refuses: the daemon
 /// writes only regular files.
-fn entries(runner: &dyn GitRunner, checkout: &Path, commit: &str, paths: &[String]) -> Result<Vec<Entry>, String> {
+fn entries(checkout: &Path, commit: &str, paths: &[String]) -> Result<Vec<Entry>, String> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let content = object(runner, checkout, ObjectKind::Commit, commit)?;
+    let content = object(checkout, ObjectKind::Commit, commit)?;
     let top = commit_header(&content)
         .find_map(|line| line.strip_prefix("tree "))
         .ok_or_else(|| format!("{commit} has no tree"))?;
@@ -740,7 +780,7 @@ fn entries(runner: &dyn GitRunner, checkout: &Path, commit: &str, paths: &[Strin
             let mut tree = top.to_string();
             let mut names = path.split('/').peekable();
             while let Some(name) = names.next() {
-                let content = object(runner, checkout, ObjectKind::Tree, &tree)?;
+                let content = object(checkout, ObjectKind::Tree, &tree)?;
                 let Some((mode, id)) = tree_entry(&content, name, commit.len() / 2)? else {
                     return Ok(missing);
                 };
@@ -751,7 +791,7 @@ fn entries(runner: &dyn GitRunner, checkout: &Path, commit: &str, paths: &[Strin
                     ("100644" | "100755", false) => {
                         return Ok(Entry::File {
                             path: path.clone(),
-                            content: object(runner, checkout, ObjectKind::Blob, &id)?,
+                            content: object(checkout, ObjectKind::Blob, &id)?,
                             blob: id,
                             mode: u32::from_str_radix(&mode[3..], 8).map_err(|e| e.to_string())?,
                         });
@@ -820,32 +860,10 @@ fn is_ancestor(checkout: &Path, ancestor: &Sha, of: &str) -> bool {
     git::text(checkout, &["merge-base", "--is-ancestor", ancestor.as_str(), of]).is_ok()
 }
 
-/// [`git::text`] for a command that may need content a partial clone lacks.
-fn read_fetching(runner: &dyn GitRunner, checkout: &Path, args: &[&str]) -> Result<String, String> {
-    fetching(runner, checkout, args, || git::text(checkout, args))
-}
-
-/// `read`, the host's `git <args>`, tried again after the same command ran in the sandbox: there Git fetches what a
-/// partial clone lacks. What it prints there doesn't count.
-fn fetching<T>(
-    runner: &dyn GitRunner,
-    checkout: &Path,
-    args: &[&str],
-    read: impl Fn() -> Result<T, String>,
-) -> Result<T, String> {
-    read().or_else(|first| {
-        runner
-            .remote(checkout, args, remote::SILENCE)
-            .map_err(|_| first)
-            .and_then(|_| read())
-    })
-}
-
 #[cfg(test)]
 pub mod tests {
-    use std::process::Command;
-
     use super::*;
+    use crate::project::depot::tests::of as depot_of;
 
     /// Runs Git without a sandbox (sandboxes don't nest in a sandboxed test run), recording each command; a hook
     /// installed in the source runs, so tests see what it wrote.
@@ -866,11 +884,34 @@ pub mod tests {
     }
 
     impl GitRunner for Recorder {
-        fn remote(&self, checkout: &Path, args: &[&str], _silence: Duration) -> Result<String, CommandFailure> {
-            // Recorded by its subcommand, without the settings before it.
-            let settings = args.iter().take_while(|arg| **arg == "-c" || arg.contains('=')).count();
+        fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+            self.calls.lock().unwrap().push(args.join(" "));
+            let mut command = Command::new("git");
+            command.arg("-C").arg(checkout).args(args);
+            fed.to(&mut command);
+            crate::project::depot::output(command)
+        }
+
+        fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+            Ok(CloneEnd {
+                command: format!("git {service}"),
+                env: std::env::vars().collect(),
+            })
+        }
+
+        fn remote(&self, mut command: Command, _silence: Duration) -> Result<String, CommandFailure> {
+            // Recorded by its subcommand, without the settings before it: `-C <folder>` and `-c <key>=<value>`.
+            let args: Vec<String> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            let settings = args
+                .chunks(2)
+                .take_while(|pair| pair[0].eq_ignore_ascii_case("-c"))
+                .count()
+                * 2;
             self.calls.lock().unwrap().push(args[settings..].join(" "));
-            let out = Command::new("git").arg("-C").arg(checkout).args(args).output().unwrap();
+            let out = command.output().unwrap();
             match out.status.success() {
                 true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
                 false => Err(CommandFailure::Failed {
@@ -889,6 +930,17 @@ pub mod tests {
         }
     }
 
+    /// [`super::plan_source`] with the project's depot.
+    fn plan_source(
+        runner: &dyn GitRunner,
+        checkout: &Path,
+        branch: &str,
+        requested: &SourceAnswer,
+        rule: PermissionMode,
+    ) -> Result<SourcePlan, UpdateError> {
+        super::plan_source(runner, &depot_of(checkout), checkout, branch, requested, rule)
+    }
+
     /// Brings `worker` to the remote's `branch`, as `Cloned::reset` does.
     fn reset_worker(
         runner: &dyn GitRunner,
@@ -898,7 +950,9 @@ pub mod tests {
         requested: &ProtectedFilesAnswer,
         rule: PermissionMode,
     ) -> Result<(), UpdateError> {
-        let tip = remote::branch_tip(runner, worker, branch, &|_| {})?;
+        let depot = depot_of(source);
+        let tip = remote::branch_tip(runner, &depot, worker, branch, &|_| {})?;
+        remote::prepare_checkout(runner, &depot, worker, &tip, &|_| {})?;
         super::reset_worker(runner, source, worker, branch, &tip, requested, rule)
     }
 
@@ -982,7 +1036,7 @@ pub mod tests {
             (1, 1, 1)
         );
         assert_eq!(
-            super::plan_source(&runner, &source, "main", &SourceAnswer::Ask, PermissionMode::Ask).unwrap(),
+            plan_source(&runner, &source, "main", &SourceAnswer::Ask, PermissionMode::Ask).unwrap(),
             SourcePlan::Current
         );
     }
@@ -1116,8 +1170,16 @@ pub mod tests {
                 }
             }
 
-            fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
-                self.0.remote(checkout, args, silence)
+            fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+                self.0.fed(checkout, args, fed)
+            }
+
+            fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+                self.0.clone_end(service)
+            }
+
+            fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+                self.0.remote(command, silence)
             }
         }
         let (_dir, source, upstream) = repos();
@@ -1297,7 +1359,15 @@ pub mod tests {
                 panic!("nothing to apply: {args:?}")
             }
 
-            fn remote(&self, _checkout: &Path, _args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
+            fn fed(&self, _checkout: &Path, args: &[&str], _fed: Fed) -> Result<String, String> {
+                panic!("nothing to give: {args:?}")
+            }
+
+            fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+                Recorder::default().clone_end(service)
+            }
+
+            fn remote(&self, _command: Command, silence: Duration) -> Result<String, CommandFailure> {
                 Err(CommandFailure::Silent { after: silence })
             }
         }
@@ -1319,18 +1389,19 @@ pub mod tests {
             Err(UpdateError::NoBranch { branch, .. }) if branch == "nope"
         ));
         git(&source, &["remote", "set-url", "origin", "/nonexistent/origin.git"]);
+        // As the user confirms an address they changed.
+        std::fs::remove_file(source.with_file_name("source.depot").join("address.json")).unwrap();
         let failed = plan_source(&runner, &source, "main", &SourceAnswer::Ask, PermissionMode::Ask).unwrap_err();
         assert!(matches!(failed, UpdateError::Fetch { .. }));
         assert!(!failed.to_string().contains("known_hosts"), "no login failed: {failed}");
-        let refused = UpdateError::Authentication {
-            checkout: source,
-            stderr: "Permission denied (publickey).".into(),
-        }
-        .to_string();
+        let depot = depot_of(&worker);
+        let refused = depot.advice("git.example.com", "Permission denied (publickey).");
         assert!(refused.contains("~/.ssh/known_hosts"), "{refused}");
+        let asked = depot.advice("host", "me@host: Permission denied (keyboard-interactive).");
+        assert!(asked.contains("one-time code") && !asked.contains("ssh-add"), "{asked}");
         assert!(
-            refused.contains("`\"$SSH_AUTH_SOCK\" = \"allow\"` in [sandbox.network.unix_socket_connections]"),
-            "names the socket entry: {refused}"
+            refused.contains("credential helper") && refused.contains("`.git/config`"),
+            "names what signs in, and what doesn't: {refused}"
         );
     }
 
@@ -1408,14 +1479,24 @@ pub mod tests {
                 self.git.sandboxed(checkout, args)
             }
 
-            fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
-                let submodules = args[0] == "fetch";
+            fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+                self.git.fed(checkout, args, fed)
+            }
+
+            fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+                self.git.clone_end(service)
+            }
+
+            fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+                let submodules = command
+                    .get_args()
+                    .any(|arg| arg.to_string_lossy().contains("/modules/"));
                 if !submodules || self.dropped.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    return self.git.remote(checkout, args, silence);
+                    return self.git.remote(command, silence);
                 }
                 let away = self.library.with_extension("away");
                 std::fs::rename(&self.library, &away).unwrap();
-                self.git.remote(checkout, args, silence).unwrap_err();
+                self.git.remote(command, silence).unwrap_err();
                 std::fs::rename(&away, &self.library).unwrap();
                 Err(CommandFailure::Silent { after: silence })
             }
@@ -1427,7 +1508,7 @@ pub mod tests {
             library: source.parent().unwrap().join("library"),
             dropped: false.into(),
         };
-        let tip = remote::branch_tip(&runner, &worker, "main", &|_| {}).unwrap();
+        let tip = remote::branch_tip(&runner, &depot_of(&source), &worker, "main", &|_| {}).unwrap();
         assert_eq!(tip.as_str(), head(&upstream));
         assert!(runner.dropped.into_inner());
         git(
@@ -1756,8 +1837,16 @@ pub mod tests {
             }
         }
 
-        fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
-            self.0.remote(checkout, args, silence)
+        fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+            self.0.fed(checkout, args, fed)
+        }
+
+        fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+            self.0.clone_end(service)
+        }
+
+        fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
+            self.0.remote(command, silence)
         }
     }
 

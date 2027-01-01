@@ -60,7 +60,10 @@ every new file.
   A type read by a custom deserializer writes its schema next to it (`described!`).
 - **Git on the host** is started only by `project/git.rs`, whoever needs it: its rules decide what runs and what's read (a
   test fails for another file that starts it). Git that may run a checkout's code goes through the sandbox (`launch/git.rs`).
-  Uncommitted work inside submodules is `project/submodules.rs`.
+  Uncommitted work inside submodules is `project/submodules.rs`. The only Git that signs in to a remote runs in a project's
+  depot, `project/depot/` (the repository and moving commits; `address.rs`, `settings.rs`, `setups.rs` (the one list of login setups, and what a refusal says), `ssh.rs`, and `login.rs` what it may sign in
+  with and where; `remembered.rs`, `programs.rs` (finding the programs it runs, and who may change them), `submodules.rs`, `large_files.rs`, `partial.rs`, `push.rs`); `daemon/depots.rs` opens it.
+  Which of the daemon's variables any Git gets is `project/variables.rs`; what's passed on by name, settings and variables, is sorted by what it names with `project/passed_on.rs`. What runs in a clone meanwhile has no login: `launch/sandbox/git_login.rs`.
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the
