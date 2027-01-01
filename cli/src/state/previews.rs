@@ -202,7 +202,12 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{previews::Content, state::sessions::tests::put_in};
+    use crate::{
+        previews::Content,
+        project::identity::ProjectId,
+        state::sessions::tests::put_in,
+        work::{ItemKind, ItemState, Mover, NewItem, Writer, plain_rules},
+    };
 
     /// A database with `sessions`, all of one project.
     fn with_sessions(path: &std::path::Path, sessions: &[SessionKey]) -> State {
@@ -344,33 +349,49 @@ mod tests {
         row.unwrap()
     }
 
-    fn project(state: &State, source: &str) -> i64 {
-        state.project_at(source.as_ref()).unwrap().unwrap().id.0 as i64
+    fn project(state: &State, source: &str) -> ProjectId {
+        state.project_at(source.as_ref()).unwrap().unwrap().id
     }
 
-    /// An item of the project at `source`, by its number.
+    /// A new item of the project at `source`, by its number in the database.
     fn add_item(state: &State, source: &str) -> i64 {
-        let added = state.conn().execute(
-            "INSERT INTO items (project, number, kind, title, state, rank, created_at, updated_at) \
-             VALUES (?1, 1, 'task', 'Fix login', 'todo', 'a', 1, 1)",
-            params![project(state, source)],
-        );
-        added.unwrap();
-        state.conn().last_insert_rowid()
+        let item = NewItem {
+            project: project(state, source),
+            kind: ItemKind::Task { kind: None },
+            title: "Fix login".into(),
+            text: String::new(),
+            writer: Writer::User,
+            state: ItemState::Todo,
+            by: Mover::User,
+            priority: None,
+            parent: None,
+            labels: Vec::new(),
+        };
+        state.add_item(item, &plain_rules(source.as_ref()), 1).unwrap().id.0 as i64
     }
 
     #[test]
     fn a_preview_is_of_its_sessions_project_also_after_it_moved() {
         let dir = tempfile::tempdir().unwrap();
-        let state = with_sessions(&dir.path().join("piton.db"), &[7, 8]);
-        put_in(&state, "/p/other", 9);
+        // Folders that are there: a project's rules for its items are read from its own.
+        let [app, other] = ["app", "other"].map(|name| {
+            let source = dir.path().join(name);
+            std::fs::create_dir(&source).unwrap();
+            source.canonicalize().unwrap().to_string_lossy().into_owned()
+        });
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        for (source, key) in [(&app, 7), (&app, 8), (&other, 9)] {
+            put_in(&state, source, key);
+        }
         state.use_assistant_folder("/assistant".as_ref()).unwrap();
         put_in(&state, "/assistant", 10);
         let add = |session| {
             let added = state.add_preview_revision(session, "Settings", &variants(&["A"]), &folder("a1"), 1);
             added.unwrap().unwrap().preview
         };
-        let (app, other) = (project(&state, "/p/app"), project(&state, "/p/other"));
+        let item = add_item(&state, &app);
+        let others = add_item(&state, &other);
+        let [app, other] = [app, other].map(|source| project(&state, &source).0 as i64);
         assert_eq!(belongs(&state, add(10)), (None, None));
         let preview = add(7);
         assert_eq!(belongs(&state, preview), (Some(app), None));
@@ -380,8 +401,7 @@ mod tests {
             let statement = "UPDATE previews SET item = ?2 WHERE id = ?1";
             state.conn().execute(statement, params![preview as i64, item])
         };
-        let item = add_item(&state, "/p/app");
-        assert!(name(add_item(&state, "/p/other")).is_err());
+        assert!(name(others).is_err());
         name(item).unwrap();
         state.move_previews(7, 8).unwrap();
         assert_eq!(belongs(&state, preview), (Some(app), Some(item)));
@@ -398,7 +418,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = with_sessions(&dir.path().join("piton.db"), &[7]);
         put_in(&state, "/p/other", 8);
-        let other = project(&state, "/p/other");
+        let other = project(&state, "/p/other").0;
         for orphan in [
             "INSERT INTO previews (session, title) VALUES (99, 'x')".to_string(),
             // Of another project than its session.
