@@ -153,6 +153,9 @@ queued message's images are on pi's agent queue, and an extension's queued custo
 
 - `tool_execution_start` has `toolCallId`, `toolName`, `args`; `tool_execution_update` adds `partialResult`;
   `tool_execution_end` has `result`, `isError`, `durationMs`.
+- pi writes `tool_execution_start` before the tool runs. For the model's own calls it waits until its output took the
+  line; for a `codemode` script's calls it doesn't (pi 1.11.0, read in `rpc-mode.js` and `agent-session.js`,
+  2027-01-01). Either way, whoever reads pi's output can see what the tool does elsewhere first.
 - While a tool runs, `isStreaming` is true and `get_entries` already contains the assistant message with the tool
   call; the tool result appears only after the tool ends.
 - The persisted `toolResult` message carries `durationMs` (when pi measured it) and `timestamp`, taken when the result

@@ -87,7 +87,7 @@ pub use self::{
         Controls, Protected, ProtectedFacts, ProtectedRoots, canonical_target, fixed_entries, fnox_folder, lexical,
         link_entries,
     },
-    run::{Approved, Failed, PiShell, Rerun, RunDecision, RunRequest, Runtime, Why, host_env},
+    run::{Approved, Failed, PiShell, Received, Rerun, RunDecision, RunRequest, Runtime, Why, host_env},
     socket::{FILE, bind, random_hex, serve},
     write::{
         ChangeAnswer, ChangeOutcome, Entry, FileMode, ProtectedAsk, Removable, Removed, WriteAnswer, WriteApproval,

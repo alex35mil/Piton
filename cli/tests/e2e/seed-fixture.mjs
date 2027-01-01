@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
 import { caseJobs, runPool } from "../../../scripts/test-pool.mjs";
-import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, piton, pitonArgs, startedSession, testEnv, writeConfig } from "./config.mjs";
 import { answering, statesOf } from "./questions.mjs";
 import { cli, git, sleep, viewClient } from "./worker-fixture.mjs";
 
@@ -63,11 +63,19 @@ export async function startSeed(name) {
                 const made = await cli({ dir, source: folder(project), env }, ["worker", "create", checkout.name, "--json"]);
                 assert.equal(made.code, 0, made.err);
             }
-            const live = await liveSession(c, folder(project), {
+            let live = await liveSession(c, folder(project), {
                 prompt: session.state.prompt,
                 title: session.title,
                 checkout: checkout.kind === "worker" ? { worker: checkout.name } : "source",
             });
+            // On a busy Mac pi can need longer than the daemon waits for it. It's still starting then, and a retry goes on
+            // with the same pi, as the user's would: a seed's checks are about what's asked, not how fast pi starts. Any
+            // other failure, such as a pi that ended, fails the check.
+            while (live.error === "pi didn't name its session file") {
+                console.log(`slow ${session.title}: pi is still starting`);
+                await c.req("session.retry", { session: live.entry.key });
+                live = await startedSession(c, live.entry.key);
+            }
             assert.equal(live.state, "live", JSON.stringify(live));
             await c.req("session.watch", { session: live.key });
             return live.key;

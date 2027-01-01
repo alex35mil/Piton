@@ -607,7 +607,10 @@ const tests = {
         assert.deepEqual(await refused, { type: "approval", outcome: "denied", reason: "use the old one", notes: [] });
         await sleep(300);
         assert.equal(c.model(key).state.status, "working", "the run goes on");
+        // Each comes over a connection of its own: the second is sent once the first shows, so it's the one behind.
+        await c.wait(() => !question());
         const stopped = approve(text);
+        await shows();
         const behind = approve({ ...text, title: "And this?" });
         await c.wait(() => question()?.waiting === 1);
         const from = c.lines.length;

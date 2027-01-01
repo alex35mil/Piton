@@ -6,6 +6,7 @@
 //   "bash <cmd>" call the bash tool with <cmd>; "rerun <reason>|<cmd>" with <cmd> and a sandbox rerun;
 //                "rerun-host <reason>|<cmd>" with a host rerun
 //   "bash-for <seconds> <cmd>" call the bash tool with <cmd> and that timeout
+//   "late-report <ms> <directive>" do what <directive> says, with pi's report of its first call held back that long
 //   "codemode <script>" call pi's `codemode` tool with <script> (pi must run with `--tools` naming `codemode`)
 //   "edit <path>|<old>|<new>" call pi's `edit` tool on <path>, replacing <old> with <new>
 //   "write <path>" call the `faux_write` tool: pi's own process writes <path> (a block that isn't a bash call), once a
@@ -56,6 +57,35 @@ async function childRelay(target: string): Promise<string> {
     return at;
 }
 
+/**
+ * Holds back pi's next report that a call started, with what pi writes after it, for `ms`. pi goes on as if it was
+ * written, so what the call asks the daemon arrives before the report, as when the daemon reads pi's output late.
+ */
+function holdNextReport(ms: number): void {
+    const stdout = process.stdout as unknown as {
+        _write(chunk: string | Buffer, encoding: BufferEncoding | "buffer", done: () => void): void;
+        _writev: unknown;
+    };
+    const { _write: write, _writev: writev } = stdout;
+    let held: Buffer[] | undefined;
+    const release = () => {
+        stdout._write = write;
+        stdout._writev = writev;
+        write.call(stdout, Buffer.concat(held ?? []), "buffer", () => {});
+    };
+    // One chunk at a time, so each is looked at.
+    stdout._writev = undefined;
+    stdout._write = (chunk, encoding, done) => {
+        if (!held && !String(chunk).includes('"type":"tool_execution_start"')) return write.call(stdout, chunk, encoding, done);
+        if (!held) {
+            held = [];
+            setTimeout(release, ms);
+        }
+        held.push(typeof chunk === "string" ? Buffer.from(chunk, encoding as BufferEncoding) : chunk);
+        done();
+    };
+}
+
 /** Forwards each connection to `target` from this process; either side closing closes the other. */
 async function relay(target: string): Promise<string> {
     const at = path.join(os.tmpdir(), `faux-relay-${process.pid}-${Math.random().toString(36).slice(2, 8)}.sock`);
@@ -96,7 +126,12 @@ export default async function (pi: ExtensionAPI) {
         if (last?.role === "toolResult") {
             return fauxAssistantMessage(fauxText(`tool finished: ${JSON.stringify(last.content).slice(0, 80)}`));
         }
-        const text = directive(context.messages);
+        let text = directive(context.messages);
+        const late = /^late-report (\d+) (.+)$/s.exec(text);
+        if (late) {
+            holdNextReport(Number(late[1]));
+            text = late[2];
+        }
         const call = /^call (\S+)(?: (.+))?$/s.exec(text);
         if (call) return callTools([[call[1], JSON.parse(call[2] ?? "{}")]]);
         const calls = /^calls (.+)$/s.exec(text);
