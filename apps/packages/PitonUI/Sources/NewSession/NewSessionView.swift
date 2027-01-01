@@ -27,15 +27,17 @@ struct NewSessionView: View {
         self.store = store
         self.created = created
         self.sent = sent
+        // As the host has it now: who opens it may have read it a while ago.
+        let prompt = prompt.current(in: store.drafts)
+        let host = store.drafts.first { $0.key == prompt.id }
         _prompt = State(initialValue: prompt)
         let box = PromptDraft(
             store: store, target: prompt.session.target, key: prompt.id,
-            existing: prompt.saved ? prompt.text : nil)
+            existing: prompt.saved ? host?.text : nil)
         // A prompt opened from a tracker item starts with its text, not yet saved.
         if !prompt.saved, !prompt.text.isEmpty { box.edit(prompt.text) }
         _draft = State(initialValue: box)
-        let saved = store.drafts.first { $0.key == prompt.id }?.images ?? []
-        _images = State(initialValue: DraftImages(store: store, draft: box, attached: saved))
+        _images = State(initialValue: DraftImages(store: store, draft: box, attached: host?.images ?? []))
     }
 
     /// The prompt keeps its draft key so the sidebar's draft and this view stay one.
@@ -155,7 +157,7 @@ struct NewSessionView: View {
                 checkout: Binding(get: { prompt.session.checkout }, set: { change(\.checkout, to: $0) }),
                 runtime: Binding(get: { prompt.session.runtime }, set: { change(\.runtime, to: $0) }),
                 workers: workers.map(\.name)),
-            gates: GatesSetting(gates: prompt.session.gates, change: { change(\.gates, to: $0) }))
+            gates: GatesSetting(gates: prompt.session.gates, change: { gates, _ in change(\.gates, to: gates) }))
     }
 
     private func change<Value>(_ part: WritableKeyPath<NewSession, Value>, to value: Value) {

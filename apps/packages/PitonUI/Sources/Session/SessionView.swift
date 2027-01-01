@@ -557,7 +557,7 @@ private struct LiveBox: View {
             let chat = store.chat(running: session)?.chat
             change {
                 if let chat {
-                    try await store.chooseChatModels(chat, .own(choice))
+                    try await store.chooseChatModels(chat, .own(choice), over: pick.over)
                 } else {
                     try await store.choose(session, choice)
                 }
@@ -570,13 +570,15 @@ private struct LiveBox: View {
     private var gates: GatesSetting? {
         if let chat = store.chat(running: session) {
             return chat.gates.map { chatGates in
-                GatesSetting(gates: chatGates) { gates in
-                    actions.run("Gates didn't change") { try await store.setChatGates(chat.chat, gates) }
+                GatesSetting(gates: chatGates) { gates, flipped in
+                    actions.run("Gates didn't change") {
+                        try await store.setChatGate(chat.chat, flipped, asks: gates[flipped])
+                    }
                 }
             }
         }
         return (store.entry(session)?.gates).map { current in
-            GatesSetting(gates: current) { gates in
+            GatesSetting(gates: current) { gates, _ in
                 actions.run("Gates didn't change") { try await store.setGates(session, gates) }
             }
         }

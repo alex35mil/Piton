@@ -119,7 +119,7 @@ private struct ChatStart: View {
             source: .chat(chat.chat), project: chat.scope.project, choice: chat.models.choice,
             chat: (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
         ) { pick in
-            request { try await store.chooseChatModels(chat.chat, .own(pick.choice)) }
+            request { try await store.chooseChatModels(chat.chat, .own(pick.choice), over: pick.over) }
         }
     }
 
@@ -127,8 +127,8 @@ private struct ChatStart: View {
     /// Assistant's and a project's chat have none.
     private var gates: GatesSetting? {
         chat.gates.map { chatGates in
-            GatesSetting(gates: chatGates) { gates in
-                request { try await store.setChatGates(chat.chat, gates) }
+            GatesSetting(gates: chatGates) { gates, flipped in
+                request { try await store.setChatGate(chat.chat, flipped, asks: gates[flipped]) }
             }
         }
     }

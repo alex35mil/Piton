@@ -119,6 +119,15 @@ public struct ChatModelsView: Codable, Sendable, Hashable {
         }
     }
 
+    /// The default an edit starts from, while the chat follows it: sent with the edit, so a default that changed since isn't
+    /// kept as the user's own choice.
+    public var followed: ModelChoice? {
+        switch chosen {
+        case .default: self.default
+        case .own: nil
+        }
+    }
+
     /// The choice an edit in its running session starts from: whole, so changing one part keeps the others as they're
     /// shown, with the model and level pi runs with now (the default may have changed since).
     public func choice(running model: ModelOption?, thinking: ThinkingLevel?) -> ModelChoice {
@@ -139,7 +148,7 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     /// A parent's chat's kind (Epic or parent Task); nil for the others, and for a parent nothing has said the kind of.
     public let parentKind: SessionGroup.Kind?
     /// The session running it; nil before its first message.
-    public let session: SessionEntry?
+    public internal(set) var session: SessionEntry?
     /// Unix milliseconds of its newest message, across its sessions; nil before its first.
     public let messageAt: UInt64?
     /// A project chat whose project is a favorite: the sidebar lists the project even with nothing running.

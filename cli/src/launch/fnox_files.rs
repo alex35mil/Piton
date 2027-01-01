@@ -93,6 +93,19 @@ impl Fnox<'_> {
             .map_err(FnoxError::Spawn)
     }
 
+    /// The profile it runs with, whose own files it loads too: the one its command names, else its environment's.
+    fn profile(&self) -> Option<&str> {
+        let args = &self.program.args;
+        let after = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1));
+        let joined = || args.iter().find_map(|arg| arg.strip_prefix("--profile="));
+        after("-P")
+            .or_else(|| after("--profile"))
+            .map(String::as_str)
+            .or_else(joined)
+            .or_else(|| self.env.get("FNOX_PROFILE").map(String::as_str))
+            .filter(|profile| !profile.is_empty())
+    }
+
     /// The files fnox loads in `folder`, imports included, nearest first.
     pub(super) fn files(&self, folder: &Path) -> Result<Vec<PathBuf>, FnoxError> {
         let out = self.run(folder, &["config-files"])?;
@@ -237,6 +250,32 @@ impl FnoxFiles {
     }
 }
 
+/// The names fnox looks for in a folder and each one above it, whatever its profile.
+const NAMES: [&str; 4] = ["fnox.toml", ".fnox.toml", "fnox.local.toml", ".fnox.local.toml"];
+
+/// Every file whose change can change what fnox loads for `place`: the ones it loads now, and the ones it looks for from
+/// there up and its global config, there or not. Without the files it loads when it can't say them.
+pub fn watched(fnox: Fnox<'_>, place: Place<'_>) -> Vec<PathBuf> {
+    let mut names = NAMES.map(str::to_string).to_vec();
+    if let Some(profile) = fnox.profile() {
+        names.extend([format!("fnox.{profile}.toml"), format!(".fnox.{profile}.toml")]);
+    }
+    let set = |name: &str| fnox.env.get(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    let global = set("FNOX_CONFIG_DIR").unwrap_or_else(|| {
+        let config = set("XDG_CONFIG_HOME").unwrap_or_else(|| place.home.join(".config"));
+        config.join("fnox")
+    });
+    let mut files = fnox.files(place.workspace).unwrap_or_default();
+    files.push(global.join("config.toml"));
+    for folder in place.workspace.ancestors().take_while(|folder| *folder != place.home) {
+        for name in &names {
+            files.push(folder.join(name));
+            files.push(folder.join(".config").join(name));
+        }
+    }
+    files
+}
+
 /// The folder above the outermost repository, or the workspace when it's in none.
 fn above(place: Place<'_>) -> PathBuf {
     match outermost_repository(place.workspace, place.home) {
@@ -250,7 +289,7 @@ fn found_in(file: &Path, workspace: &Path) -> bool {
     let named = file
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| ["fnox.toml", ".fnox.toml", "fnox.local.toml", ".fnox.local.toml"].contains(&name));
+        .is_some_and(|name| NAMES.contains(&name));
     let folder = file.parent().map(|folder| match folder.ends_with(".config") {
         true => folder.parent().unwrap_or(folder),
         false => folder,
@@ -866,6 +905,52 @@ fn braces(fields: impl Iterator<Item = String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// fnox that can't say its files: the ones it looks for are followed all the same, its global config and its profile's
+    /// among them.
+    #[test]
+    fn the_files_fnox_looks_for_are_watched_though_it_cant_say_them() {
+        let program = |args: &[&str]| Program {
+            program: "/usr/bin/false".into(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        };
+        let place = Place {
+            workspace: Path::new("/home/a/work/app"),
+            checkout: Path::new("/home/a/work/app"),
+            home: Path::new("/home/a"),
+        };
+        let env = |set: &[(&str, &str)]| -> Env { set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let files = |program: &Program, env: &Env| watched(Fnox { program, env }, place);
+        let plain = files(&program(&[]), &env(&[]));
+        for file in [
+            "/home/a/.config/fnox/config.toml",
+            "/home/a/work/app/fnox.toml",
+            "/home/a/work/app/.config/fnox.local.toml",
+            "/home/a/work/.fnox.toml",
+        ] {
+            assert!(plain.contains(&PathBuf::from(file)), "{file}: {plain:?}");
+        }
+        assert!(
+            !plain.contains(&PathBuf::from("/home/a/fnox.toml")),
+            "the home folder isn't above a project"
+        );
+        let named = files(
+            &program(&["-P", "agent"]),
+            &env(&[("FNOX_PROFILE", "other"), ("FNOX_CONFIG_DIR", "/etc/fnox")]),
+        );
+        assert!(
+            named.contains(&PathBuf::from("/home/a/work/app/fnox.agent.toml")),
+            "{named:?}"
+        );
+        assert!(!named.contains(&PathBuf::from("/home/a/work/app/fnox.other.toml")));
+        assert!(named.contains(&PathBuf::from("/etc/fnox/config.toml")));
+        let environment = files(
+            &program(&[]),
+            &env(&[("FNOX_PROFILE", "other"), ("XDG_CONFIG_HOME", "/x")]),
+        );
+        assert!(environment.contains(&PathBuf::from("/home/a/work/app/.config/fnox.other.toml")));
+        assert!(environment.contains(&PathBuf::from("/x/fnox/config.toml")));
+    }
 
     /// Lists files and rules as fnox does: from the folder it runs in to the root, then the global config and the file
     /// `imported` beside it names. The nearest file with a `[proxy]` gives the rules.

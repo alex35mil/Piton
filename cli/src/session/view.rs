@@ -4680,6 +4680,7 @@ mod tests {
                     },
                     updated_at: 6,
                 }],
+                "draft_revision": 12,
                 // Epic #10, headed by its chat 3, with its own earlier session 7, its Task #12's session 8, and parent
                 // Task #13 (no chat yet) with its own session 9 and its subtask's session 10, nested.
                 "groups": [crate::session::groups::SessionGroup {

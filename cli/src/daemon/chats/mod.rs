@@ -7,6 +7,7 @@
 mod history;
 mod list;
 mod parents;
+mod shown_defaults;
 
 use std::{
     path::{Path, PathBuf},
@@ -15,10 +16,11 @@ use std::{
 
 pub(in crate::daemon) use history::EarlierMessages;
 pub use list::ChatEntry;
-pub(in crate::daemon) use list::chat_name;
+pub(in crate::daemon) use list::{Favorites, chat_name};
 pub(in crate::daemon) use parents::{ItemStart, ParentItem, ParentRecorded};
 use serde::Serialize;
 use serde_json::{Value, json};
+pub(in crate::daemon) use shown_defaults::ShownDefaults;
 
 use super::{
     Caller, Daemon, RouteError,
@@ -36,7 +38,9 @@ use crate::{
     relations::ParentKind,
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
-        gates::Gates, lock, message_text::MessageText,
+        gates::{GateChanges, Gates},
+        lock,
+        message_text::MessageText,
     },
 };
 
@@ -65,29 +69,6 @@ pub(in crate::daemon) enum NextModels {
     Own(ModelChoice),
     /// The chat follows a default its configuration can't say now: the session keeps what it ran with.
     Kept,
-}
-
-/// What a project's chats, or the Assistant, follow until the user chooses otherwise. One whose configuration can't be
-/// read has the built-in ones.
-#[derive(Default)]
-struct ChatDefaults {
-    gates: Gates,
-    models: ModelChoice,
-}
-
-impl ChatDefaults {
-    /// `Daemon::chat_gates`, over these defaults.
-    fn gates(&self, chat: &Chat) -> Option<Gates> {
-        gates_over(chat, || self.gates)
-    }
-
-    /// `Daemon::chat_models_view`, over these defaults.
-    fn models(&self, chat: &Chat) -> ChatModelsView {
-        ChatModelsView {
-            chosen: chat.models.clone(),
-            default: self.models.clone(),
-        }
-    }
 }
 
 /// A parent's chat's gates: its own, else what a parent takes from the configured `default`. The other chats have none.
@@ -297,27 +278,18 @@ impl Daemon {
             .unwrap_or_default()
     }
 
-    /// What the chats of `scope`'s project (or the Assistant) follow until the user chooses otherwise: its configuration
-    /// read once, for a list of chats.
-    fn chat_defaults(&self, scope: &ChatScope) -> ChatDefaults {
-        let Ok(config) = self.chat_config(scope) else {
-            return ChatDefaults::default();
-        };
-        ChatDefaults {
-            gates: configured_gates(&config),
-            models: configured_models(&config).unwrap_or_default(),
-        }
-    }
-
-    /// The user's choice of a parent's chat's gates, kept until they change it again. Its session reads them at its
-    /// next gate decision. The Assistant's and a project's chat have none: refused.
-    pub fn chat_set_gates(&self, id: ChatId, gates: Gates) -> Result<ChatView> {
+    /// The user's `changes` to a parent's chat's gates, over the ones it has now, whatever the app showed: kept until they
+    /// change it again. Its session reads them at its next gate decision. The Assistant's and a project's chat have none:
+    /// refused.
+    pub fn chat_set_gates(&self, id: ChatId, changes: GateChanges) -> Result<ChatView> {
         let chat = self.chat(id)?;
-        match chat.scope {
-            ChatScope::Parent { .. } => {}
-            ChatScope::App | ChatScope::Project { .. } => return Err(ChatError::NoGates.into()),
-        }
-        lock(&self.state).set_chat_gates(id, gates)?;
+        // Read before the state is locked: it takes Git.
+        let Some(default) = self.chat_gates(&chat) else {
+            return Err(ChatError::NoGates.into());
+        };
+        let gates = lock(&self.state)
+            .change_chat_gates(id, changes, default)?
+            .ok_or(ChatError::Unknown { chat: id })?;
         crate::log!("chat {id}: gates changed");
         // The list carries each chat's gates.
         let _ = self.list_changed.send(());
@@ -394,8 +366,21 @@ impl Daemon {
     /// The user's choice of the chat's models: its own, kept until they change it again, or the configured default,
     /// followed as it changes. A live session's pi takes it now (from its next turn); a session that doesn't run takes it
     /// when it resumes. Nothing is kept when pi refuses it.
-    pub async fn chat_choose(&self, id: ChatId, models: ChatModels) -> Result<ChatView> {
+    ///
+    /// `over` is the default the app showed when the user changed a part of it: refused when the chat follows another
+    /// default now, or none, since the choice's other parts would be kept as the user's own.
+    pub async fn chat_choose(&self, id: ChatId, models: ChatModels, over: Option<ModelChoice>) -> Result<ChatView> {
         let chat = self.chat(id)?;
+        if let Some(over) = over {
+            let follows = match &chat.models {
+                ChatModels::Default => over == self.chat_models_view(&chat).default,
+                ChatModels::Own { .. } => false,
+            };
+            if !follows {
+                let _ = self.list_changed.send(());
+                return Err(ChatError::DefaultChanged.into());
+            }
+        }
         match &models {
             ChatModels::Own { choice } => {
                 match chat.session.filter(|key| self.takes_choice(*key)) {
@@ -573,8 +558,8 @@ impl Daemon {
             .await
             .map_err(|_| self.chat_failed("the chat's session ended"))?
             .map_err(|message| ChatError::Failed { message })?;
-        self.message_sent(key);
-        Ok(json!({"session": key, "sent": sent}))
+        let answer = self.message_sent(key);
+        Ok(answer.in_reply(json!({"session": key, "sent": sent})))
     }
 
     /// The chat's session, ready for a message of `by`'s sent as `mode`: live, resumed when it was stopped (with the
@@ -670,13 +655,13 @@ impl Daemon {
         });
         let request = match new_session_draft {
             // Titled from its item by the route: a parent's chat is named by its item's title too.
-            Some(kept) => {
-                let moved = self.retarget_draft(&kept.key, target, caller)?;
-                CreateRequest::Draft {
+            Some(kept) => match self.retarget_draft(&kept.key, target, caller)?.now {
+                super::drafts::Now::Draft(moved) => CreateRequest::Draft {
                     draft: moved.key,
                     expected: Box::new(moved.target),
-                }
-            }
+                },
+                super::drafts::Now::Gone { .. } => return Err(RouteError::NoDraft { key: kept.key }.into()),
+            },
             None => CreateRequest::Direct {
                 target: Box::new(target),
                 text,

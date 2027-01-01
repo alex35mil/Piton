@@ -183,6 +183,28 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     #expect(own.profiles[0].chosen)
 }
 
+/// A pick says which default its other parts are from, the one of the menu it's picked in: a dialog that was open while the
+/// default changed doesn't name the one from when it opened.
+@MainActor
+@Test func aPickNamesTheDefaultItChangesAPartOf() throws {
+    let list = try decodeList(profilesList)
+    let before = ModelChoice(model: .pattern("p/a"), thinking: .high, reviewer: .follow(.high))
+    let after = ModelChoice(model: .pattern("p/a"), thinking: .high)
+    var picks: [ModelPick] = []
+    let dialog = ModelDialog(
+        place: .list(spot(.main, .thinking)),
+        menu: menu(list, before, source: .chat(1), chat: chatDefault(.default, default: before)),
+        choose: { picks.append($0) }, close: {})
+    let now = menu(list, after, source: .chat(1), chat: chatDefault(.default, default: after))
+    dialog.menu = now
+    dialog.pick(try option(now, .main, .thinking, "Off"), closing: false)
+    #expect(picks.last?.over == after && picks.last?.choice.reviewer == .follow(nil))
+    // Its own models, chosen elsewhere meanwhile: nothing's followed.
+    let own = menu(list, after, source: .chat(1), chat: chatDefault(.own(after), default: before))
+    dialog.pick(try option(own, .main, .thinking, "Off"), closing: false)
+    #expect(picks.last?.over == nil)
+}
+
 /// A running conversation stays on its model when the default changes: the row says when the chat takes the new one. A
 /// default its pi doesn't have can't be chosen now.
 @Test func aRunningChatsDefaultRowSaysWhenItApplies() throws {

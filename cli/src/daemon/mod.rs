@@ -206,6 +206,10 @@ pub struct Daemon {
     search: search::Search,
     /// The chat Find last looked in: its earlier files' messages (`chats/history.rs`).
     earlier_messages: chats::EarlierMessages,
+    /// What the chats' list shows of the configuration, for showing only (`chats/shown_defaults.rs`).
+    shown_defaults: chats::ShownDefaults,
+    /// The favorite projects the chats' list marks (`chats/list.rs`).
+    favorites: Mutex<chats::Favorites>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -382,6 +386,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         browser: browser::Browser::new(versions, crate::browser::release::Source::default()),
         search: search::Search::default(),
         earlier_messages: chats::EarlierMessages::default(),
+        shown_defaults: chats::ShownDefaults::default(),
+        favorites: Mutex::default(),
     });
     daemon.follow_processes();
     daemon.load_deletions()?;
@@ -1384,7 +1390,8 @@ impl Daemon {
         self.trust_decision(target)
     }
 
-    /// Records the user's decision for `target`, checked against the grants they were shown.
+    /// Records the user's decision for `target`, checked against the grants they were shown. Every app's list hears it, as
+    /// it does of a reset and a claim: what it shows of the settings may be another now.
     pub fn decide_trust(
         &self,
         target: &TrustTarget,
@@ -1406,6 +1413,7 @@ impl Daemon {
         }
         let inputs = decided.inputs;
         let state = crate::trust::record(&lock(&self.state), &inputs, decision, shown).map_err(TrustError::Decide)?;
+        let _ = self.list_changed.send(());
         Ok(crate::trust::Decided { inputs, state })
     }
 
@@ -1428,6 +1436,7 @@ impl Daemon {
             "trust: the local files of {} are the user's",
             resolved.source().display()
         );
+        let _ = self.list_changed.send(());
         Ok(claim.trust.repository)
     }
 
@@ -1458,6 +1467,7 @@ impl Daemon {
                 crate::log!("trust: {} reset", source.display());
             }
         }
+        let _ = self.list_changed.send(());
         self.trust_decision(target)
     }
 

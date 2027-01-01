@@ -87,12 +87,15 @@ actor FixtureDaemon: Transport {
             "session.mark_unread", "session.rename", "devices.register", "devices.unregister":
             return [:]
         case "draft.save":
-            guard let text = request["text"], text.array?.isEmpty == false else { return [:] }
+            guard let text = request["text"], text.array?.isEmpty == false else {
+                return ["gone": ["draft": request["draft"] ?? .null], "revision": 1]
+            }
             return [
                 "draft": [
                     "key": request["draft"] ?? .null, "target": request["target"] ?? .null, "text": text,
                     "updated_at": request["at"] ?? .null,
-                ]
+                ],
+                "revision": 1,
             ]
         case "conversation.find": return ["matches": .array(matches(request))]
         case "conversation.locate": return ["item": located(request)]

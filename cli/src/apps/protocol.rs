@@ -87,6 +87,8 @@ pub enum ViewRequest {
     SessionCreate(crate::daemon::SessionCreate),
     /// Saves a prompt box's text under the client's draft id: creates the draft, saves it, or (empty) deletes it. `at`
     /// is when the text was typed (Unix ms): an older save loses and the reply carries the kept draft.
+    /// Every request that changes a draft replies what became of it: `{draft, revision}` or `{gone: {draft?, session?},
+    /// revision}`.
     #[serde(rename = "draft.save")]
     DraftSave {
         draft: crate::session::DraftKey,
@@ -105,8 +107,8 @@ pub enum ViewRequest {
         data: String,
         at: u64,
     },
-    /// Removes one image from a draft: replies `{draft?}`, absent when the draft is gone (no text, no images left). An
-    /// image or draft already gone is done: the draft as kept, or none.
+    /// Removes one image from a draft: replies the draft, or that it's gone (no text, no images left). An image or draft
+    /// already gone is done.
     #[serde(rename = "draft.detach")]
     DraftDetach {
         draft: crate::session::DraftKey,
@@ -504,19 +506,22 @@ pub enum ViewRequest {
     /// Clear Context: the Assistant's or a project's chat starts a new session now (refused for a parent's chat, and while it works).
     #[serde(rename = "chat.clear")]
     ChatClear { chat: crate::chat::ChatId },
-    /// Which workflow gates wait for the user in the chat, kept until changed: answers the chat's view.
+    /// Which workflow gates wait for the user in the chat, kept until changed: `gates` has the changed ones, and the others
+    /// stay as they are. Answers the chat's view.
     #[serde(rename = "chat.set_gates")]
     ChatSetGates {
         chat: crate::chat::ChatId,
-        gates: crate::session::gates::Gates,
+        gates: crate::session::gates::GateChanges,
     },
     /// The chat's models: its own, kept until changed, or the configured default, followed as it changes. Every session it
-    /// starts, resumes, or rotates to runs with them, and a live one takes them from its next turn. Answers the chat's
-    /// view.
+    /// starts, resumes, or rotates to runs with them, and a live one takes them from its next turn. `over` is the default
+    /// shown when the user changed a part of it: refused when the default is another now. Answers the chat's view.
     #[serde(rename = "chat.choose")]
     ChatChoose {
         chat: crate::chat::ChatId,
         models: crate::chat::models::ChatModels,
+        #[serde(default)]
+        over: Option<crate::pi::models::ModelChoice>,
     },
     /// The chat's essential memory: its entries, size, budget, and write mode.
     #[serde(rename = "chat.memory")]
@@ -780,11 +785,13 @@ mod tests {
         );
         let request = parse(serde_json::json!({
             "id": "r3d", "type": "chat.choose", "chat": 4,
-            "models": {"kind": "own", "choice": {"thinking": "high", "reviewer": {"kind": "follow"}}}
+            "models": {"kind": "own", "choice": {"thinking": "high", "reviewer": {"kind": "follow"}}},
+            "over": {"thinking": "low", "reviewer": {"kind": "follow"}}
         }));
         assert!(
-            matches!(&request, ViewRequest::ChatChoose { chat: 4, models: ChatModels::Own { choice } }
-                if choice.thinking == Some(crate::pi::models::ThinkingLevel::High)),
+            matches!(&request, ViewRequest::ChatChoose { chat: 4, models: ChatModels::Own { choice }, over: Some(over) }
+                if choice.thinking == Some(crate::pi::models::ThinkingLevel::High)
+                    && over.thinking == Some(crate::pi::models::ThinkingLevel::Low)),
             "{request:?}"
         );
         let request = parse(serde_json::json!({
@@ -795,7 +802,8 @@ mod tests {
                 request,
                 ViewRequest::ChatChoose {
                     chat: 4,
-                    models: ChatModels::Default
+                    models: ChatModels::Default,
+                    over: None,
                 }
             ),
             "{request:?}"

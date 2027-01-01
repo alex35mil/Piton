@@ -53,6 +53,8 @@ public actor Connection {
 
     private let transport: any Transport
     private let diagnostics: Diagnostics
+    /// Told what the host answered about a draft, before the request that asked returns (`changeDraft`).
+    private let draftAnswered: @MainActor @Sendable (DraftAnswer) -> Void
     private var nextID = 0
     private var waiting: [RequestID: CheckedContinuation<JSON, Error>] = [:]
     /// When each waiting request was made, for the reply's latency in diagnostics.
@@ -90,10 +92,11 @@ public actor Connection {
     /// decides which client settings the host sends it.
     public init(
         transport: any Transport, client: String, device: ClientDevice, diagnosticID: String = UUID().uuidString,
-        liveness: Liveness = Liveness()
+        liveness: Liveness = Liveness(), draftAnswered: @escaping @MainActor @Sendable (DraftAnswer) -> Void = { _ in }
     ) async throws {
         self.transport = transport
         self.liveness = liveness
+        self.draftAnswered = draftAnswered
         diagnostics = Diagnostics(id: diagnosticID)
         let (events, continuation) = AsyncStream<Event>.makeStream()
         self.events = events
@@ -228,6 +231,14 @@ public actor Connection {
         }
     }
 
+    /// Sends a request that can change a draft. What the host answers about it is told first, so whoever waits for the
+    /// request never goes on with a session list that's older than the answer.
+    private func changeDraft(_ request: Request) async throws -> JSON {
+        let reply = try await send(request)
+        if let answer = try DraftAnswer(reply: reply) { await draftAnswered(answer) }
+        return reply
+    }
+
     private func writeLoop(_ lines: AsyncStream<(id: RequestID, line: Data)>) async {
         for await (id, line) in lines {
             // Marked written before it goes: a drop while it's being written may leave it applied.
@@ -323,14 +334,14 @@ public actor Connection {
         try await send(.chatStop(chat))
     }
 
-    /// Sets which workflow gates wait for the user in a chat; kept until changed.
-    public func setChatGates(_ chat: ChatID, _ gates: Gates) async throws {
-        try await send(.chatSetGates(chat, gates))
+    /// Changes which workflow gates wait for the user in a chat; kept until changed.
+    public func setChatGates(_ chat: ChatID, _ changes: [Gates.Gate: Bool]) async throws {
+        try await send(.chatSetGates(chat, changes))
     }
 
     /// Sets a chat's models: its own, kept across its sessions until changed, or the followed default.
-    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels) async throws {
-        try await send(.chatChoose(chat, models))
+    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels, over: ModelChoice? = nil) async throws {
+        try await send(.chatChoose(chat, models, over: over))
     }
 
     /// Clear Context: whether the chat started a new session (false when it had nothing to clear).
@@ -370,7 +381,7 @@ public actor Connection {
     public func sendToChat(
         _ chat: ChatID, messageID: String, text: MessageText, mode: SendMode = .prompt, draft: String? = nil
     ) async throws -> ChatSent {
-        let reply = try await send(.chatSend(chat, messageID: messageID, text: text, mode: mode, draft: draft))
+        let reply = try await changeDraft(.chatSend(chat, messageID: messageID, text: text, mode: mode, draft: draft))
         let sent = try decode(reply, as: ChatSent.self)
         switch sent {
         case .session(let session, _):
@@ -390,7 +401,7 @@ public actor Connection {
     /// Saves a prompt box's text under `key`: creates, saves, or (empty) deletes the draft. The draft as the host keeps
     /// it: this one, a newer one from another device, or nil (deleted).
     public func saveDraft(key: String, target: DraftTarget, text: MessageText, at: UInt64) async throws -> Draft? {
-        let reply = try await send(.draftSave(key: key, target: target, text: text, at: at))
+        let reply = try await changeDraft(.draftSave(key: key, target: target, text: text, at: at))
         guard let draft = reply["draft"] else { return nil }
         return try decode(draft, as: Draft.self)
     }
@@ -400,14 +411,14 @@ public actor Connection {
     public func attachImage(
         key: String, image: String, target: DraftTarget, mimeType: String, data: Data, at: UInt64
     ) async throws -> Draft {
-        let reply = try await send(
+        let reply = try await changeDraft(
             .draftAttach(key: key, image: image, target: target, mimeType: mimeType, data: data, at: at))
         return try decode(reply["draft"], as: Draft.self)
     }
 
     /// Removes one image from a draft: the draft as kept, or nil when it's gone (nothing left in it).
     public func detachImage(key: String, image: String) async throws -> Draft? {
-        let reply = try await send(.draftDetach(key: key, image: image))
+        let reply = try await changeDraft(.draftDetach(key: key, image: image))
         guard let draft = reply["draft"] else { return nil }
         return try decode(draft, as: Draft.self)
     }
@@ -419,12 +430,12 @@ public actor Connection {
 
     /// Changes what a new session's draft is for.
     public func retargetDraft(key: String, target: DraftTarget) async throws {
-        try await send(.draftRetarget(key: key, target: target))
+        _ = try await changeDraft(.draftRetarget(key: key, target: target))
     }
 
     /// Creates a session from a saved new-session draft, or says the repository needs the user's trust first.
     public func create(draft: String, expected: DraftTarget) async throws -> CreateOutcome {
-        let reply = try await send(.sessionCreate(draft: draft, expected: expected))
+        let reply = try await changeDraft(.sessionCreate(draft: draft, expected: expected))
         if let needed = reply["trust_needed"] {
             return .trustNeeded(try decode(needed, as: TrustNeeded.self))
         }
@@ -727,10 +738,9 @@ public actor Connection {
         _ session: SessionKey, text: MessageText, mode: SendMode = .prompt, id: String = UUID().uuidString,
         draft: String? = nil
     ) async throws -> SentMessage {
-        let reply = try await send(.sessionSend(session, messageID: id, text: text, mode: mode, draft: draft))
+        let reply = try await changeDraft(.sessionSend(session, messageID: id, text: text, mode: mode, draft: draft))
         guard reply["disposition"]?.string == "edited" else { return .delivered(at: Self.point(reply)) }
-        let box = reply["draft"]
-        return .edited(box: box == nil || box == .null ? nil : try decode(box, as: Draft.self))
+        return .edited(box: try reply["draft"]?.decode(Draft.self))
     }
 
     public func abort(_ session: SessionKey) async throws {
@@ -739,13 +749,14 @@ public actor Connection {
 
     /// Changes a queued message. A refusal (it was sent or removed meanwhile) is an outcome, not an error.
     public func changeQueue(_ session: SessionKey, _ change: QueueChange) async throws -> QueueOutcome {
-        let reply = try await send(.queue(session, change))
+        let reply = try await changeDraft(.queue(session, change))
         if let refused = reply["refused"] {
             let code = QueueRefusal(rawValue: refused["code"]?.string ?? "") ?? .other
             return .refused(code, message: reply["message"]?.string ?? "refused")
         }
+        if reply["gone"] != nil { return .box(nil) }
         guard let draft = reply["draft"] else { return .done }
-        return .box(draft == .null ? nil : try decode(draft, as: Draft.self))
+        return .box(try decode(draft, as: Draft.self))
     }
 
     public func answer(_ session: SessionKey, question: String, with answer: QuestionAnswer) async throws {

@@ -21,7 +21,8 @@ private actor SearchHost: Transport {
         switch type {
         case "sessions.subscribe":
             try push([
-                "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]), "groups": .array([]),
+                "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]),
+                "draft_revision": .integer(0), "groups": .array([]),
             ])
         case "sessions.search":
             data = [
@@ -64,7 +65,7 @@ private actor SearchHost: Transport {
     /// Lists session 7 in `state`.
     func list(_ state: String) throws {
         try push([
-            "type": .string("sessions"), "drafts": .array([]), "groups": .array([]),
+            "type": .string("sessions"), "drafts": .array([]), "draft_revision": .integer(0), "groups": .array([]),
             "sessions": .array([
                 .object([
                     "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"),

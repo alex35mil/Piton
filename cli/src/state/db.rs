@@ -220,6 +220,8 @@ const IDENTITY_TABLES: &[&str] = &["host"];
 pub struct State {
     path: PathBuf,
     conn: Connection,
+    /// [`State::trust_changes`].
+    trust_changes: std::cell::Cell<u64>,
 }
 
 impl std::fmt::Debug for State {
@@ -241,6 +243,7 @@ impl State {
         let mut state = Self {
             path: path.to_path_buf(),
             conn,
+            trust_changes: Default::default(),
         };
         state
             .conn
@@ -323,8 +326,31 @@ impl State {
         read_trust(&self.conn, &self.path, key)
     }
 
+    /// How often what's recorded about trust was written since the database was opened, a write that failed left out: what the session list shows of the
+    /// settings is worked out again after a change.
+    pub fn trust_changes(&self) -> u64 {
+        self.trust_changes.get()
+    }
+
+    fn trust_changed(&self) {
+        self.trust_changes.set(self.trust_changes.get() + 1);
+    }
+
     /// Records what's known for `key`, replacing anything earlier.
     pub fn set_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
+        self.write_trust(key, record)?;
+        self.trust_changed();
+        Ok(())
+    }
+
+    /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
+    pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
+        let removed = self.delete_trust(key)?;
+        self.trust_changed();
+        Ok(removed)
+    }
+
+    fn write_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
         let grants = serde_json::to_string(&record.grants).map_err(|e| StateError::Encoding {
             path: self.path.clone(),
             reason: e.to_string(),
@@ -339,8 +365,7 @@ impl State {
         Ok(())
     }
 
-    /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
-    pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
+    fn delete_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
         self.conn
             .execute("DELETE FROM trust WHERE source = ?1", params![key.source()])
             .map(|n| n > 0)
@@ -354,11 +379,13 @@ impl State {
         let tx = self.conn.unchecked_transaction().map_err(failed)?;
         for (key, record) in records {
             match record {
-                Some(record) => self.set_trust(*key, record)?,
-                None => self.reset_trust(*key).map(drop)?,
+                Some(record) => self.write_trust(*key, record)?,
+                None => self.delete_trust(*key).map(drop)?,
             }
         }
-        tx.commit().map_err(failed)
+        tx.commit().map_err(failed)?;
+        self.trust_changed();
+        Ok(())
     }
 
     /// The tables with rows besides this host's identity: state an import over this database would lose.
@@ -524,6 +551,25 @@ mod tests {
         assert!(!backup_path(&path, 0).exists());
     }
 
+    /// A write that fails changes nothing, so nothing is worked out again for it.
+    #[test]
+    fn only_writes_of_trust_that_worked_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&db(&dir)).unwrap();
+        let key = TrustKey::CameWithGit(Path::new("/Users/a/repo/.piton/config.local.toml"));
+        let record = crate::trust::sighting();
+        assert_eq!(state.trust_changes(), 0);
+        state.set_trust(key, &record).unwrap();
+        assert_eq!(state.trust_changes(), 1);
+        state.conn.execute_batch("PRAGMA query_only = 1").unwrap();
+        assert!(state.set_trust(key, &record).is_err());
+        assert!(state.reset_trust(key).is_err());
+        assert_eq!(state.trust_changes(), 1);
+        state.conn.execute_batch("PRAGMA query_only = 0").unwrap();
+        state.reset_trust(key).unwrap();
+        assert_eq!(state.trust_changes(), 2);
+    }
+
     #[test]
     fn keeps_trust_per_source() {
         let dir = tempfile::tempdir().unwrap();
@@ -580,11 +626,14 @@ mod tests {
             )
             .unwrap();
         let claims = [(first, Some(after.clone())), (second, Some(after.clone()))];
+        let changes = state.trust_changes();
         assert!(state.replace_trust(&claims).is_err());
+        assert_eq!(state.trust_changes(), changes, "nothing changed");
         assert_eq!(state.trust(first).unwrap(), Some(before));
         assert_eq!(state.trust(second).unwrap(), None);
         state.conn.execute_batch("DROP TRIGGER full").unwrap();
         state.replace_trust(&claims).unwrap();
+        assert_eq!(state.trust_changes(), changes + 1);
         assert_eq!(state.trust(second).unwrap(), Some(after.clone()));
         state.replace_trust(&[(first, None), (second, Some(after))]).unwrap();
         assert_eq!(state.trust(first).unwrap(), None);

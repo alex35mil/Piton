@@ -34,6 +34,27 @@ impl Gates {
     pub fn for_parent(self) -> Self {
         Self { ship: true, ..self }
     }
+
+    /// These, with the user's `changes`.
+    pub fn with(self, changes: GateChanges) -> Self {
+        Self {
+            plan: changes.plan.unwrap_or(self.plan),
+            submit: changes.submit.unwrap_or(self.submit),
+            ship: changes.ship.unwrap_or(self.ship),
+        }
+    }
+}
+
+/// The gates the user changed, each as it is from now on. The others stay as they are, not as the app showed them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GateChanges {
+    #[serde(default)]
+    pub plan: Option<bool>,
+    #[serde(default)]
+    pub submit: Option<bool>,
+    #[serde(default)]
+    pub ship: Option<bool>,
 }
 
 #[cfg(test)]
@@ -56,6 +77,31 @@ mod tests {
             }
         );
         assert_eq!(Gates::default().for_parent(), Gates::default());
+    }
+
+    #[test]
+    fn a_change_leaves_the_other_gates_as_they_are() {
+        let changes: GateChanges = serde_json::from_value(serde_json::json!({"plan": true})).unwrap();
+        assert_eq!(
+            Gates::default().with(changes),
+            Gates {
+                plan: true,
+                ..Gates::default()
+            }
+        );
+        let unattended = Gates {
+            plan: false,
+            submit: false,
+            ship: false,
+        };
+        assert_eq!(
+            unattended.with(changes),
+            Gates {
+                plan: true,
+                ..unattended
+            }
+        );
+        assert!(serde_json::from_value::<GateChanges>(serde_json::json!({"merge": true})).is_err());
     }
 
     #[test]

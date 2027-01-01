@@ -37,7 +37,8 @@ private actor FindHost: Transport {
             ])
         case "sessions.subscribe":
             try push([
-                "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]), "groups": .array([]),
+                "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]),
+                "draft_revision": .integer(0), "groups": .array([]),
             ])
         default: break
         }
