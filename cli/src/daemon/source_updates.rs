@@ -10,7 +10,7 @@ use crate::{
     project::{
         depot::Depot,
         place::CheckoutPlace,
-        update::{self, Blocked, GitRunner, Sha, SourceAnswer, SourcePlan, UpdateError},
+        update::{self, Blocked, Sha, Site, SourceAnswer, SourcePlan, UpdateError},
     },
     session::lock,
 };
@@ -46,17 +46,18 @@ fn failed(e: impl std::fmt::Display) -> SourceUpdateError {
 }
 
 impl Daemon {
-    /// Brings `branch` in `source` up to its remote. It holds the source's lock, so it never runs beside a worker's
-    /// creation there.
+    /// Brings `branch` in the source of `place` up to its remote: in the repository `place` was found with, never in one
+    /// that took its place while this waited, for the user's answer included. It holds the source's lock, so it never runs
+    /// beside a worker's creation there.
     pub async fn update_source_branch(
         self: &Arc<Self>,
-        source: &Path,
+        place: &CheckoutPlace,
         branch: &str,
         answer: SourceAnswer,
     ) -> Result<SourceUpdated, SourceUpdateError> {
         let started = std::time::Instant::now();
-        let outcome = self.update_branch(source, branch, answer).await;
-        let at = format!("source {}: {branch}", source.display());
+        let outcome = self.update_branch(place, branch, answer).await;
+        let at = format!("source {}: {branch}", place.source().display());
         let took = started.elapsed().as_millis();
         match &outcome {
             Ok(SourceUpdated::Current) => crate::log!("{at}: up to date ({took}ms)"),
@@ -76,10 +77,12 @@ impl Daemon {
 
     async fn update_branch(
         self: &Arc<Self>,
-        source: &Path,
+        place: &CheckoutPlace,
         branch: &str,
         answer: SourceAnswer,
     ) -> Result<SourceUpdated, SourceUpdateError> {
+        let (place, _, _held) = self.held_source(place).await.map_err(failed)?;
+        let source = place.source();
         // An agent names the branch: only ones the user's work ships into.
         let tracked = {
             let (daemon, source, branch) = (self.clone(), source.to_path_buf(), branch.to_string());
@@ -90,16 +93,15 @@ impl Daemon {
         if !tracked {
             return Ok(SourceUpdated::NotTracked);
         }
-        let _held = self.source_lock(source).await.map_err(failed)?;
-        let place = CheckoutPlace::kept_source(source).map_err(failed)?;
         let opened = self.open_depot(&place).await.map_err(failed)?;
-        let (git, depot) = self.checkout_git(&place, opened).await.map_err(failed)?;
-        let filter = self.source_filter(source);
+        let (git, depot, filter) = self.checkout_git(&place, opened).await.map_err(failed)?;
         let rule = crate::project::protected_files_rule(source, &self.config().paths, &filter).map_err(failed)?;
-        let (source, branch) = (source.to_path_buf(), branch.to_string());
-        tokio::task::spawn_blocking(move || bring_up(&git, &depot, &source, &branch, &answer, rule))
-            .await
-            .map_err(failed)?
+        let branch = branch.to_string();
+        tokio::task::spawn_blocking(move || {
+            bring_up(&Site::new(&git, place.repository()), &depot, &branch, &answer, rule)
+        })
+        .await
+        .map_err(failed)?
     }
 
     /// Whether `branch` is `source`'s default branch or one its workflow records name as a base.
@@ -115,14 +117,13 @@ impl Daemon {
 
 /// Plans and applies one update. Blocking: Git.
 fn bring_up(
-    git: &dyn GitRunner,
+    site: &Site<'_>,
     depot: &Depot,
-    source: &Path,
     branch: &str,
     answer: &SourceAnswer,
     rule: crate::config::PermissionMode,
 ) -> Result<SourceUpdated, SourceUpdateError> {
-    let plan = match update::plan_source(git, depot, source, branch, answer, rule) {
+    let plan = match update::plan_source(site, depot, branch, answer, rule) {
         Ok(plan) => plan,
         Err(UpdateError::Blocked(blocked)) => return Err(SourceUpdateError::Blocked(blocked)),
         // The user's own rule, not a failure.
@@ -138,7 +139,7 @@ fn bring_up(
             | UpdateError::Ref { .. }),
         ) => return Err(failed(e)),
     };
-    update::apply(git, source, &plan).map_err(failed)?;
+    update::apply(site, &plan).map_err(failed)?;
     Ok(match plan {
         SourcePlan::Current => SourceUpdated::Current,
         SourcePlan::FastForward { target, .. }
@@ -154,12 +155,22 @@ mod tests {
     use super::*;
     use crate::{
         config::PermissionMode,
-        project::update::tests::{Recorder, approve, push, repos},
+        project::{
+            repository::Repository,
+            update::tests::{Recorder, approve, push, repos},
+        },
     };
 
     fn update(source: &Path, answer: SourceAnswer, rule: PermissionMode) -> Result<SourceUpdated, SourceUpdateError> {
+        let repository = Repository::at(source).unwrap();
         let depot = crate::project::depot::tests::of(source);
-        bring_up(&Recorder::default(), &depot, source, "main", &answer, rule)
+        bring_up(
+            &Site::new(&Recorder::default(), &repository),
+            &depot,
+            "main",
+            &answer,
+            rule,
+        )
     }
 
     #[test]

@@ -156,7 +156,7 @@ pub(super) async fn run_script(
     ];
     argv.extend(script.args);
     let out = launch
-        .run(tokens, argv, workspace, &script.input, TIMEOUT)
+        .run(tokens, argv, &script.input, TIMEOUT)
         .await
         .map_err(ScriptError::failed)?;
     if !out.status.success() {

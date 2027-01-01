@@ -6,6 +6,9 @@
 //! exactly what it was ([`Daemon::record_place`], [`checkout_place`], [`CheckoutPlace::kept_source`]): what the user points at now is a
 //! choice, what a record points at is a memory. The apps send back paths Piton gave them, so theirs is a kept one as soon as
 //! a project has it ([`Daemon::chosen_source`]).
+//!
+//! A path can have had several repositories, so a place is also asked whose it is ([`Daemon::project_of`]): what belongs to a
+//! project by its number, such as a session, is refused where another project's repository is ([`Daemon::belongs`]).
 
 use std::path::{Path, PathBuf};
 
@@ -13,10 +16,12 @@ use super::{Caller, Daemon, RouteError};
 use crate::{
     project::{
         Relation, WorkerInfo, WorkerRefusal,
-        identity::ProjectId,
-        place::{CheckoutPlace, PlaceRefusal},
+        identity::{FolderId, ProjectId},
+        place::{CheckoutPlace, PlaceRefusal, look},
+        repository::Repository,
     },
     session::{CheckoutOf, NewCheckout, Placement, Record, SessionKey, WorkerPlacement, lock},
+    state::{FoundSource, StateError},
 };
 
 impl From<PlaceRefusal> for RouteError {
@@ -28,6 +33,111 @@ impl From<PlaceRefusal> for RouteError {
 }
 
 impl Daemon {
+    /// The project of the repository at `place`'s source, which has its path from now on: one that's known there, else the
+    /// same project's or a new one's (`State::record_source`).
+    pub(super) fn project_of(&self, place: &CheckoutPlace) -> Result<FoundSource, PlaceRefusal> {
+        self.project_of_repository(place.source_repository()?)
+    }
+
+    pub(super) fn project_of_repository(&self, repository: &Repository) -> Result<FoundSource, PlaceRefusal> {
+        let failed = |e: StateError| unreadable(repository.path(), &e);
+        if let Some(known) = lock(&self.state).known_source(repository).map_err(failed)? {
+            if known.read_commits {
+                self.read_first_commits(known.found.folder, repository.clone());
+            }
+            return Ok(known.found);
+        }
+        // Git may take a while in a large repository: the database isn't held meanwhile.
+        let first_commits = repository.first_commits();
+        if !look(repository.path())?.continues(repository) {
+            return Err(PlaceRefusal::Replaced {
+                path: repository.path().into(),
+            });
+        }
+        let state = lock(&self.state);
+        match state.known_source(repository).map_err(failed)? {
+            Some(known) => Ok(known.found),
+            None => state.record_source(repository, first_commits.as_ref()).map_err(failed),
+        }
+    }
+
+    /// Reads `repository`'s first commits again, off the caller's way: one read at a time for its `folder`, and once more when
+    /// its history went on meanwhile.
+    fn read_first_commits(&self, folder: FolderId, mut repository: Repository) {
+        if !lock(&self.reading_commits).insert(folder) {
+            return;
+        }
+        let (state, reading) = (self.state.clone(), self.reading_commits.clone());
+        std::thread::spawn(move || {
+            loop {
+                let commits = repository.first_commits();
+                // They were read at its path: another one may be there by now.
+                let same = look(repository.path()).is_ok_and(|now| now.continues(&repository));
+                if let Some(commits) = commits.filter(|_| same)
+                    && let Err(e) = lock(&state).keep_first_commits(&repository, &commits)
+                {
+                    crate::log!("{}: can't keep its first commits: {e}", repository.path().display());
+                }
+                // Looked at while nobody can ask for a read: whoever asked until now was told that one goes on.
+                let mut reading = lock(&reading);
+                match look(repository.path()) {
+                    Ok(now) if now.continues(&repository) && now.mark() != repository.mark() => repository = now,
+                    Ok(_) | Err(_) => {
+                        reading.remove(&folder);
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Refuses `place` when its source's repository is another project's than `project`, or when it's a worker, but not the
+    /// clone Piton made there for the project that's at its source. One Piton has no record of making is let through, and
+    /// shares no trust (`crate::trust`). So is one put where a deleted one was: whether anything starts there is
+    /// [`Daemon::join_worker`]'s to say.
+    pub(super) fn belongs(
+        &self,
+        place: CheckoutPlace,
+        project: Option<ProjectId>,
+    ) -> Result<CheckoutPlace, PlaceRefusal> {
+        let found = self.project_of(&place)?;
+        if project.is_some() && found.project != project {
+            return Err(PlaceRefusal::AnotherProject {
+                path: place.source().into(),
+            });
+        }
+        match place.relation() {
+            Relation::Source => Ok(place),
+            Relation::Worker { .. } => {
+                let made = lock(&self.state)
+                    .clone_made(place.checkout())
+                    .map_err(|e| unreadable(place.checkout(), &e))?;
+                match made.is_none_or(|made| made.allows(&place.repository().id(), found.project)) {
+                    true => Ok(place),
+                    false => Err(PlaceRefusal::NotItsClone {
+                        path: place.checkout().into(),
+                    }),
+                }
+            }
+        }
+    }
+
+    /// The kept `source`, for what's kept only by its path and can't say whose it is once two projects' repositories were
+    /// there: a chat.
+    pub(super) fn unshared_source(&self, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
+        let place = self.project_source(source)?;
+        if place.source() == source {
+            self.project_of(&place)?;
+        }
+        match lock(&self.state)
+            .path_shared(source)
+            .map_err(|e| unreadable(source, &e))?
+        {
+            true => Err(PlaceRefusal::Shared { path: source.into() }),
+            false => Ok(place),
+        }
+    }
+
     /// The checkout at `path` now, which `caller` names: a source or a worker. The apps' are held to the roots.
     pub(super) fn found_place(&self, path: &Path, caller: Caller) -> Result<CheckoutPlace, RouteError> {
         self.under_roots(CheckoutPlace::at(path)?, caller)
@@ -40,7 +150,8 @@ impl Daemon {
         // Asked before the match: `project_source` takes the state's lock itself.
         let known = lock(&self.state).source_known(path)?;
         let place = match caller {
-            Caller::Cli => CheckoutPlace::at(path)?.of_its_project()?,
+            // A worker another project's repository left behind doesn't name the one that's at its source now.
+            Caller::Cli => self.belongs(CheckoutPlace::at(path)?.of_its_project()?, None)?,
             Caller::Apps => match known {
                 true => self.project_source(path)?,
                 false => CheckoutPlace::kept_source(CheckoutPlace::at(path)?.checkout())?,
@@ -55,7 +166,7 @@ impl Daemon {
         let found = lock(&self.state).project(project)?.ok_or_else(|| RouteError::Project {
             message: format!("no project {project}"),
         })?;
-        self.under_roots(self.project_source(&found.path)?, Caller::Apps)
+        self.under_roots(self.source_of(&found.path, Some(project))?, Caller::Apps)
     }
 
     pub(super) fn under_roots(&self, place: CheckoutPlace, caller: Caller) -> Result<CheckoutPlace, RouteError> {
@@ -73,11 +184,9 @@ impl Daemon {
     /// The worker at `path` now, which the user or an agent names to delete it, with its recorded item and base.
     pub fn found_worker(&self, path: &Path) -> Result<WorkerInfo, WorkerRefusal> {
         let not_one = || WorkerRefusal::NotAWorker { path: path.into() };
-        match CheckoutPlace::at(path) {
-            Ok(place) => match place.relation() {
-                Relation::Worker { .. } => self.worker_info(place.checkout()),
-                Relation::Source => Err(not_one()),
-            },
+        match CheckoutPlace::layout_at(path) {
+            Ok((checkout, Relation::Worker { .. })) => self.worker_info(&checkout),
+            Ok((_, Relation::Source)) => Err(not_one()),
             Err(PlaceRefusal::Gone { .. } | PlaceRefusal::Inside { .. }) => Err(not_one()),
             Err(
                 refusal @ (PlaceRefusal::Unreadable { .. }
@@ -85,7 +194,11 @@ impl Daemon {
                 | PlaceRefusal::NotItsWorker { .. }
                 | PlaceRefusal::SourceGone { .. }
                 | PlaceRefusal::NoWorkers { .. }
-                | PlaceRefusal::Misplaced { .. }),
+                | PlaceRefusal::Misplaced { .. }
+                | PlaceRefusal::Replaced { .. }
+                | PlaceRefusal::AnotherProject { .. }
+                | PlaceRefusal::NotItsClone { .. }
+                | PlaceRefusal::Shared { .. }),
             ) => Err(refusal.into()),
         }
     }
@@ -100,13 +213,48 @@ impl Daemon {
     /// it's the same repository.
     pub(super) fn record_place(&self, record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
         let folder = record.workspace().unwrap_or_else(|| record.project.clone());
-        self.followed(&record.project, &folder, |source| kept_place(record, source))
+        let project = self.record_project(record)?;
+        self.followed(&record.project, project, &folder, |source| kept_place(record, source))
+    }
+
+    /// The project `record`'s session was made in. None for the Assistant's.
+    pub(super) fn record_project(&self, record: &Record) -> Result<Option<ProjectId>, PlaceRefusal> {
+        lock(&self.state)
+            .session_project(record.key)
+            .map_err(|e| unreadable(&record.project, &e))
+    }
+
+    /// Which of the sessions kept with the path `source` are `project`'s: all, unless two projects' repositories have been
+    /// there. What can't be read is nobody's.
+    pub(super) fn sessions_of(&self, source: &Path, project: Option<ProjectId>) -> Vec<Record> {
+        let records = self.records.standalone();
+        let state = lock(&self.state);
+        let shared = state.path_shared(source).unwrap_or(true);
+        records
+            .into_iter()
+            .filter(|record| record.project == source)
+            .filter(|record| match (shared, project) {
+                (false, _) => true,
+                (true, None) => false,
+                (true, Some(_)) => state.session_project(record.key).is_ok_and(|its| its == project),
+            })
+            .collect()
+    }
+
+    /// Whether what's kept only with the path `source` may be another project's than the one that's asking.
+    pub(super) fn ambiguous(&self, source: &Path) -> bool {
+        lock(&self.state).path_shared(source).unwrap_or(true)
+    }
+
+    /// The source of `record`'s project, where its title is found and its worker made from.
+    pub(super) fn record_source(&self, record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
+        self.source_of(&record.project, self.record_project(record)?)
     }
 
     /// Where a project app a killed daemon left ran, followed as [`Daemon::record_place`] is.
     pub(super) fn left_run_place(&self, source: &Path, checkout: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
         let kept = crate::session::checkout_of(source, checkout);
-        self.followed(source, checkout, |source| match &kept {
+        self.followed(source, None, checkout, |source| match &kept {
             Some(CheckoutOf::Source) => CheckoutPlace::kept_source(source),
             Some(CheckoutOf::Worker { name }) => CheckoutPlace::kept_worker(source, name),
             None => kept_checkout(source, checkout),
@@ -119,25 +267,41 @@ impl Daemon {
     fn followed(
         &self,
         source: &Path,
+        project: Option<ProjectId>,
         folder: &Path,
         find: impl Fn(&Path) -> Result<CheckoutPlace, PlaceRefusal>,
     ) -> Result<CheckoutPlace, PlaceRefusal> {
-        find(source).or_else(|refusal| {
-            let moved = self.moved_source(source).and_then(|moved| find(moved.source()).ok());
-            moved.filter(|place| place.is_at(folder)).ok_or(refusal)
-        })
+        match find(source) {
+            Ok(place) => self.belongs(place, project),
+            Err(refusal) => {
+                let moved = self
+                    .moved_source(source, project)
+                    .and_then(|moved| find(moved.source()).ok());
+                moved.filter(|place| place.is_at(folder)).ok_or(refusal)
+            }
+        }
     }
 
     /// The kept `source`, also after it was moved, as [`Daemon::record_place`] follows it: for everything asked for a kept
     /// project, whoever asks.
     pub(super) fn project_source(&self, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
-        CheckoutPlace::kept_source(source).or_else(|refusal| self.moved_source(source).ok_or(refusal))
+        self.source_of(source, None)
     }
 
-    /// [`Daemon::project_source`], for a worker its session will look for beside the kept `source`: a source that was moved
-    /// alone, away from the folder its workers are in, is refused.
-    pub(super) fn project_source_with_workers(&self, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
-        let place = self.project_source(source)?;
+    /// The kept `source`, `project`'s when it's known whose it is.
+    fn source_of(&self, source: &Path, project: Option<ProjectId>) -> Result<CheckoutPlace, PlaceRefusal> {
+        match (CheckoutPlace::kept_source(source), project) {
+            (Ok(place), None) => Ok(place),
+            (Ok(place), Some(_)) => self.belongs(place, project),
+            (Err(refusal), _) => self.moved_source(source, project).ok_or(refusal),
+        }
+    }
+
+    /// [`Daemon::record_source`], for a worker its session will look for beside it: a source that was moved alone, away from
+    /// the folder its workers are in, is refused.
+    pub(super) fn record_source_with_workers(&self, record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
+        let place = self.record_source(record)?;
+        let source = record.project.as_path();
         let beside = |source: &Path| Some(std::fs::canonicalize(source.parent()?).ok()?.join(source.file_name()?));
         match beside(source).as_deref() == Some(place.source()) {
             true => Ok(place),
@@ -148,20 +312,9 @@ impl Daemon {
         }
     }
 
-    fn moved_source(&self, source: &Path) -> Option<CheckoutPlace> {
-        let mark = lock(&self.state).source_mark(source).ok()??;
+    fn moved_source(&self, source: &Path, project: Option<ProjectId>) -> Option<CheckoutPlace> {
+        let mark = lock(&self.state).source_mark(source, project).ok()??;
         CheckoutPlace::moved_source(source, &mark).ok()
-    }
-
-    /// Keeps what tells `record`'s project from other repositories, now that a launch found it at `place`, and its
-    /// remote's address, before an agent works there.
-    pub(super) fn mark_project(&self, record: &Record, place: &CheckoutPlace) {
-        self.remember_address(place.source());
-        if let Some(mark) = place.mark()
-            && let Err(e) = lock(&self.state).mark_source(&record.project, &mark)
-        {
-            crate::log!("{}: can't keep what tells it apart: {e}", record.project.display());
-        }
     }
 
     /// Keeps the clone a launch found `record`'s session in as its folder. One found through a link the user left when they
@@ -173,7 +326,7 @@ impl Daemon {
             Placement::Worker {
                 worker: WorkerPlacement::Active { .. },
             } if place.source() == record.project && record.workspace().as_deref() == Some(place.checkout()) => {
-                lock(&self.state).session_in_clone(record.key, place.source(), place.checkout())?;
+                lock(&self.state).session_in_clone(record.key, place.checkout())?;
                 Ok(())
             }
             Placement::Worker { .. } | Placement::Source { .. } => Ok(()),
@@ -183,12 +336,27 @@ impl Daemon {
     /// Whether the apps can resume a pi file of the kept `source` that ran in `folder`: its project and its checkout pass
     /// what the resume checks.
     pub(super) fn resumable(&self, source: &Path, folder: &Path) -> bool {
-        kept_checkout(source, folder).is_ok_and(|place| self.under_roots(place, Caller::Apps).is_ok())
+        self.file_checkout(source, folder)
+            .is_ok_and(|place| self.under_roots(place, Caller::Apps).is_ok())
     }
 
-    /// [`checkout_place`] of an existing worker, which has its number from now on.
+    /// [`kept_checkout`], for a pi file that ran in `folder`.
+    pub(super) fn file_checkout(&self, source: &Path, folder: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
+        self.belongs(kept_checkout(source, folder)?, None)
+    }
+
+    /// Where a session in `checkout` of the kept `source` would run, or, for a new worker, what it's cloned from.
+    pub(super) fn checkout_place(&self, source: &Path, checkout: &NewCheckout) -> Result<CheckoutPlace, PlaceRefusal> {
+        let place = match checkout {
+            NewCheckout::Source | NewCheckout::NewWorker => CheckoutPlace::kept_source(source),
+            NewCheckout::Worker { name } => CheckoutPlace::kept_worker(source, name),
+        }?;
+        self.belongs(place, None)
+    }
+
+    /// [`Daemon::checkout_place`] of an existing worker, which has its number from now on.
     pub(super) fn existing_worker(&self, source: &Path, name: &str) -> Result<CheckoutPlace, RouteError> {
-        let worker = CheckoutPlace::kept_worker(source, name)?;
+        let worker = self.belongs(CheckoutPlace::kept_worker(source, name)?, None)?;
         lock(&self.state).clone_folder(worker.source(), worker.checkout())?;
         Ok(worker)
     }
@@ -220,7 +388,11 @@ pub(super) fn place_gone(record: &Record) -> bool {
             | PlaceRefusal::NotItsWorker { .. }
             | PlaceRefusal::SourceGone { .. }
             | PlaceRefusal::NoWorkers { .. }
-            | PlaceRefusal::Misplaced { .. },
+            | PlaceRefusal::Misplaced { .. }
+            | PlaceRefusal::Replaced { .. }
+            | PlaceRefusal::AnotherProject { .. }
+            | PlaceRefusal::NotItsClone { .. }
+            | PlaceRefusal::Shared { .. },
         ) => false,
     }
 }
@@ -239,17 +411,17 @@ pub(super) fn worker_path(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// Where a session in `checkout` of the kept `source` would run, or, for a new worker, what it's cloned from.
-pub(super) fn checkout_place(source: &Path, checkout: &NewCheckout) -> Result<CheckoutPlace, PlaceRefusal> {
-    match checkout {
-        NewCheckout::Source | NewCheckout::NewWorker => CheckoutPlace::kept_source(source),
-        NewCheckout::Worker { name } => CheckoutPlace::kept_worker(source, name),
+/// What the database can't say about `path` isn't guessed.
+fn unreadable(path: &Path, error: &StateError) -> PlaceRefusal {
+    PlaceRefusal::Unreadable {
+        path: path.into(),
+        message: error.to_string(),
     }
 }
 
 /// The checkout of the kept `source` that `folder`, a path kept with it, is: the source itself or its worker there. Search
 /// says by it whether a pi file can be resumed, and the resume decides by it.
-pub(super) fn kept_checkout(source: &Path, folder: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
+fn kept_checkout(source: &Path, folder: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
     match crate::session::checkout_of(source, folder) {
         Some(CheckoutOf::Source) => CheckoutPlace::kept_source(source),
         Some(CheckoutOf::Worker { name }) => CheckoutPlace::kept_worker(source, &name),

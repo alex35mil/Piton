@@ -8,6 +8,7 @@
 use super::*;
 use crate::{
     agent::{
+        ReviewAnswer, agreement_question,
         approval::{self, ApprovalOutcome, ApprovalRequest},
         block::{self, Connecting, ScopeFiles},
         command_question,
@@ -303,6 +304,14 @@ impl SessionTask {
             Responded::Reviewed(taken) => {
                 let answer = crate::agent::read_review_answer(response);
                 let stops = answer.says_only_no();
+                let says_yes = match &answer {
+                    ReviewAnswer::Accepted | ReviewAnswer::Applied { .. } => true,
+                    ReviewAnswer::Rejected { .. } => false,
+                };
+                let Some(taken) = self.still_there(taken, says_yes) else {
+                    self.after_answer();
+                    return false;
+                };
                 match taken.into_ask() {
                     Ask::Protected(PendingChange::Write(write)) => self.finish_protected_write(write, answer.into()),
                     Ask::Approval(approval) => {
@@ -336,6 +345,24 @@ impl SessionTask {
         for_pi
     }
 
+    /// `taken`, unless a yes to it came for a checkout that isn't there any more: the user may have thought about it for long.
+    /// Then its asker hears that, and so does the user.
+    fn still_there(&mut self, taken: Taken, says_yes: bool) -> Option<Taken> {
+        let refusal = match says_yes && taken.ask().is_about_the_checkout() {
+            true => self.basis.folders_stay().err(),
+            false => None,
+        };
+        let Some(refusal) = refusal else {
+            return Some(taken);
+        };
+        crate::log!("session {}: an answer wasn't taken: {refusal}", lock(&self.shared).key);
+        if let Some(refused) = taken.into_ask().replaced() {
+            self.tell_calls(&refused);
+        }
+        self.show_notice(format!("Your answer wasn't taken: {refusal}"));
+        None
+    }
+
     /// A question was answered, or asks its next step: the next may show, and every client sees it.
     fn after_answer(&mut self) {
         self.ask_next();
@@ -347,6 +374,29 @@ impl SessionTask {
     /// The user's answer, in the terms of the question's kind, and what a denial does to the run. One the kind doesn't
     /// take leaves the question open.
     fn answer(&mut self, taken: Taken, answer: &Checked) -> Result<(), Unfit> {
+        let says_yes = match taken.ask() {
+            Ask::Agreement(_) => agreement_question::says_yes(answer),
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Process(_)
+            | Ask::Network(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::SourceUpdate(_)
+            | Ask::ProjectApp(_)
+            | Ask::Lift(_)
+            | Ask::Approval(_)
+            | Ask::Save(_)
+            | Ask::Form(_)
+            | Ask::Pick(_)
+            | Ask::Extension(_) => match answer.answer {
+                Kind::Once | Kind::UntilSettled | Kind::Session | Kind::Always | Kind::Yes | Kind::Send => true,
+                Kind::Deny | Kind::No | Kind::Dismiss => false,
+            },
+        };
+        let Some(taken) = self.still_there(taken, says_yes) else {
+            return Ok(());
+        };
         // Read before the question is taken apart: a refusal puts it back whole.
         let (ask, place) = taken.split();
         let stops = stops_the_run(ask.class(), answer);
@@ -495,6 +545,7 @@ impl SessionTask {
             Unanswered::RunEnded => "ended with the run",
             Unanswered::TimedOut => "timed out",
             Unanswered::AskerLeft => "was withdrawn",
+            Unanswered::Replaced => "was about a checkout that isn't there any more",
         };
         crate::log!("session {key}: a {kind} question {how}");
     }

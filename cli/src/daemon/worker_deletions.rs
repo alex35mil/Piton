@@ -1428,7 +1428,7 @@ impl Daemon {
             daemon
                 .earlier_deletion_saved(&lock(&daemon.deletions), &source, &name)
                 .map_err(refused)?;
-            let folder = lock(&daemon.state).clone_folder(&source, &path).map_err(refused)?;
+            let folder = lock(&daemon.state).worker_folder(&source, &path).map_err(refused)?;
             Ok((clone, folder, crate::project::worker_leftovers(&path, &source)))
         })
         .await?;
@@ -1491,7 +1491,7 @@ impl Daemon {
     }
 
     /// The workers of `worker`'s item's children, when it's a parent's: every child item the relations record under it
-    /// (a nested parent Task's children too), each that has a worker of the same source, deepest first.
+    /// (a nested parent Task's children too), each that has a worker of the same project, deepest first.
     async fn child_workers(self: &Arc<Self>, worker: &WorkerInfo) -> Result<Vec<(ChildItem, WorkerInfo)>> {
         let Some(item) = worker
             .item_id
@@ -1502,8 +1502,8 @@ impl Daemon {
         };
         let parents = self.parents(&worker.source);
         let daemon = self.clone();
-        let from = worker.source.clone();
-        let workers = blocking(move || daemon.source_workers(&from)).await?;
+        let named = worker.clone();
+        let workers = blocking(move || daemon.workers_beside(&named)).await?;
         let mut found = Vec::new();
         collect_children(&item, &parents, &mut Vec::new(), &mut found);
         Ok(found

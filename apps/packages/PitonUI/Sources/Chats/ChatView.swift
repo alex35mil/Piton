@@ -190,7 +190,11 @@ private struct ChatStart: View {
     }
 
     private func askTrust(_ needed: TrustNeeded, then text: MessageText) {
-        guard let project = chat.scope.project?.path else { return }
+        // The Assistant has no project to answer for.
+        guard let project = chat.scope.project?.path else {
+            error = needed.refusal
+            return
+        }
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }

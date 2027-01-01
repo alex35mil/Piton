@@ -81,8 +81,9 @@ impl SessionDefaults {
 
 impl Daemon {
     pub(super) fn session_defaults(&self, project: &Path) -> Result<SessionDefaults, RouteError> {
-        let workspace = self.project_source(project)?.workspace();
-        let trust = self.trust_state(&workspace).map_err(failed)?;
+        let place = self.project_source(project)?;
+        let workspace = place.workspace();
+        let trust = self.place_trust(&place).map_err(failed)?;
         let config = crate::config::resolve(
             &workspace,
             &self.config().paths,

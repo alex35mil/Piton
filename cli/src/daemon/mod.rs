@@ -120,10 +120,15 @@ pub use self::{
     },
 };
 use crate::{
-    config::DaemonConfig,
+    config::{DaemonConfig, ReadFrom, TrustAbout},
     launch::{self, Env, LaunchError, SessionArg, SessionRuntime},
-    project::{Relation, Workspace, place::CheckoutPlace},
+    project::{
+        Relation, Workspace,
+        place::{CheckoutPlace, PlaceRefusal},
+        repository::Repository,
+    },
     session::{self, Hooks, LaunchSpec, SessionHandle, SessionKey, StopReason, lock},
+    state::TrustRow,
 };
 
 /// One snapshot for both provider discovery and the session it will start.
@@ -164,7 +169,7 @@ pub struct Daemon {
     /// This host's identity, from the state database.
     host_id: String,
     /// The state database, open for the daemon's life: trust decisions are read at every launch and written by clients.
-    state: Mutex<crate::state::State>,
+    state: Arc<Mutex<crate::state::State>>,
     /// Fires when host logging changes, so the expiry task re-arms.
     logging_changed: Arc<Notify>,
     /// Every live token for `agent.sock`: sessions', calls', and launch helpers'.
@@ -192,6 +197,8 @@ pub struct Daemon {
     /// What each running session keeps of its project's settings ([`Daemon::kept_grants`]).
     kept: Mutex<std::collections::HashMap<SessionKey, crate::config::KeptGrants>>,
     searched: crate::trust::Searched,
+    /// The sources whose first commits are being read (`places`).
+    reading_commits: Arc<Mutex<std::collections::BTreeSet<crate::project::identity::FolderId>>>,
     /// Each live session's context reads: scheduled, watched, and its last tracker and forge read (`context`).
     context_reads: Mutex<context::Reads>,
     /// The sessions in their first run (`stages`): one for a tracker item is starting until its workflow starts.
@@ -234,6 +241,36 @@ pub enum DaemonError {
     Socket { path: PathBuf, source: std::io::Error },
     #[error("state database: {0}")]
     State(#[from] crate::state::StateError),
+}
+
+/// What the process that becomes pi compares: `place` and where its settings and `trust` came from, and the folder a
+/// resumed file names, where pi works.
+fn folder_of_run(
+    place: &CheckoutPlace,
+    trust: &crate::trust::WorkspaceTrust,
+    home: &Path,
+    run: &session::Run,
+) -> Result<launch::folder_check::FolderCheck, PlaceRefusal> {
+    use crate::pi::sessions::{NamedFolder, named_folder};
+    let check = launch::folder_check::FolderCheck::of(place, trust, home)?;
+    let Some(file) = run.file() else {
+        return Ok(check);
+    };
+    match named_folder(file) {
+        NamedFolder::Folder(folder) => Ok(check.also(folder)),
+        NamedFolder::Unwritten | NamedFolder::Unnamed => Ok(check),
+        NamedFolder::Unreadable => Err(PlaceRefusal::Unreadable {
+            path: file.clone(),
+            message: "it doesn't say which folder it belongs to".into(),
+        }),
+    }
+}
+
+/// A decision, with the number an answer about it names: none when no answer can be kept.
+#[derive(Debug)]
+pub struct TrustStatus {
+    pub decided: crate::trust::Decided,
+    pub repository: Option<u64>,
 }
 
 /// Why a trust decision can't be recorded or read.
@@ -372,7 +409,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         list_changed: tokio::sync::broadcast::channel(64).0,
         local_notifications: tokio::sync::broadcast::channel(64).0,
         host_id,
-        state: Mutex::new(state),
+        state: Arc::new(Mutex::new(state)),
         logging_changed: Arc::new(Notify::new()),
         agent_tokens: Arc::new(crate::agent::Tokens::default()),
         worker_locks: workers::SourceLocks::default(),
@@ -387,6 +424,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         limits: Mutex::new(limits::Store::default()),
         kept: Mutex::default(),
         searched: Default::default(),
+        reading_commits: Default::default(),
         context_reads: Mutex::new(context::Reads::default()),
         publishing: Mutex::default(),
         asking_agreements: Mutex::default(),
@@ -746,13 +784,14 @@ impl Daemon {
     fn launch(
         self: &Arc<Self>,
         launch: SessionLaunch,
+        fresh: launch::basis::Fresh,
         session: SessionArg,
         key: SessionKey,
         name: Option<String>,
         reading: launch::fnox_daemon::Reading,
     ) -> Result<SessionHandle, LaunchError> {
         let SessionLaunch {
-            place,
+            place: _,
             config,
             workspace,
             prepared,
@@ -761,7 +800,7 @@ impl Daemon {
             trust,
         } = launch;
         let package = self.package_for(key, package);
-        let (runtime, mut env, origins, mut policy, proxy, fnox_files, mut commands, warnings, agent_dirs, sockets) =
+        let (runtime, mut env, origins, mut policy, proxy, fnox_files, mut commands, mut warnings, agent_dirs, sockets) =
             match prepared {
                 launch::Prepared::Host {
                     env,
@@ -839,6 +878,27 @@ impl Daemon {
                     )
                 }
             };
+        warnings.extend(trust.decisions().filter_map(|decided| match &decided.state {
+            // The repository's says it for both.
+            crate::trust::TrustState::NotCovered { .. }
+                if decided.inputs.about.subject() == crate::config::TrustSubject::Fnox =>
+            {
+                None
+            }
+            crate::trust::TrustState::NotCovered { why, .. } => Some(match why {
+                crate::trust::NotCovered::UnknownClone => launch::LaunchWarning::UnknownClone {
+                    path: workspace.checkout.clone(),
+                },
+                crate::trust::NotCovered::UnclearSettings { reason } => launch::LaunchWarning::UnclearSettings {
+                    folder: decided.inputs.source.clone(),
+                    reason: reason.clone(),
+                },
+            }),
+            crate::trust::TrustState::NothingToTrust
+            | crate::trust::TrustState::Trusted { .. }
+            | crate::trust::TrustState::Declined { .. }
+            | crate::trust::TrustState::Needed { .. } => None,
+        }));
         // Which account each limits-reporting provider uses here: from where its credential comes from, never the value.
         let limits_scopes = session::scope::scopes(&session::scope::Inputs {
             home: &config.paths.home,
@@ -902,6 +962,7 @@ impl Daemon {
             owner: self.fact_owner(key),
         };
         let weak = Arc::downgrade(self);
+        let basis = fresh.basis().clone();
         let hooks = Hooks {
             ending: {
                 let daemon = Arc::downgrade(self);
@@ -915,6 +976,13 @@ impl Daemon {
                 })
             },
             ended: Box::new(move |key, reason| {
+                // The process that was to become pi ends when what its start was decided from changed: that's why the launch
+                // failed. Looked at first, and only then: from here until its end is recorded, the session is neither live nor
+                // stopped.
+                let refusal = match reason {
+                    session::PiEnd::Exited => basis.may_start().err(),
+                    session::PiEnd::Stopped(_) => None,
+                };
                 if let Some(folder) = &sockets {
                     launch::claude_sockets::remove(folder);
                 }
@@ -925,6 +993,9 @@ impl Daemon {
                     lock(&daemon.kept).remove(&key);
                     lock(&daemon.sessions).remove(&key);
                     daemon.messages_pi_ended(key);
+                    if let Some(refusal) = refusal {
+                        daemon.launch_refused(key, refusal);
+                    }
                     daemon.pi_ended(key, reason);
                     daemon.merge_queue_pi_ended(key, reason);
                     let _ = daemon.list_changed.send(());
@@ -1105,9 +1176,7 @@ impl Daemon {
         };
         let workspace_text = format!("{}{relation}", spec.workspace.path.display());
         let launch_token = spec.launch_token.clone();
-        // Preparing it took a while: secrets, tools, a model's name.
-        let still = place.confirm().map_err(LaunchError::from);
-        let handle = match still.and_then(|()| session::spawn(config, spec, hooks)) {
+        let handle = match session::spawn(config, spec, hooks, fresh) {
             Ok(handle) => handle,
             Err(e) => {
                 self.agent_tokens.forget(key);
@@ -1203,7 +1272,17 @@ impl Daemon {
             Some(file) => SessionArg::Resume(file.clone(), main),
             None => SessionArg::New(main),
         };
-        self.launch(launch, session, key, name, reading)
+        let folder = folder_of_run(place, &launch.trust, &launch.config.paths.home, run)?;
+        let proxy = match &launch.prepared {
+            launch::Prepared::Host { proxy, .. } => proxy.as_deref(),
+            launch::Prepared::Sandbox(sandboxed) => sandboxed.proxy.as_ref(),
+        };
+        // Preparing it and finding its models took a while.
+        let fresh = launch::basis::Basis::of(place, &launch.trust, folder, proxy.cloned())
+            .look()
+            .await
+            .inspect_err(|e| crate::log!("launch refused: {e}"))?;
+        self.launch(launch, fresh, session, key, name, reading)
     }
 
     /// A resumed chat session's reviewers, with the rest of its chat's models. One that can't be saved stays as it was.
@@ -1228,9 +1307,9 @@ impl Daemon {
         let workspace = place.workspace();
         let config = self.config();
         let state = self
-            .trust_state(&workspace)
+            .place_trust(place)
             .inspect_err(|e| crate::log!("launch refused: {e}"))?;
-        if let Some(needed) = state.needed() {
+        if let Some(needed) = self.trust_question_of(&state)? {
             crate::log!("launch refused: {needed}");
             return Err(LaunchError::TrustNeeded(Box::new(needed)));
         }
@@ -1244,6 +1323,7 @@ impl Daemon {
             &self.base_env,
             &workspace.path,
             runtime,
+            &launch::basis::Basis::before_fnox(place, &state, &config.paths.home)?,
         )
         .await
         .inspect_err(|e| crate::log!("launch refused: {e}"))?;
@@ -1260,38 +1340,90 @@ impl Daemon {
 
     /// A workspace's trust, from its configuration and what's recorded: what a launch there follows. It runs fnox in the
     /// workspace, to ask about a repository's fnox files.
-    pub fn trust_state(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
-        self.launch_trust(workspace, self.files_trust(workspace)?)
+    fn trust_state(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        self.with_fnox(workspace, self.files_trust(workspace)?)
     }
 
-    /// [`Daemon::trust_state`], from the trust in the workspace's settings files as [`Daemon::files_trust`] read it.
-    pub(crate) fn launch_trust(
+    fn with_fnox(
         &self,
         workspace: &Workspace,
         files: crate::trust::WorkspaceTrust,
     ) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
-        let recorded = |key: crate::state::TrustKey<'_>| lock(&self.state).trust(key);
         let paths = &self.config().paths;
-        launch::with_fnox_question(files, &self.integrations, &self.base_env, workspace, paths, &recorded)
+        launch::with_fnox_question(
+            files,
+            &self.integrations,
+            &self.base_env,
+            workspace,
+            paths,
+            &*self.state,
+        )
     }
 
-    /// The trust in the workspace's settings files alone: enough to read them, and no program runs for it, so it's what
-    /// comes before the user agreed to anything. A local file seen in the repository for the first time is recorded, so it
-    /// stays the repository's.
-    pub(crate) fn files_trust(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
-        let recorded = |key: crate::state::TrustKey<'_>| lock(&self.state).trust(key);
-        let paths = &self.config().paths;
-        let trust = crate::trust::WorkspaceTrust::read(workspace, paths, &recorded).map_err(|e| match e {
-            crate::trust::ReadError::Config(e) => LaunchError::from(e),
-            crate::trust::ReadError::State(e) => LaunchError::State(e),
-        })?;
+    /// The trust in the workspace's settings files alone: enough to read them. No program of the project and no fnox runs for
+    /// it, only Git for whose a local file is. One seen in the repository for the first time is recorded, so it stays the
+    /// repository's.
+    fn files_trust(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        let trust =
+            crate::trust::WorkspaceTrust::read(workspace, &self.config().paths, &*self.state).map_err(|e| match e {
+                crate::trust::ReadError::Config(e) => LaunchError::from(e),
+                crate::trust::ReadError::State(e) => LaunchError::State(e),
+            })?;
         self.keep_sighted(&trust.sighted).map_err(LaunchError::State)?;
-        Ok(trust)
+        Ok(trust.asked_of(crate::trust::Answers(self.state.clone())))
+    }
+
+    /// `place`'s trust, for the very repositories it was looked at with.
+    pub(crate) fn place_trust(&self, place: &CheckoutPlace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        self.trust_in(place, &place.workspace())
+    }
+
+    /// The trust in `place`'s settings files alone ([`Daemon::files_trust`]), for the very repositories it was looked at
+    /// with: what comes before the user agreed to anything.
+    pub(crate) fn place_files_trust(&self, place: &CheckoutPlace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        Self::held_to(place, self.files_trust(&place.workspace())?)
+    }
+
+    /// [`Daemon::place_trust`], from `files`, which [`Daemon::place_files_trust`] read for `place`.
+    pub(crate) fn launch_trust(
+        &self,
+        place: &CheckoutPlace,
+        files: crate::trust::WorkspaceTrust,
+    ) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        Self::held_to(place, self.with_fnox(&place.workspace(), files)?)
+    }
+
+    /// [`Daemon::place_trust`], as seen from the folder `workspace` in `place`.
+    fn trust_in(
+        &self,
+        place: &CheckoutPlace,
+        workspace: &Workspace,
+    ) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        Self::held_to(place, self.trust_state(workspace)?)
+    }
+
+    /// `trust`, unless it was read from other repositories than `place`'s.
+    fn held_to(
+        place: &CheckoutPlace,
+        trust: crate::trust::WorkspaceTrust,
+    ) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        let clone = match place.relation() {
+            Relation::Source => None,
+            Relation::Worker { .. } => Some(place.repository()),
+        };
+        let read_from = &trust.repository.inputs.read_from;
+        match read_from.continues(place.source_repository()?, clone) {
+            true => Ok(trust),
+            false => Err(PlaceRefusal::Replaced {
+                path: place.checkout().into(),
+            }
+            .into()),
+        }
     }
 
     fn keep_sighted(&self, files: &[std::path::PathBuf]) -> Result<(), crate::state::StateError> {
         for file in files {
-            lock(&self.state).set_trust(crate::state::TrustKey::CameWithGit(file), &crate::trust::sighting())?;
+            lock(&self.state).saw_local_file(file)?;
             crate::log!("trust: {} comes with its repository", file.display());
         }
         Ok(())
@@ -1303,10 +1435,12 @@ impl Daemon {
         let Some(mut kept) = lock(&self.kept).get(&key).cloned() else {
             return crate::config::KeptGrants::none();
         };
-        let sighted = |file: &Path| self.known(file) == crate::config::Known::CameWithGit;
+        let looked = Repository::at(source).ok();
+        let known = |file: &Path| self.known(file, looked.as_ref());
+        let sighted = |file: &Path| known(file) == crate::config::Known::CameWithGit;
         let searches = std::cell::RefCell::new(Vec::new());
         let reach = |file: &Path| {
-            if self.known(file) == crate::config::Known::Claimed {
+            if known(file) == crate::config::Known::Claimed {
                 return crate::config::Reach::Now;
             }
             match self.searched.search(file) {
@@ -1339,19 +1473,19 @@ impl Daemon {
         }
     }
 
-    /// What's recorded about a local file; one whose record can't be read came with its repository.
-    fn known(&self, file: &Path) -> crate::config::Known {
-        lock(&self.state)
-            .trust(crate::state::TrustKey::CameWithGit(file))
-            .map_or(crate::config::Known::CameWithGit, |record| {
-                crate::trust::known(record.as_ref())
-            })
+    /// What's recorded about a local file of the repository `source`. One whose record or repository can't be read came with
+    /// it.
+    fn known(&self, file: &Path, source: Option<&Repository>) -> crate::config::Known {
+        source
+            .and_then(|source| lock(&self.state).local_file(file, source).ok())
+            .unwrap_or(crate::config::Known::CameWithGit)
     }
 
     /// Where `source`'s `config.local.toml` came from, or will have once it's written.
     pub(crate) fn local_config(&self, source: &Path) -> crate::config::LocalOrigin {
         let name = crate::trust::LOCAL_CONFIG;
-        let known = self.known(&source.join(crate::config::PITON_DIR).join(name));
+        let file = source.join(crate::config::PITON_DIR).join(name);
+        let known = self.known(&file, Repository::at(source).ok().as_ref());
         crate::trust::local_origin(known, source, name, &self.config().paths.home)
     }
 
@@ -1386,27 +1520,21 @@ impl Daemon {
 
     /// What one of the user's decisions is about, as it stands now.
     fn trust_decision(&self, target: &TrustTarget) -> Result<crate::trust::Decided, TrustError> {
-        let refused = |e: crate::project::place::PlaceRefusal| TrustError::Workspace(e.to_string());
-        let its_project = |place: Result<CheckoutPlace, crate::project::place::PlaceRefusal>| {
-            place
+        let refused = |e: PlaceRefusal| TrustError::Workspace(e.to_string());
+        let read = |place: Result<CheckoutPlace, PlaceRefusal>| {
+            let place = place
                 .and_then(CheckoutPlace::of_its_project)
-                .map(|place| place.workspace())
-                .map_err(refused)
-        };
-        let read = |workspace: &Workspace| {
-            self.trust_state(workspace)
+                .map_err(|e| TrustError::Workspace(e.to_string()))?;
+            self.place_trust(&place)
                 .map_err(|e| TrustError::Workspace(e.to_string()))
         };
         match target {
-            TrustTarget::Repository(path) => Ok(read(&its_project(CheckoutPlace::containing(path))?)?.repository),
+            TrustTarget::Repository(path) => Ok(read(CheckoutPlace::containing(path))?.repository),
             TrustTarget::Folder(path) => {
                 let folder = std::fs::canonicalize(path)
                     .map_err(|e| TrustError::Workspace(format!("{}: {e}", path.display())))?;
-                let trust = read(&crate::trust::below(&folder))?;
-                trust
-                    .folders
-                    .into_iter()
-                    .find(|decided| decided.inputs.source == folder)
+                crate::trust::WorkspaceTrust::folder(&folder, &self.config().paths, &*self.state)
+                    .map_err(|e| TrustError::Workspace(e.to_string()))?
                     .ok_or_else(|| {
                         TrustError::Workspace(format!(
                             "{}: its settings are in no Git repository below your home folder: nothing to decide",
@@ -1416,11 +1544,14 @@ impl Daemon {
             }
             TrustTarget::Fnox(path) => {
                 // Exactly this folder: fnox finds its files from there, and one in a checkout can have its own.
-                let folder = CheckoutPlace::containing(path)
+                let place = CheckoutPlace::containing(path)
                     .and_then(CheckoutPlace::of_its_project)
-                    .and_then(|place| place.workspace_at(path))
                     .map_err(refused)?;
-                read(&folder)?.fnox.ok_or_else(|| {
+                let workspace = place.workspace_at(path).map_err(refused)?;
+                let trust = self
+                    .trust_in(&place, &workspace)
+                    .map_err(|e| TrustError::Workspace(e.to_string()))?;
+                trust.fnox.ok_or_else(|| {
                     TrustError::Workspace(format!(
                         "{}: fnox isn't used there, or loads no file in a Git repository: nothing to decide",
                         path.display()
@@ -1433,7 +1564,7 @@ impl Daemon {
                 source,
             } => {
                 // It may be asked before any session exists, so it goes by the checkout it was asked for.
-                let trust = read(&its_project(CheckoutPlace::at(workspace))?)?;
+                let trust = read(CheckoutPlace::at(workspace))?;
                 let decided = trust
                     .decisions()
                     .find(|decided| decided.inputs.about.subject() == *about && decided.inputs.source == *source)
@@ -1449,24 +1580,116 @@ impl Daemon {
         }
     }
 
-    /// The user's decision for `target` as it stands.
-    pub fn trust_status(&self, target: &TrustTarget) -> Result<crate::trust::Decided, TrustError> {
-        self.trust_decision(target)
+    /// The row an answer about `decided` is kept in, which there is from now on. None when no answer there counts: a clone
+    /// Piton didn't make has no say about its source, and nobody can tell where unclear settings come from.
+    fn trust_row(&self, decided: &crate::trust::Decided) -> Result<Option<TrustRow>, PlaceRefusal> {
+        use crate::trust::TrustState;
+        match &decided.state {
+            TrustState::NotCovered { .. } => return Ok(None),
+            TrustState::NothingToTrust
+            | TrustState::Trusted { .. }
+            | TrustState::Declined { .. }
+            | TrustState::Needed { .. } => {}
+        }
+        let inputs = &decided.inputs;
+        match &inputs.read_from {
+            ReadFrom::Checkout { source, .. } => {
+                let found = self.project_of_repository(source)?;
+                match &inputs.about {
+                    TrustAbout::Repository | TrustAbout::Folder => Ok(Some(TrustRow::Source(found))),
+                    TrustAbout::Fnox { contents } => {
+                        lock(&self.state)
+                            .ask_fnox(found, contents)
+                            .map(Some)
+                            .map_err(|e| PlaceRefusal::Unreadable {
+                                path: inputs.source.clone(),
+                                message: e.to_string(),
+                            })
+                    }
+                }
+            }
+            ReadFrom::Settings(Ok(settings)) => lock(&self.state)
+                .ask_folder(&inputs.source, settings)
+                .map(Some)
+                .map_err(|e| PlaceRefusal::Unreadable {
+                    path: inputs.source.clone(),
+                    message: e.to_string(),
+                }),
+            ReadFrom::Settings(Err(_)) | ReadFrom::NoProject => Ok(None),
+        }
     }
 
-    /// Records the user's decision for `target`, checked against the grants they were shown. Every app's list hears it, as
-    /// it does of a reset and a claim: what it shows of the settings may be another now.
+    /// [`Daemon::trust_row`], for an answer to keep or forget.
+    fn answered_row(&self, decided: &crate::trust::Decided) -> Result<TrustRow, TrustError> {
+        use crate::trust::{NotCovered, TrustState};
+        let row = self
+            .trust_row(decided)
+            .map_err(|e| TrustError::Workspace(e.to_string()))?;
+        let inputs = &decided.inputs;
+        row.ok_or_else(|| {
+            TrustError::Workspace(match &decided.state {
+                TrustState::NotCovered {
+                    why: NotCovered::UnknownClone,
+                    ..
+                } => format!(
+                    "{} isn't a worker Piton made, so no answer about its project is taken there: give it in the \
+                     project's own checkout",
+                    inputs.checkout.display()
+                ),
+                TrustState::NotCovered {
+                    why: NotCovered::UnclearSettings { reason },
+                    ..
+                } => format!(
+                    "nobody can tell which repository the settings of {} come from, so no answer is kept: {reason}",
+                    inputs.source.display()
+                ),
+                TrustState::NothingToTrust
+                | TrustState::Trusted { .. }
+                | TrustState::Declined { .. }
+                | TrustState::Needed { .. } => {
+                    format!("nothing is at {}, so no answer is kept", inputs.source.display())
+                }
+            })
+        })
+    }
+
+    /// What the user has to answer about next before a launch under `trust`.
+    pub(crate) fn trust_question_of(
+        &self,
+        trust: &crate::trust::WorkspaceTrust,
+    ) -> Result<Option<crate::trust::TrustNeeded>, PlaceRefusal> {
+        let Some(open) = trust.open() else { return Ok(None) };
+        Ok(self.trust_row(open)?.and_then(|row| open.needed(row)))
+    }
+
+    fn status_of(&self, decided: crate::trust::Decided) -> Result<TrustStatus, TrustError> {
+        let row = self
+            .trust_row(&decided)
+            .map_err(|e| TrustError::Workspace(e.to_string()))?;
+        Ok(TrustStatus {
+            repository: row.map(TrustRow::number),
+            decided,
+        })
+    }
+
+    /// The user's decision for `target` as it stands.
+    pub fn trust_status(&self, target: &TrustTarget) -> Result<TrustStatus, TrustError> {
+        self.status_of(self.trust_decision(target)?)
+    }
+
+    /// Records the user's decision for `target`, checked against what they were shown. Every app's list hears it, as it
+    /// does of a reset and a claim: what it shows of the settings may be another now.
     pub fn decide_trust(
         &self,
         target: &TrustTarget,
         decision: crate::state::Decision,
-        shown: &crate::config::Grants,
-    ) -> Result<crate::trust::Decided, TrustError> {
+        shown: &crate::trust::Shown,
+    ) -> Result<TrustStatus, TrustError> {
         let decided = self.trust_decision(target)?;
         match (target, &decided.state) {
             // An app's answer where nobody was asked would trust what comes later. An answered question takes another
-            // answer, from a session that kept it: for the grants it showed, as every answer is.
-            (TrustTarget::Question { .. }, crate::trust::TrustState::NothingToTrust) => return Ok(decided),
+            // answer, from a session that kept it: for what it showed, as every answer is.
+            (TrustTarget::Question { .. }, crate::trust::TrustState::NothingToTrust) => return self.status_of(decided),
             (
                 TrustTarget::Question { .. }
                 | TrustTarget::Repository(_)
@@ -1475,64 +1698,56 @@ impl Daemon {
                 _,
             ) => {}
         }
+        let row = self.answered_row(&decided)?;
         let inputs = decided.inputs;
-        let state = crate::trust::record(&lock(&self.state), &inputs, decision, shown).map_err(TrustError::Decide)?;
+        let state =
+            crate::trust::record(&lock(&self.state), &inputs, row, decision, shown).map_err(TrustError::Decide)?;
         let _ = self.list_changed.send(());
-        Ok(crate::trust::Decided { inputs, state })
+        self.status_of(crate::trust::Decided { inputs, state })
     }
 
     /// The user says the local files of `workspace`'s project are theirs, whatever Git had before; refused while Git has one.
     /// Refused, nothing changes.
-    pub fn claim_local_files(&self, workspace: &Path) -> Result<crate::trust::Decided, TrustError> {
+    pub fn claim_local_files(&self, workspace: &Path) -> Result<TrustStatus, TrustError> {
         let place = CheckoutPlace::containing(workspace)
             .and_then(CheckoutPlace::of_its_project)
             .map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let claim = crate::trust::LocalClaim::read(&place.workspace(), &self.config().paths, &|key| {
-            lock(&self.state).trust(key)
-        })
-        .map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let records: Vec<_> = claim
-            .records
-            .iter()
-            .map(|(file, record)| (crate::state::TrustKey::CameWithGit(file), record.clone()))
-            .collect();
+        let claim = crate::trust::LocalClaim::read(&place.workspace(), &self.config().paths, &*self.state)
+            .map_err(|e| TrustError::Workspace(e.to_string()))?;
         lock(&self.state)
-            .replace_trust(&records)
+            .claim_local_files(&claim.files, &claim.source)
             .map_err(|e| TrustError::Decide(e.into()))?;
         crate::log!("trust: the local files of {} are the user's", place.source().display());
         let _ = self.list_changed.send(());
-        Ok(claim.trust.repository)
+        self.status_of(claim.trust.repository)
     }
 
     /// Forgets the decision for `target`, a repository's with what the user always allows its agents on the host. What was
     /// seen in it stays.
-    pub fn reset_trust(&self, target: &TrustTarget) -> Result<crate::trust::Decided, TrustError> {
-        use crate::state::TrustKey;
+    pub fn reset_trust(&self, target: &TrustTarget) -> Result<TrustStatus, TrustError> {
         let failed = |e: crate::state::StateError| TrustError::Decide(e.into());
-        let inputs = self.trust_decision(target)?.inputs;
-        let source = &inputs.source;
+        let decided = self.trust_decision(target)?;
+        let row = self.answered_row(&decided)?;
+        let source = &decided.inputs.source;
         {
             let state = lock(&self.state);
-            let forgotten = match inputs.about {
-                crate::config::TrustAbout::Folder | crate::config::TrustAbout::Fnox { .. } => {
-                    state.reset_trust(crate::trust::key(&inputs)).map_err(failed)?
-                }
-                crate::config::TrustAbout::Repository => {
+            match row {
+                TrustRow::Folder(_) | TrustRow::Fnox(_) => {}
+                TrustRow::Source(_) => {
                     if state.forget_project_app_host(source).map_err(failed)? {
                         crate::log!(
                             "project apps: {} is allowed nothing on the host any more",
                             source.display()
                         );
                     }
-                    state.reset_trust(TrustKey::Repository(source)).map_err(failed)?
                 }
-            };
-            if forgotten {
+            }
+            if state.reset_trust(row).map_err(failed)? {
                 crate::log!("trust: {} reset", source.display());
             }
         }
         let _ = self.list_changed.send(());
-        self.trust_decision(target)
+        self.trust_status(target)
     }
 
     /// The live session that has `file` open, other than `except`.

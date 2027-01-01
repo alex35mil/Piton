@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::chats::ParentRecorded;
 use crate::{
+    project::place::CheckoutPlace,
     relations::{
         FoundPart, Kept, LinkedRecord, LocalWork, ParentKind, ParentRecord, PullRequestFacts, PullRequestView,
         RelationError, Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus,
@@ -229,7 +230,24 @@ impl super::Daemon {
         logged(source, "parents", lock(&self.state).parents(source).map(Some)).unwrap_or_default()
     }
 
-    /// `source`'s recorded workers.
+    /// The recorded workers of the project at `place`, none of another one whose source had its path.
+    pub(super) fn place_worker_rows(&self, place: &CheckoutPlace) -> Vec<WorkerRow> {
+        let project = match self.project_of(place) {
+            Ok(found) => found.project,
+            Err(e) => {
+                crate::log!("relations: can't tell whose {} is: {e}", place.source().display());
+                None
+            }
+        };
+        let Some(project) = project else {
+            return Vec::new();
+        };
+        let rows = lock(&self.state).project_workers(project);
+        logged(place.source(), "workers", rows.map(Some).map_err(RelationError::from)).unwrap_or_default()
+    }
+
+    /// The recorded workers of every project that had `source`'s path, for one worker named by its own
+    /// (`State::workers`).
     pub(super) fn worker_rows(&self, source: &Path) -> Vec<WorkerRow> {
         match lock(&self.state).workers(source) {
             Ok(rows) => rows,
@@ -313,9 +331,14 @@ impl super::Daemon {
         let _ = self.list_changed.send(());
     }
 
-    /// A worker was created: its row. A failed write is logged; the worker exists either way.
-    pub(super) fn worker_created(&self, worker: &crate::project::WorkerInfo) {
-        if let Err(e) = lock(&self.state).worker_made(worker, now_ms()) {
+    /// A worker of `project` was created: its row. A failed write is logged; the worker exists either way.
+    pub(super) fn worker_created(
+        &self,
+        project: crate::project::identity::ProjectId,
+        made: &crate::project::MadeWorker,
+    ) {
+        let worker = &made.worker;
+        if let Err(e) = lock(&self.state).worker_made(project, worker, &made.repository, now_ms()) {
             crate::log!("worker {}: can't record it: {e}", worker.path.display());
         }
     }

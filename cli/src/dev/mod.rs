@@ -280,6 +280,10 @@ impl GitRunner for ScratchGit {
     fn remote(&self, command: Command, _silence: Duration) -> Result<String, CommandFailure> {
         project::depot::output(command).map_err(|stderr| CommandFailure::Failed { stderr })
     }
+
+    fn stands(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Writes what doesn't need a daemon: the projects, their workers, and the stopped sessions.
@@ -293,14 +297,16 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
             message,
         };
         let source = plant_project(instance, project).map_err(failed)?;
-        state.use_project(&source, now)?;
-        let id = state
-            .project_at(&source)?
-            .ok_or_else(|| failed("it has no number".into()))?
-            .id;
+        let look = |path: &Path| {
+            project::repository::Repository::at(path).map_err(|e| failed(format!("{}: {e}", path.display())))
+        };
+        let repository = look(&source)?;
+        let found = state.source_found(&repository)?.project;
+        let id = found.ok_or_else(|| failed("it's the Assistant's folder".into()))?;
+        state.use_project(id, now)?;
         let env: Env = std::env::vars().collect();
         let origin = Origin {
-            source: &source,
+            source: &repository,
             home: &crate::daemon::depot_folder(&instance.state(), id),
             env: &env,
             writable: &|_| false,
@@ -318,17 +324,23 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                         update: project::update::ProtectedFilesAnswer::Ask,
                     };
                     if workers.insert(name) {
-                        let worker =
-                            project::clone_worker(&request, None, None, &instance.paths(), &KeptGrants::none())
-                                .and_then(|cloned| match origin.open() {
-                                    Ok(depot) => cloned.reset(&ScratchGit, &depot, &|_| {}),
-                                    Err(refusal) => {
-                                        cloned.discard();
-                                        Err(refusal.into())
-                                    }
-                                })
-                                .map_err(|e| failed(format!("worker {name}: {e}")))?;
-                        state.worker_made(&worker, now)?;
+                        let made = project::clone_worker(
+                            &request,
+                            &repository,
+                            None,
+                            None,
+                            &instance.paths(),
+                            &KeptGrants::none(),
+                        )
+                        .and_then(|cloned| match origin.open() {
+                            Ok(depot) => cloned.reset(&ScratchGit, &depot, &|_| {}),
+                            Err(refusal) => {
+                                cloned.discard();
+                                Err(refusal.into())
+                            }
+                        })
+                        .map_err(|e| failed(format!("worker {name}: {e}")))?;
+                        state.worker_made(id, &made.worker, &made.repository, now)?;
                     }
                     project::workers_dir(&source)
                         .ok_or_else(|| failed("it has no parent folder".into()))?

@@ -38,7 +38,7 @@ pub use self::{
     settings::SettingsRefusal,
     setups::SetupRefusal,
 };
-use super::{git, update::GitRunner, variables};
+use super::{git, place::PlaceRefusal, repository::Repository, update::GitRunner, variables};
 use crate::launch::Env;
 
 /// The variables the depot's Git gets of its own (`git::own`).
@@ -125,14 +125,17 @@ pub enum DepotRefusal {
     },
     #[error(transparent)]
     Reachable(#[from] Reachable),
+    /// Another repository was put in the source's place meanwhile: nothing of it is read, remembered, or signed in for.
+    #[error(transparent)]
+    Place(#[from] PlaceRefusal),
     #[error("can't prepare Piton's repository for {}: {message}", checkout.display())]
     Failed { checkout: PathBuf, message: String },
 }
 
 /// What a depot is made from.
 pub struct Origin<'a> {
-    /// The project's source checkout.
-    pub source: &'a Path,
+    /// The repository in the project's source checkout, as it was found: no other one that comes to its path.
+    pub source: &'a Repository,
     /// The project's folder in the daemon's state folder.
     pub home: &'a Path,
     /// The daemon's own environment, never the project's.
@@ -195,7 +198,7 @@ impl Tags {
 /// A project's depot, ready to use. The caller holds the project's lock, so one operation runs in it at a time.
 #[derive(Debug)]
 pub struct Depot {
-    source: PathBuf,
+    source: Repository,
     repository: PathBuf,
     /// The file with the user's settings, without the rewriting of addresses: they're settled when the depot is opened.
     settings: PathBuf,
@@ -240,6 +243,8 @@ const SEED: &str = "refs/piton/seed";
 
 /// One look at the source's settings, with the Git that was found for it.
 struct Look<'a> {
+    repository: &'a Repository,
+    /// Its path.
     source: &'a Path,
     home: &'a Path,
     env: &'a Env,
@@ -253,13 +258,14 @@ impl Origin<'_> {
     fn look(&self) -> Result<Look<'_>, DepotRefusal> {
         let git = programs::git(self.env, self.writable).map_err(|refusal| match refusal {
             programs::GitRefusal::NotFound(message) => DepotRefusal::Failed {
-                checkout: self.source.to_path_buf(),
+                checkout: self.source.path().to_path_buf(),
                 message,
             },
             programs::GitRefusal::Refused(refusal) => refusal,
         })?;
         Ok(Look {
-            source: self.source,
+            repository: self.source,
+            source: self.source.path(),
             home: self.home,
             env: self.env,
             writable: self.writable,
@@ -288,13 +294,16 @@ impl Look<'_> {
         }
     }
 
+    /// Refuses once another repository is where the source was: what was read since may be that one's.
+    fn still(&self) -> Result<(), DepotRefusal> {
+        still(self.repository)
+    }
+
     /// `git <args>` in the source, for its settings only: nothing of the checkout runs.
     fn read(&self, args: &[&str]) -> Result<Option<String>, DepotRefusal> {
         // Nothing signs in here, so nothing to sign in with is passed on.
-        let out = git::settings(&self.git, self.source, &variables::for_reading(self.env))
-            .args(args)
-            .output()
-            .map_err(|e| self.failed(e))?;
+        let mut command = git::settings(&self.git, self.source, &variables::for_reading(self.env));
+        let out = crate::processes::output::output(command.args(args)).map_err(|e| self.failed(e))?;
         match out.status.success() {
             true => Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned())),
             false => Ok(None),
@@ -332,6 +341,8 @@ impl Look<'_> {
                 refusal,
             })?;
         }
+        // A first address is taken for good: only this repository's.
+        self.still()?;
         let record = self.home.join(remembered::FILE);
         private_folder(self.home).map_err(|e| self.failed(e))?;
         let Some(known) = remembered::or_remember(&record, &addresses).map_err(|e| self.failed(e))? else {
@@ -473,7 +484,7 @@ impl Look<'_> {
         *path = format!("{}:{path}", own.display());
         let format = self.read(&["rev-parse", "--show-object-format"])?.unwrap_or_default();
         let mut depot = Depot {
-            source: self.source.to_path_buf(),
+            source: self.repository.clone(),
             repository: self.home.join("origin.git"),
             settings,
             env,
@@ -550,6 +561,8 @@ impl Look<'_> {
         depot
             .set_remote(&[depot.origin.url()], &[])
             .map_err(|e| self.failed(e))?;
+        // Its other settings were read after its addresses.
+        self.still()?;
         Ok(depot)
     }
 
@@ -674,6 +687,17 @@ fn named(own: &[(String, String)], ending: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Refuses once another repository is at the path `source` was found at.
+fn still(source: &Repository) -> Result<(), DepotRefusal> {
+    match source.is_at(source.path()) {
+        true => Ok(()),
+        false => Err(PlaceRefusal::Replaced {
+            path: source.path().into(),
+        }
+        .into()),
+    }
+}
+
 /// Refuses the first of `relied_on` whose file agents may write.
 fn check_closed(relied_on: &[DepotRefusal], writable: &dyn Fn(&Path) -> bool) -> Result<(), DepotRefusal> {
     let open = relied_on.iter().find(|refusal| match refusal {
@@ -689,6 +713,7 @@ fn check_closed(relied_on: &[DepotRefusal], writable: &dyn Fn(&Path) -> bool) ->
         | DepotRefusal::Redirected { .. }
         | DepotRefusal::Changed { .. }
         | DepotRefusal::Reachable(_)
+        | DepotRefusal::Place(_)
         | DepotRefusal::Failed { .. } => false,
     });
     match open {
@@ -817,7 +842,7 @@ impl Depot {
 
     /// Takes the history `clone` has of the remote, so the first fetch doesn't download it. Only a shortcut: what's
     /// taken decides nothing, and without it everything comes from the remote.
-    pub fn seed(&self, clone: &Path, end: &CloneEnd) -> Result<(), String> {
+    pub fn seed(&self, runner: &dyn GitRunner, clone: &Path, end: &CloneEnd) -> Result<(), String> {
         if !self
             .local(&["for-each-ref", "--count=1", "refs/remotes/origin/"])?
             .is_empty()
@@ -828,16 +853,16 @@ impl Depot {
         if partial::is_partial(clone) {
             return Ok(());
         }
-        self.take(clone, end, &format!("+refs/remotes/origin/*:{SEED}/*"))
+        self.take(runner, clone, end, &format!("+refs/remotes/origin/*:{SEED}/*"))
     }
 
     /// Fetches `refs` from `clone`.
-    fn take(&self, clone: &Path, end: &CloneEnd, refs: &str) -> Result<(), String> {
+    fn take(&self, runner: &dyn GitRunner, clone: &Path, end: &CloneEnd, refs: &str) -> Result<(), String> {
         let upload = format!("--upload-pack={}", end.command);
         let path = clone.to_string_lossy();
         // A shallow clone's boundary comes along, or its commits would be left out.
         let args = ["fetch", "-q", "--no-tags", "--update-shallow", &upload, &path, refs];
-        output(self.command(&args, &end.env)).map(drop)
+        runner.transfer(self.command(&args, &end.env)).map(drop)
     }
 
     /// Gives `clone` `commit` as the remote's `branch`, with the tags the clone lacks that a fetch would have brought.
@@ -897,7 +922,7 @@ impl Depot {
             &path,
         ];
         args.extend(refs.iter().map(String::as_str));
-        output(self.command(&args, &end.env)).map(drop)
+        runner.transfer(self.command(&args, &end.env)).map(drop)
     }
 
     fn drop_seed(&self) -> Result<(), String> {
@@ -969,11 +994,18 @@ fn refspec(given: &Given) -> String {
     }
 }
 
-/// Runs `command`: its stdout, or what it said when it failed.
+/// Runs `command` with no input: its stdout, or what it said when it failed.
 pub fn output(mut command: Command) -> Result<String, String> {
-    let out = command
-        .output()
-        .map_err(|e| format!("can't run git: {}", crate::processes::open_files::explain(&e)))?;
+    said(crate::processes::output::output(&mut command))
+}
+
+/// The same for one whose stdin and stdout are set: they stay as they are.
+pub fn given(mut command: Command) -> Result<String, String> {
+    said(crate::processes::output::given(&mut command))
+}
+
+fn said(ran: std::io::Result<std::process::Output>) -> Result<String, String> {
+    let out = ran.map_err(|e| format!("can't run git: {}", crate::processes::open_files::explain(&e)))?;
     match out.status.success() {
         true => Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
         false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),

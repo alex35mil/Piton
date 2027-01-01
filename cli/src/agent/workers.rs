@@ -20,7 +20,7 @@ use super::{
 use crate::{
     config::{PermissionMode, SessionPermission},
     daemon::{Daemon, DeleteConsent, Deleted, WorkerEntry},
-    project::{WorkerInfo, WorkerRefusal, deletion::DeleteSeen},
+    project::{WorkerInfo, WorkerRefusal, deletion::DeleteSeen, place::CheckoutPlace},
     session::{
         SessionCmd, SessionKey,
         question::{
@@ -367,7 +367,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
             };
             let lines = delete_lines(&daemon, &worker, &workspace);
             let named = format!("{} ({})", worker.path.display(), worker.label);
-            if let Some(response) = approve(&daemon, session, &source, named, lines).await {
+            if let Some(response) = approve(&daemon, session, &place, named, lines).await {
                 return response;
             }
             detached(delete(daemon.clone(), session, source, worker.path, seen)).await
@@ -400,11 +400,12 @@ async fn detached(work: impl std::future::Future<Output = WorkerResponse> + Send
 async fn approve(
     daemon: &std::sync::Arc<Daemon>,
     session: SessionKey,
-    source: &Path,
+    place: &CheckoutPlace,
     worker: String,
     lines: Vec<String>,
 ) -> Option<WorkerResponse> {
     let permission = SessionPermission::DeleteWorker;
+    let source = place.source();
     let mode = match tokio::task::spawn_blocking({
         let (daemon, source) = (daemon.clone(), source.to_path_buf());
         move || daemon.session_permission(&source, permission)
@@ -447,7 +448,7 @@ async fn approve(
     match answer {
         WorkerAnswer::Narrowest(Once(())) | WorkerAnswer::Session(ForSession) => None,
         WorkerAnswer::Always(scope) => {
-            scope.allow_logged(daemon, session, source, permission);
+            scope.allow_logged(daemon, session, place, permission);
             None
         }
         WorkerAnswer::Deny(reason) => Some(not_done(denied(

@@ -10,8 +10,10 @@ use super::Daemon;
 use crate::session::{Lifecycle, SessionHandle, SessionKey, StopReason, Unfinished};
 
 /// How long a restarted session may take to be live again: a launch behind fnox reads every secret (seconds), and a
-/// session whose launch hangs is reported as failed rather than holding whoever restarted it.
-const RESTART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// session whose launch hangs is reported as failed rather than holding whoever restarted it. Its pi gets
+/// `RESUME_LOADS` to load before it's live; one that takes longer is live then, and goes on loading.
+const RESTART_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(120).saturating_add(super::route::RESUME_LOADS);
 
 /// Why a session's restart didn't bring it back.
 #[derive(Debug, thiserror::Error)]

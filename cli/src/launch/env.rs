@@ -10,12 +10,15 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use tokio::process::Command;
 
 use super::{
-    Env, LaunchError, resolve_program,
+    Env, LaunchError,
+    basis::Basis,
+    resolve_program,
     sandbox::{Contained, Containment, Policy, contained},
 };
 use crate::integrations::{Integration, Integrations, Program, Unavailable};
@@ -256,8 +259,9 @@ impl SandboxEnv {
 
 /// How a tool is started.
 enum Runner<'a> {
-    /// On the host, as the user would: host launches trust the project by choice.
-    Host,
+    /// On the host, as the user would: host launches trust the project by choice. What they chose is looked at again before
+    /// each one.
+    Host { basis: &'a Arc<Basis> },
     /// Inside the launch's sandbox.
     Sandbox {
         helper: &'a Path,
@@ -273,7 +277,7 @@ fn invocation(tool: &Enabled, base: &Env, workspace: &Path, runner: &Runner) -> 
     let mut args: Vec<OsString> = tool.program.args.iter().map(OsString::from).collect();
     args.extend(tool.tool.args(workspace));
     match runner {
-        Runner::Host => Ok(Invocation {
+        Runner::Host { .. } => Ok(Invocation {
             program,
             args,
             env: base.clone(),
@@ -298,18 +302,23 @@ async fn run(
         stderr,
     };
     let call = invocation(tool, base, workspace, runner).map_err(failed)?;
-    let out = Command::from(crate::processes::command(&call.program))
+    let mut command = Command::from(crate::processes::command(&call.program));
+    command
         .args(&call.args)
-        .current_dir(workspace)
         .env_clear()
         .envs(&call.env)
         .stdin(std::process::Stdio::null())
-        .output()
-        .await
-        .map_err(|source| LaunchError::Spawn {
-            program: call.program.clone(),
-            source,
-        })?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let spawned = |source| LaunchError::Spawn {
+        program: call.program.clone(),
+        source,
+    };
+    let child = match runner {
+        Runner::Host { basis } => basis.look().await?.start(&mut command, workspace)?,
+        Runner::Sandbox { .. } => command.current_dir(workspace).spawn().map_err(spawned)?,
+    };
+    let out = child.wait_with_output().await.map_err(spawned)?;
     if !out.status.success() {
         return Err(failed(String::from_utf8_lossy(&out.stderr).trim().to_string()));
     }
@@ -318,11 +327,16 @@ async fn run(
 
 /// pi's environment for a host launch: the base environment, then each tool's, run on the host, and where each value
 /// was set.
-pub async fn host(tools: &[Enabled], base: &Env, workspace: &Path) -> Result<(Env, Origins), LaunchError> {
+pub async fn host(
+    tools: &[Enabled],
+    base: &Env,
+    workspace: &Path,
+    basis: &Arc<Basis>,
+) -> Result<(Env, Origins), LaunchError> {
     let mut env = base.clone();
     let mut origins: Origins = base.keys().map(|name| (name.clone(), Origin::Daemon)).collect();
     for tool in tools {
-        for (name, value, source) in run(tool, base, workspace, &Runner::Host).await? {
+        for (name, value, source) in run(tool, base, workspace, &Runner::Host { basis }).await? {
             origins.insert(
                 name.clone(),
                 Origin::Tool {
@@ -513,6 +527,29 @@ mod tests {
             enabled(&tools(IntegrationState::Unavailable(unavailable.clone()))),
             Err(unavailable)
         );
+    }
+
+    /// On the host it runs the workspace's code: only in the one the user trusted.
+    #[tokio::test]
+    async fn a_tool_on_the_host_runs_only_where_it_was_decided() {
+        let disk = crate::project::place::tests::Disk::new();
+        let app = disk.repository("app");
+        let tools = [Enabled {
+            tool: EnvTool::Mise,
+            program: Program {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), "touch ran; echo {}".into(), "mise".into()],
+            },
+        }];
+        let base: Env = [("PATH".to_string(), "/usr/bin:/bin".to_string())].into();
+        let basis = crate::launch::basis::tests::basis(&app, None);
+        host(&tools, &base, &app, &basis).await.unwrap();
+        assert!(app.join("ran").exists());
+        std::fs::rename(&app, disk.root.join("away")).unwrap();
+        disk.repository("app");
+        let refused = host(&tools, &base, &app, &basis).await;
+        assert!(matches!(refused, Err(LaunchError::Place(_))), "{refused:?}");
+        assert!(!app.join("ran").exists());
     }
 
     #[test]

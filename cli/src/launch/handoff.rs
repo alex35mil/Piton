@@ -30,6 +30,9 @@ pub enum HandoffError {
     Missing,
     #[error("invalid launch environment: {0}")]
     Invalid(String),
+    /// It isn't what was checked (`folder_check`).
+    #[error("{0}")]
+    Replaced(String),
     #[error(transparent)]
     Unreported(#[from] super::sandbox::Unreported),
     #[error("can't start in {folder}: {source}")]
@@ -100,6 +103,8 @@ pub fn exec(command: &[std::ffi::OsString]) -> HandoffError {
         // launch has no gate.
         super::sandbox::report_launched("launch-exec", Some(&env), false)?;
         env.remove(crate::agent::LAUNCH_TOKEN_ENV);
+        super::folder_check::forget(&mut env);
+        super::folder_check::check_told().map_err(HandoffError::Replaced)?;
         use std::os::unix::process::CommandExt;
         // With the environment replaced, the program is found through pi's PATH.
         let source = std::process::Command::new(program)

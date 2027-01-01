@@ -103,3 +103,24 @@ enum ListedSessions {
     #expect(folded.id(of: .draft("d")) == "d")
     #expect(folded.id(of: .chat(9)) == nil)
 }
+
+/// Another project can have a project's path by now, and the path's chat with it: the earlier one's threads stay listed.
+@Test func threadsOfAProjectWhosePathAnotherHasStayInTheList() throws {
+    let earlier = ProjectRef(id: 1, name: "app", path: "/p/app")
+    let now = ProjectRef(id: 2, name: "app", path: "/p/app")
+    let of = { (project: ProjectRef) -> [String: JSON] in ["project": project.json] }
+    let flagged = ListedSessions.stopped.merging(ListedSessions.flag("on_hold")) { $1 }
+    let groups = Store.group(
+        [
+            try ListedSessions.thread(20, flagged.merging(of(earlier)) { $1 }),
+            try ListedSessions.thread(21, ListedSessions.stopped.merging(of(earlier)) { $1 }),
+            try ListedSessions.thread(30, of(now)),
+        ],
+        chats: [ChatEntry(chat: 2, scope: .project(now), name: "app's agent")])
+    let content = SessionListContent(groups, unfolded: [], shipped: .whole)
+    #expect(content.projects.map(\.id) == [2, 1], "always in one order")
+    #expect(content.projects.map(\.order) == [[.chat(2), .session(30)], [.session(20)]])
+    let line = try #require(content.projects.first { $0.id == 1 }?.chatLines.first)
+    #expect(line.rails.isEmpty && !line.opensGroup)
+    #expect(SessionListContent.facts(groups).map(\.row).contains(.session(20)), "a filter finds it")
+}

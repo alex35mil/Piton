@@ -1,10 +1,12 @@
 //! Building pi's environment and command line for a launch.
 
+pub mod basis;
 pub mod claude_sockets;
 pub mod env;
 pub mod fnox;
 pub mod fnox_daemon;
 pub mod fnox_files;
+pub mod folder_check;
 pub mod git;
 pub mod handoff;
 pub mod oneoff;
@@ -22,7 +24,7 @@ use tokio::process::Command;
 pub use self::runtime::SessionRuntime;
 use crate::{
     config::{ConfigError, DaemonConfig, LaunchConfig},
-    project::{self, ProjectError, Workspace},
+    project::{self, ProjectError, Workspace, place::PlaceRefusal, repository::Repository},
 };
 
 pub type Env = BTreeMap<String, String>;
@@ -57,13 +59,19 @@ pub enum LaunchError {
     Project(#[from] ProjectError),
     /// What's in the session's folder isn't its project's checkout, or can't be told.
     #[error(transparent)]
-    Place(#[from] crate::project::place::PlaceRefusal),
+    Place(#[from] PlaceRefusal),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
     Sandbox(#[from] crate::launch::sandbox::SandboxError),
     #[error(transparent)]
     Fnox(#[from] fnox::FnoxError),
+    /// The user changed what they trust there since it was decided.
+    #[error("what you trust in {} changed meanwhile: try again", path.display())]
+    AnswerChanged { path: PathBuf },
+    /// There was nothing to ask the user about, and then there was.
+    #[error("files that pi loads came to {} meanwhile, and you weren't asked about them: try again", path.display())]
+    NotAsked { path: PathBuf },
     /// The user must decide whether to trust the repository first: the client asks, records it, and launches again.
     #[error("{0}")]
     TrustNeeded(Box<crate::trust::TrustNeeded>),
@@ -230,6 +238,10 @@ pub enum LaunchWarning {
         path: PathBuf,
         reason: String,
     },
+    /// A worker Piton didn't make, which its source's trust doesn't cover.
+    UnknownClone { path: PathBuf },
+    /// A folder above whose settings nobody can tell the repository of.
+    UnclearSettings { folder: PathBuf, reason: String },
 }
 
 /// The variable `claude setup-token`'s token goes in.
@@ -268,6 +280,19 @@ impl std::fmt::Display for LaunchWarning {
                 ),
                 ClaudeCodeFolder::Granted(path) => write!(f, "The pi-claude-code preset opens {}.", path.display()),
             },
+            LaunchWarning::UnknownClone { path } => write!(
+                f,
+                "Piton didn't make the worker at {}, so your trust in its project doesn't cover it: the project's \
+                 restrictions apply, its grants don't, and pi loads none of its project files. Make a worker with Piton \
+                 to have them.",
+                path.display()
+            ),
+            LaunchWarning::UnclearSettings { folder, reason } => write!(
+                f,
+                "Piton can't tell which Git repository the settings of {} come from ({reason}), so only their \
+                 restrictions apply.",
+                folder.display()
+            ),
             LaunchWarning::NoClaudeToken => write!(
                 f,
                 "The pi-claude-code preset signs claude in with a token, but {CLAUDE_CODE_TOKEN} isn't in pi's \
@@ -325,7 +350,8 @@ fn launch_warnings(resolution: &sandbox::Resolution, env: &Env, proxy: Option<&f
     warnings
 }
 
-/// Builds a launch in `workspace` in `runtime`.
+/// Builds a launch in `workspace` in `runtime`, whose tools on the host run only while `basis` holds.
+#[allow(clippy::too_many_arguments)]
 pub async fn prepare(
     config: &DaemonConfig,
     tools: &crate::integrations::Integrations,
@@ -333,10 +359,11 @@ pub async fn prepare(
     base: &Env,
     workspace: &Path,
     runtime: SessionRuntime,
+    basis: &std::sync::Arc<basis::Basis>,
 ) -> Result<Prepared, LaunchError> {
     Ok(match runtime {
         SessionRuntime::Host => {
-            let (mut env, origins) = host_env(tools, base, workspace).await?;
+            let (mut env, origins) = host_env(tools, base, workspace, basis).await?;
             let fnox::Found { proxy, closed } = proxy_for(config, tools, resolved, base, workspace, &mut env).await?;
             Prepared::Host {
                 env,
@@ -368,9 +395,7 @@ pub fn with_fnox_question(
     base: &Env,
     workspace: &Workspace,
     paths: &crate::config::Paths,
-    recorded: &dyn Fn(
-        crate::state::TrustKey<'_>,
-    ) -> Result<Option<crate::state::TrustRecord>, crate::state::StateError>,
+    recorded: &dyn crate::trust::Recorded,
 ) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
     use crate::integrations::IntegrationState;
     let program = match &integrations.fnox {
@@ -382,12 +407,36 @@ pub fn with_fnox_question(
         checkout: &workspace.checkout,
         home: &paths.home,
     };
-    match fnox_files::question(fnox_files::Fnox { program, env: base }, place)? {
-        Some(question) => trust
-            .with_fnox(workspace, question, recorded)
-            .map_err(LaunchError::State),
-        None => Ok(trust),
+    let look = || -> Result<Vec<_>, LaunchError> {
+        let around = crate::config::repositories_around(&workspace.path, &paths.home);
+        let looked = around.iter().map(|path| Repository::at(path));
+        looked
+            .zip(&around)
+            .map(|(repository, path)| {
+                repository.map_err(|e| {
+                    LaunchError::Place(PlaceRefusal::Unreadable {
+                        path: path.clone(),
+                        message: e.to_string(),
+                    })
+                })
+            })
+            .collect()
+    };
+    let around = look()?;
+    let Some(question) = fnox_files::question(fnox_files::Fnox { program, env: base }, place)? else {
+        return Ok(trust);
+    };
+    // fnox took a while: what it read counts only for the repositories it was read in.
+    let now = look()?;
+    let same = now.len() == around.len() && now.iter().zip(&around).all(|(now, then)| now.continues(then));
+    if !same || !trust.repository.inputs.read_from.is_there() {
+        return Err(LaunchError::Place(PlaceRefusal::Replaced {
+            path: workspace.checkout.clone(),
+        }));
     }
+    trust
+        .with_fnox(workspace, question, around, recorded)
+        .map_err(LaunchError::State)
 }
 
 /// The fnox files `workspace`'s trust and settings depend on ([`fnox_files::watched`]): none when fnox isn't used.
@@ -439,8 +488,9 @@ async fn host_env(
     tools: &crate::integrations::Integrations,
     base: &Env,
     workspace: &Path,
+    basis: &std::sync::Arc<basis::Basis>,
 ) -> Result<(Env, env::Origins), LaunchError> {
-    let (env, origins) = env::host(&env::enabled(tools)?, base, workspace).await?;
+    let (env, origins) = env::host(&env::enabled(tools)?, base, workspace, basis).await?;
     Ok((with_piton_vars(env), origins))
 }
 
@@ -686,7 +736,7 @@ pub struct Process {
 }
 
 /// `argv` (a program and its arguments, found through `env`'s `PATH`) started in a launch in `runtime` with the
-/// environment `env` in the folder `cwd`: a sandboxed one through `helper sandbox-exec` (this binary), which applies the policy in
+/// environment `env` in the checkout `folder` is for: a sandboxed one through `helper sandbox-exec` (this binary), which applies the policy in
 /// [`sandbox::POLICY_ENV`] and runs the program; behind fnox's proxy when the launch has one (`behind`, with how it reads
 /// its secrets), with the environment travelling past fnox in the handoff (`launch-exec` for a host launch). `extra` is the helper's own variables (the
 /// policy, the launch token): they never reach the program.
@@ -694,11 +744,13 @@ pub fn process(
     runtime: SessionRuntime,
     argv: Vec<String>,
     env: &Env,
-    cwd: &Path,
     behind: Option<(&fnox::Proxy, fnox_daemon::Reading)>,
-    extra: Env,
+    mut extra: Env,
     helper: &Path,
+    folder: &folder_check::FolderCheck,
 ) -> Result<Process, LaunchError> {
+    folder.tell(&mut extra)?;
+    let cwd = folder.checkout();
     let encoding = |e: serde_json::Error| LaunchError::Spawn {
         program: "launch environment".into(),
         source: std::io::Error::other(e),
@@ -846,6 +898,12 @@ pub fn check_workspace_links(path: &Path) -> Result<(), LaunchError> {
 mod tests {
     use super::*;
 
+    fn any_folder() -> folder_check::FolderCheck {
+        let dir = tempfile::tempdir().unwrap();
+        let place = crate::project::place::CheckoutPlace::at(dir.path()).unwrap();
+        folder_check::FolderCheck::of(&place, &crate::trust::WorkspaceTrust::nothing(), dir.path()).unwrap()
+    }
+
     #[test]
     fn sandbox_starts_pi_through_this_binary() {
         let config = DaemonConfig::for_tests();
@@ -860,10 +918,10 @@ mod tests {
             SessionRuntime::Sandbox,
             argv,
             &env,
-            Path::new("/w"),
             None,
             Env::new(),
             Path::new("/app/piton"),
+            &any_folder(),
         )
         .unwrap();
         assert_eq!(started.program, "/app/piton");
@@ -1014,9 +1072,18 @@ mod tests {
         let workspace = resolve_workspace(&repo).unwrap();
         let resolved = resolve_config(&config, &workspace, &crate::config::GrantFilter::All.into()).unwrap();
         let prepared = async || {
-            prepare(&config, &tools, &resolved, &base, &repo, SessionRuntime::Sandbox)
-                .await
-                .unwrap()
+            let basis = basis::tests::basis(&repo, None);
+            prepare(
+                &config,
+                &tools,
+                &resolved,
+                &base,
+                &repo,
+                SessionRuntime::Sandbox,
+                &basis,
+            )
+            .await
+            .unwrap()
         };
         let folder = |prepared: &Prepared| match prepared {
             Prepared::Sandbox(sandboxed) => sandboxed.env[claude_sockets::VAR].clone(),
@@ -1071,6 +1138,7 @@ mod tests {
                 .collect(),
             secrets: vec![],
             daemon: Default::default(),
+            decided: fnox::Decided::for_tests(Path::new("/w")),
         };
 
         assert!(launch_warnings(&resolution(None), &Env::new(), None).is_empty());
@@ -1171,10 +1239,10 @@ mod tests {
             SessionRuntime::Host,
             argv,
             &env,
-            Path::new("/w"),
             None,
             Env::new(),
             Path::new("/app/piton"),
+            &any_folder(),
         )
         .unwrap();
         assert_eq!(started.program, "pi");

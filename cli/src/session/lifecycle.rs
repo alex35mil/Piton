@@ -119,6 +119,8 @@ impl LaunchCause {
             | LaunchError::Sandbox(_)
             | LaunchError::Fnox(_)
             | LaunchError::TrustNeeded(_)
+            | LaunchError::AnswerChanged { .. }
+            | LaunchError::NotAsked { .. }
             | LaunchError::State(_)
             | LaunchError::Package(_)
             | LaunchError::Model(_) => LaunchCause::Other,
@@ -187,7 +189,7 @@ impl StepError {
     fn pi_ended(end: PiEnd) -> StepError {
         match end {
             PiEnd::Stopped(StopReason::Requested) => StepError::Stopped,
-            PiEnd::Stopped(StopReason::Restart | StopReason::DaemonShutdown | StopReason::Stalled) | PiEnd::Exited => {
+            PiEnd::Stopped(StopReason::Restart | StopReason::DaemonShutdown | StopReason::GivenUp) | PiEnd::Exited => {
                 StepError::launch("pi ended before the session was ready")
             }
         }

@@ -18,7 +18,7 @@ const rows = (ctx, query) => {
 };
 const trust = async (ctx, cwd) => {
     const status = await cli(ctx, ["trust", "status", "--json"], cwd);
-    await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants)], cwd);
+    await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants), "--repository", String(status.json.repository)], cwd);
 };
 const create = async (ctx, name, item) => {
     const made = await cli(ctx, ["worker", "create", name, ...(item ? ["--item-id", item] : []), "--json"]);
@@ -444,7 +444,7 @@ await runCases({
         await create(ctx, "silent");
         const [atSource, talked] = [await stopped(c, ctx.source), await stopped(c, ctx.source, { worker: "talked" })];
         const silent = await neverRan(c, ctx.source, "silent");
-        const answers = () => rows(ctx, "SELECT source, decision FROM trust ORDER BY source");
+        const answers = () => rows(ctx, "SELECT f.path, t.decision FROM trust t JOIN project_folders f ON f.id = t.folder ORDER BY f.path");
         const before = answers();
         assert.deepEqual(before, [`${ctx.source}|trusted`]);
         c.close();
@@ -479,7 +479,7 @@ await runCases({
         c.close();
     },
 
-    async "another repository at a moved project's old place finds that place's answers, as before"(ctx) {
+    async "another repository at a moved project's old place is asked about, and so is the moved one"(ctx) {
         await trust(ctx);
         let c = viewClient(socket(ctx));
         const key = await stopped(c, ctx.source);
@@ -491,7 +491,8 @@ await runCases({
             writeFileSync(join(ctx.source, ".piton/config.toml"), readFileSync(join(`${ctx.source}-moved`, ".piton/config.toml")));
         });
         c = viewClient(socket(ctx));
-        assert.equal((await c.req("project.open", { project: ctx.source })).state, "ready", "trust is the path's");
+        const asked = await c.req("project.open", { project: ctx.source });
+        assert.deepEqual([asked.state, asked.needed.asked], ["trust_needed", "another_repository"]);
         assert.equal((await entry(c, key)).state, "stopped");
         assert.equal((await c.req("project.open", { project: `${ctx.source}-moved` })).state, "trust_needed");
         c.close();

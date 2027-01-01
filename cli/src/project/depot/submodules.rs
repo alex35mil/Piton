@@ -214,7 +214,7 @@ impl Depot {
     /// Fetches the submodule's branches and `missing` here, and gives them to its `repository` in the clone.
     fn bring_module(&self, with: &Bringing<'_>, repository: &Path, missing: &[&str]) -> Result<(), Failed> {
         let sends = with.runner.clone_end("upload-pack")?;
-        if let Err(reason) = self.seed(repository, &sends) {
+        if let Err(reason) = self.seed(with.runner, repository, &sends) {
             crate::log!("{}: its history can't be reused: {reason}", repository.display());
         }
         let branches = "+refs/heads/*:refs/remotes/origin/*".to_string();

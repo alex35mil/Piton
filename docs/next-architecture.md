@@ -114,7 +114,7 @@ erDiagram
 
 ### Identity
 
-**A project is recognized by its source's folder,** as today. When the folder has moved, the user says where to, and the project keeps its items and history. When another repository is at the old place, it's a new project, and is trusted anew. Trust never moves by itself.
+**A project is recognized by its source's folder,** as today. When the folder has moved, the user says where to, and the project keeps its items and history. When an unrelated repository is at the old place, it's a new project. A fresh clone of the same one stays the project. Either is trusted anew: an answer is for the very repository it was given for, told by its folder and its Git folder, not by the path. Trust never moves by itself.
 
 Every row has the host's own number, never reused. Paths, branches, issue numbers, and titles are facts about a row, so they can change or differ between machines.
 

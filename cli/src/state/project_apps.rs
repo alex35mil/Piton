@@ -305,7 +305,9 @@ mod tests {
         let state = State::open(&dir.path().join("piton.db")).unwrap();
         let assistant = disk.repository("assistant");
         state.use_assistant_folder(&assistant).unwrap();
-        let folder = state.checkout_folder(&CheckoutPlace::at(&assistant).unwrap()).unwrap();
+        let place = CheckoutPlace::at(&assistant).unwrap();
+        let source = state.source_found(place.repository()).unwrap();
+        let folder = state.checkout_folder(&place, source).unwrap();
         let run = KeptProjectApp {
             spec: Spec {
                 folder,

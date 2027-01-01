@@ -9,7 +9,7 @@ use std::{
 use serde::Serialize;
 
 use super::{
-    ownership::{self, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach},
+    ownership::{self, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach, SettingsUnclear, settings_source},
     parse::{ConfigDoc, FileOrigin, RoleServer, load_mcp, read_config, read_text},
 };
 pub use crate::launch::SessionRuntime;
@@ -36,7 +36,10 @@ use crate::{
         },
     },
     processes::open_files::explain,
-    project::Workspace,
+    project::{
+        Relation, Workspace,
+        repository::{Repository, SettingsSource},
+    },
 };
 
 /// An integration role (`[tracker]` or `[forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
@@ -744,10 +747,9 @@ pub enum TrustSubject {
 pub enum TrustAbout {
     Repository,
     Folder,
-    /// The answer is for these contents (`launch/fnox_files.rs`) in the project whose source checkout is `project`:
-    /// changed ones are another question.
+    /// The answer is for these contents (`launch/fnox_files.rs`) in the repository at the source: changed ones are another
+    /// question.
     Fnox {
-        project: PathBuf,
         contents: String,
     },
 }
@@ -777,6 +779,59 @@ pub struct TrustInputs {
     pub trust: TrustTable,
     /// The servers its MCP files add, which pi loads only once it's trusted.
     pub mcp_servers: Vec<String>,
+    /// What all of this was read from: what an answer is kept for.
+    pub read_from: ReadFrom,
+}
+
+/// Which repositories a decision's files were in when they were read.
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
+pub enum ReadFrom {
+    /// The one at the source, and the one in the checkout when that's a worker.
+    Checkout {
+        source: Repository,
+        clone: Option<Repository>,
+    },
+    /// Those a folder's settings come from, or why nobody can tell.
+    Settings(Result<SettingsSource, SettingsUnclear>),
+    /// There's no project: only the folders above were read.
+    NoProject,
+}
+
+impl ReadFrom {
+    /// Whether the checkout's repositories are the ones `source` and `clone` found before.
+    pub fn continues(&self, source: &Repository, clone: Option<&Repository>) -> bool {
+        match self {
+            ReadFrom::Checkout {
+                source: now,
+                clone: its,
+            } => {
+                now.continues(source)
+                    && match (its, clone) {
+                        (Some(now), Some(then)) => now.continues(then),
+                        (None, None) => true,
+                        (Some(_), None) | (None, Some(_)) => false,
+                    }
+            }
+            ReadFrom::Settings(_) | ReadFrom::NoProject => false,
+        }
+    }
+
+    /// Whether the checkout's repositories are still where they were.
+    pub fn is_there(&self) -> bool {
+        match self {
+            ReadFrom::Checkout { source, clone } => std::iter::once(source).chain(clone).all(|r| r.is_at(r.path())),
+            ReadFrom::Settings(_) | ReadFrom::NoProject => true,
+        }
+    }
+}
+
+/// What trust is read for.
+#[derive(Debug, Clone, Copy)]
+pub enum TrustRead<'a> {
+    Workspace(&'a Workspace),
+    /// The settings of a folder, and of those above it, with no project below.
+    Folder(&'a Path),
 }
 
 /// What a workspace's trust is decided from: the folders above it that need a decision of their own, farthest first, then
@@ -787,6 +842,9 @@ pub struct WorkspaceInputs {
     pub repository: TrustInputs,
     /// The local files that aren't the user's own, by path.
     pub locals: Vec<(PathBuf, LocalOrigin)>,
+    /// Every folder above whose settings were read, with where they came from: `None` when that's no repository. One that
+    /// can't be told isn't here, since nothing it adds applies.
+    pub above: Vec<(PathBuf, Option<SettingsSource>)>,
     levels: Vec<Level>,
 }
 
@@ -807,22 +865,74 @@ pub enum Known {
     Claimed,
 }
 
-/// What `workspace`'s trust is decided from. `known` says what was recorded about a local file.
+/// What trust is decided from. `known` says what was recorded about a local file of a repository. Everything is read from
+/// the repositories that were looked at first: they're looked at again at the end.
 pub fn trust_inputs(
-    workspace: &Workspace,
+    read: &TrustRead<'_>,
     paths: &Paths,
-    known: &dyn Fn(&Path) -> Known,
+    known: &dyn Fn(&Path, &Repository) -> Known,
 ) -> Result<WorkspaceInputs, ConfigError> {
+    let look = |path: &Path| {
+        Repository::at(path).map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    let (workspace, looked) = match read {
+        TrustRead::Workspace(workspace) => {
+            let looked = ReadFrom::Checkout {
+                source: look(workspace.source())?,
+                clone: match &workspace.relation {
+                    Relation::Source => None,
+                    Relation::Worker { .. } => Some(look(&workspace.checkout)?),
+                },
+            };
+            ((*workspace).clone(), looked)
+        }
+        // The chain of what's inside it: the folder is then the nearest one above.
+        TrustRead::Folder(folder) => {
+            let inside = folder.join(PITON_DIR);
+            let workspace = Workspace {
+                path: inside.clone(),
+                checkout: inside,
+                relation: Relation::Source,
+            };
+            (workspace, ReadFrom::NoProject)
+        }
+    };
+    let workspace = &workspace;
     let chain = Chain::for_workspace(workspace, &paths.home, &paths.global);
     let (piton, _) = existing_levels(&chain)?;
     let own = chain.source.join(PITON_DIR);
 
+    let mut parents: Vec<PathBuf> = Vec::new();
+    for level in chain.piton.iter().chain(&chain.agents) {
+        if level.kind == LevelKind::Parent
+            && let Some(folder) = level.dir.parent()
+            && !parents.iter().any(|f| f == folder)
+        {
+            parents.push(folder.to_path_buf());
+        }
+    }
+    parents.sort_by_key(|folder| folder.components().count());
+    let parents: Vec<_> = parents
+        .into_iter()
+        .map(|folder| {
+            let source = settings_source(&folder, &paths.home);
+            (folder, source)
+        })
+        .collect();
+
     let mut owners = BTreeMap::new();
     let mut locals = Vec::new();
     let mut lines = Grants::new();
-    for name in LOCAL_FILES {
+    let source = match &looked {
+        ReadFrom::Checkout { source, .. } => Some(source),
+        ReadFrom::Settings(_) | ReadFrom::NoProject => None,
+    };
+    for (name, source) in LOCAL_FILES.into_iter().filter_map(|name| Some((name, source?))) {
         let file = own.join(name);
-        let (reach, sighted) = match known(&file) {
+        let (reach, sighted) = match known(&file, source) {
             Known::Nothing => (Reach::History, false),
             Known::CameWithGit => (Reach::Now, true),
             Known::Claimed => (Reach::Now, false),
@@ -848,19 +958,10 @@ pub fn trust_inputs(
         locals.push((file, origin));
     }
 
-    let mut folders: Vec<PathBuf> = Vec::new();
-    let parents = chain.piton.iter().chain(&chain.agents);
-    for folder in parents
-        .filter(|l| l.kind == LevelKind::Parent)
-        .filter_map(|l| l.dir.parent())
-    {
-        if !folders.iter().any(|f| f == folder) && ownership::folder_in_repository(folder, &paths.home) {
-            folders.push(folder.to_path_buf());
+    for (folder, source) in &parents {
+        if source.is_some() {
+            owners.insert(folder.clone(), Owner::Folder(GrantFilter::All));
         }
-    }
-    folders.sort_by_key(|folder| folder.components().count());
-    for folder in &folders {
-        owners.insert(folder.clone(), Owner::Folder(GrantFilter::All));
     }
 
     let kept = KeptGrants::checked(GrantFilter::All, owners);
@@ -872,9 +973,10 @@ pub fn trust_inputs(
             .flat_map(|file| file.mcp_servers.keys().cloned().collect::<Vec<_>>())
             .collect::<Vec<_>>()
     };
-    let folders = folders
-        .into_iter()
-        .map(|folder| {
+    let folders = parents
+        .iter()
+        .filter_map(|(folder, source)| Some((folder.clone(), source.clone()?)))
+        .map(|(folder, source)| {
             // A folder only above the checkout (the one a source's workers are in) has skills alone.
             let dir = folder.join(PITON_DIR);
             let read = piton.iter().any(|level| level.dir == dir);
@@ -893,6 +995,7 @@ pub fn trust_inputs(
                 },
                 checkout: folder.clone(),
                 source: folder,
+                read_from: ReadFrom::Settings(source),
             }
         })
         .collect();
@@ -902,6 +1005,32 @@ pub fn trust_inputs(
     }
     let mut grants = docs.grants(&own);
     grants.extend(lines.iter().cloned());
+    let mcp_servers = servers(&mcp);
+    match &looked {
+        ReadFrom::Checkout { source, clone } => {
+            for repository in std::iter::once(source).chain(clone) {
+                if !repository.is_at(repository.path()) {
+                    return Err(ConfigError::replaced(repository.path()));
+                }
+            }
+        }
+        ReadFrom::Settings(_) | ReadFrom::NoProject => {}
+    }
+    for (folder, source) in &parents {
+        let same = match (settings_source(folder, &paths.home), source) {
+            (Some(Ok(now)), Some(Ok(then))) => now.continues(then),
+            (Some(Err(now)), Some(Err(then))) => now == *then,
+            (None, None) => true,
+            (Some(_) | None, Some(_) | None) => false,
+        };
+        if !same {
+            return Err(ConfigError::replaced(folder));
+        }
+    }
+    let above = parents
+        .into_iter()
+        .filter_map(|(folder, source)| Some((folder, source.transpose().ok()?)))
+        .collect();
     Ok(WorkspaceInputs {
         folders,
         repository: TrustInputs {
@@ -911,9 +1040,11 @@ pub fn trust_inputs(
             grants,
             shown_first: lines,
             trust: TrustTable::default(),
-            mcp_servers: servers(&mcp),
+            mcp_servers,
+            read_from: looked,
         },
         locals,
+        above,
         levels: piton,
     })
 }
@@ -1483,7 +1614,7 @@ mod tests {
 
     /// As [`run`], with every file whose it is and nothing trusted.
     fn undecided(t: &Tree, ws: &Workspace) -> Result<Resolved, ConfigError> {
-        let trust = crate::trust::WorkspaceTrust::read(ws, &t.paths, &|_| Ok(None)).map_err(|e| match e {
+        let trust = crate::trust::read_state(Path::new("/no/state"), ws, &t.paths).map_err(|e| match e {
             crate::trust::ReadError::Config(e) => e,
             crate::trust::ReadError::State(e) => panic!("{e}"),
         })?;
@@ -1564,7 +1695,9 @@ mod tests {
             &shared,
             "[sessions.defaults]\ncheckout='source'\nmodels='work'\n[models.profiles.work]\nmain='b/second:high'",
         );
-        let inputs = trust_inputs(&ws, &t.paths, &|_| Known::Nothing).unwrap().repository;
+        let inputs = trust_inputs(&TrustRead::Workspace(&ws), &t.paths, &|_, _| Known::Nothing)
+            .unwrap()
+            .repository;
         assert_eq!(inputs.grants.len(), 2);
         assert!(
             inputs
@@ -1964,7 +2097,9 @@ deny = ["bash(rm *)"]
         );
         write(&parent.join(".piton/config.toml"), "[sandbox]\npresets = [\"node\"]\n");
         let ws = source(repo.clone());
-        let inputs = trust_inputs(&ws, &t.paths, &|_| Known::Nothing).unwrap().repository;
+        let inputs = trust_inputs(&TrustRead::Workspace(&ws), &t.paths, &|_, _| Known::Nothing)
+            .unwrap()
+            .repository;
         let names: Vec<String> = inputs.grants.iter().map(ToString::to_string).collect();
         assert_eq!(
             names,

@@ -14,8 +14,8 @@ use super::Daemon;
 use crate::{
     agent::{PiShell, Runtime, Why, host_env},
     config::tables::project_apps::ProjectAppDefinition,
-    launch::{self, SessionRuntime},
-    project::place::CheckoutPlace,
+    launch::{self, SessionRuntime, basis::Basis},
+    project::place::{CheckoutPlace, PlaceRefusal},
     project_apps::{self, Driven, Job, Logs, Opens, Phase, Place, ProjectApp, Refused, ShownProjectApp, Spec},
     session::{Holds, SessionCmd, SessionKey, lock},
     state::KeptProjectApp,
@@ -163,6 +163,25 @@ impl Daemon {
         self.project_app_definitions(place.source())
     }
 
+    /// That `spec`, planned before a wait, is still what its session's project describes, in the repository the session is
+    /// in: what the user saw, or allowed earlier, was that.
+    pub fn confirm_project_app(&self, spec: &Spec) -> Result<(), ProjectAppRefusal> {
+        let (place, _) = self.project_app_workspace(spec.session)?;
+        if self.project_app_definitions(place.source())?.get(&spec.name) != Some(&spec.definition) {
+            return Err(ProjectAppRefusal::Refused {
+                message: format!("{}'s definition changed meanwhile: start it again", spec.name),
+            });
+        }
+        let found = self.project_of(&place).map_err(failed)?;
+        let folder = lock(&self.state).checkout_folder(&place, found).map_err(failed)?;
+        match folder == spec.folder {
+            true => Ok(()),
+            false => Err(failed(PlaceRefusal::Replaced {
+                path: spec.checkout.clone(),
+            })),
+        }
+    }
+
     /// Resolves and checks a start. Nothing is started, and no place is taken. A folder that can't be recorded is refused: a
     /// run nobody can name would outlive a killed daemon unknown.
     pub fn plan_project_app(
@@ -195,7 +214,8 @@ impl Daemon {
             }
             SessionRuntime::Sandbox => (false, false),
         };
-        let folder = lock(&self.state).checkout_folder(&place).map_err(failed)?;
+        let found = self.project_of(&place).map_err(failed)?;
+        let folder = lock(&self.state).checkout_folder(&place, found).map_err(failed)?;
         let spec = Spec {
             id: project_apps::new_id(&start.name),
             session,
@@ -257,12 +277,28 @@ impl Daemon {
         }
     }
 
+    /// That `spec` may still run on the host when nobody was asked now, since the user always allows it.
+    fn confirm_host(&self, spec: &Spec, asks: Option<Asks>) -> Result<(), ProjectAppRefusal> {
+        let (_, runtime) = self.project_app_workspace(spec.session)?;
+        let by_answer = match (runtime, asks) {
+            (SessionRuntime::Host, _) | (SessionRuntime::Sandbox, Some(Asks::Host | Asks::HostAndReplace)) => false,
+            (SessionRuntime::Sandbox, Some(Asks::Replace) | None) => spec.host,
+        };
+        let allowed = || lock(&self.state).project_app_host_allowed(&spec.source, &spec.name, &spec.definition);
+        match !by_answer || allowed().map_err(failed)? {
+            true => Ok(()),
+            false => Err(ProjectAppRefusal::Refused {
+                message: format!("{} isn't allowed on the host any more: start it again", spec.name),
+            }),
+        }
+    }
+
     /// Starts a planned run, stopping the one it replaces. Returns as it begins.
     pub async fn begin_project_app(
         self: &Arc<Self>,
         plan: ProjectAppPlan,
     ) -> Result<Arc<ProjectApp>, ProjectAppRefusal> {
-        let ProjectAppPlan { spec, replaces, .. } = plan;
+        let ProjectAppPlan { spec, replaces, asks } = plan;
         // Only the run the user was told of: another that took the place meanwhile is refused below.
         if let Some(replaced) = &replaces
             && let Some(holder) = self.project_apps.holder(&spec)
@@ -270,6 +306,8 @@ impl Daemon {
         {
             holder.stop().await;
         }
+        self.confirm_project_app(&spec)?;
+        self.confirm_host(&spec, asks)?;
         let (session, name) = (spec.session, spec.name.clone());
         // The place first, then where it runs: a session that ends in between ends this run too, or answers neither.
         let (run, driven) = self
@@ -326,16 +364,24 @@ impl Daemon {
         };
         handle.tx.send(asked).map_err(|_| ProjectAppRefusal::Ended)?;
         let place = place.await.map_err(|_| ProjectAppRefusal::Ended)?;
-        self.job_in(run.spec.clone(), place, run.logs.clone()).map_err(failed)
+        self.job_in(run.spec.clone(), place, handle.basis.clone(), run.logs.clone())
+            .map_err(failed)
     }
 
-    fn job_in(self: &Arc<Self>, spec: Spec, place: Place, logs: Arc<Logs>) -> Result<Job, launch::LaunchError> {
+    fn job_in(
+        self: &Arc<Self>,
+        spec: Spec,
+        place: Place,
+        basis: Arc<Basis>,
+        logs: Arc<Logs>,
+    ) -> Result<Job, launch::LaunchError> {
         let daemon = Arc::downgrade(self);
         Ok(Job {
             session: spec.session,
             name: spec.name.clone(),
             definition: spec.definition.clone(),
             checkout: spec.checkout.clone(),
+            basis,
             place,
             variables: spec.variables(),
             address: spec.address(),
@@ -489,6 +535,8 @@ impl Daemon {
         };
         let checkout = self.left_run_place(&spec.source, &spec.checkout)?;
         let launch = self.prepare_session(&checkout, runtime).await?;
+        let basis = Basis::before_fnox(&checkout, &launch.trust, &launch.config.paths.home)?;
+        basis.stands()?;
         let (runtime, env) = match launch.prepared {
             launch::Prepared::Host { env, .. } => (Runtime::Host { by: Why::Approval }, env),
             launch::Prepared::Sandbox(sandboxed) => (Runtime::Session(sandboxed.commands.session), sandboxed.env),
@@ -499,6 +547,6 @@ impl Daemon {
             env: host_env(&env),
             holds: Holds::default(),
         };
-        self.job_in(spec, place, logs)
+        self.job_in(spec, place, basis, logs)
     }
 }

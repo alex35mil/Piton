@@ -4,7 +4,12 @@
 //! A repository's committed `.piton/config.toml` always restricts; what it grants (`config::GrantEntry`) applies only
 //! once the user trusts the repository. The same decision tells pi whether to load the checkout's `.pi/` resources,
 //! skills, and the repository's MCP servers (`--approve` / `--no-approve`), so pi's own `trust.json` is never used or
-//! written. The decision is kept in the state database, keyed on the canonical source checkout, so workers share it.
+//! written. The decision is kept in the state database, by project, so workers share it.
+//!
+//! An answer holds for the very repository it was given for (`project::repository`), or the ones a folder's settings come
+//! from, never for a path: another one there, a copy or a fresh clone included, is asked about again, and so is the same one
+//! anywhere else. It counts only for what was shown, which it names by its number. A worker shares its source's only when
+//! it's the clone Piton made ([`NotCovered`]).
 //!
 //! A project's local files are the user's own unless they came with its repository (`config::LocalOrigin`): then they're
 //! read as its committed file, and one seen there once stays so, whatever Git has later. [`WorkspaceTrust`] holds a
@@ -23,12 +28,53 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::{
         Approval, ConfigError, GitNotRun, GrantEntry, GrantFilter, Grants, KeptGrants, Known, LocalOrigin, Owner,
-        Paths, Reach, Reconfirm, TrustAbout, TrustInputs, TrustSubject, WorkspaceInputs,
+        Paths, Reach, ReadFrom, Reconfirm, TrustAbout, TrustInputs, TrustRead, TrustSubject, WorkspaceInputs,
     },
     launch::fnox_files::Question,
-    project::Workspace,
-    state::{Decision, StateError, TrustKey, TrustRecord},
+    project::{Workspace, repository::Repository},
+    state::{Decision, State, StateError, TrustAnswer, TrustKey, TrustRecord, TrustRow},
 };
+
+/// What's recorded about whose settings count: the state database, open in the daemon or read-only.
+pub trait Recorded {
+    fn answer(&self, key: TrustKey<'_>) -> Result<TrustAnswer, StateError>;
+    /// What's known about the local file `file` of the repository `source`.
+    fn local_file(&self, file: &Path, source: &Repository) -> Result<Known, StateError>;
+}
+
+impl Recorded for State {
+    fn answer(&self, key: TrustKey<'_>) -> Result<TrustAnswer, StateError> {
+        self.trust(key)
+    }
+
+    fn local_file(&self, file: &Path, source: &Repository) -> Result<Known, StateError> {
+        State::local_file(self, file, source)
+    }
+}
+
+/// The daemon's: each lookup holds the database by itself, since what's read in between may take a while.
+impl Recorded for std::sync::Mutex<State> {
+    fn answer(&self, key: TrustKey<'_>) -> Result<TrustAnswer, StateError> {
+        crate::session::lock(self).trust(key)
+    }
+
+    fn local_file(&self, file: &Path, source: &Repository) -> Result<Known, StateError> {
+        State::local_file(&crate::session::lock(self), file, source)
+    }
+}
+
+/// The state database at a path, read-only.
+pub struct ReadOnly<'a>(pub &'a Path);
+
+impl Recorded for ReadOnly<'_> {
+    fn answer(&self, key: TrustKey<'_>) -> Result<TrustAnswer, StateError> {
+        crate::state::read_trust(self.0, key)
+    }
+
+    fn local_file(&self, file: &Path, source: &Repository) -> Result<Known, StateError> {
+        crate::state::read_local_file(self.0, file, source)
+    }
+}
 
 /// What pi loads from a checkout only when the project is trusted, relative to the checkout (pi's docs, "Resources
 /// protected by project trust").
@@ -78,6 +124,28 @@ impl Resources {
     }
 }
 
+/// Why the user is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asked {
+    /// They never answered.
+    FirstTime,
+    /// There are grants they weren't shown.
+    NewGrants,
+    /// They answered for another repository that was there.
+    AnotherRepository,
+}
+
+/// Why no answer of the user's can cover something, so nobody is asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotCovered {
+    /// It calls itself the source's worker, but Piton didn't make it.
+    UnknownClone,
+    /// Nobody can tell which repository the settings are in.
+    UnclearSettings { reason: String },
+}
+
 /// A repository's trust, decided from its grants, what pi would load, the user's record, and `reconfirm`.
 /// Serialized for clients without the filters (what applies is the daemon's business): read back, a filter is
 /// `GrantFilter::None`.
@@ -96,8 +164,15 @@ pub enum TrustState {
     },
     /// The user declined: restrictions only, and pi loads nothing of the project's.
     Declined { grants: Grants, resources: Resources },
-    /// The user must decide before a launch: never asked, or (`"on-change"`) the grants gained some they didn't trust.
+    /// As if declined, whatever the user answered.
+    NotCovered {
+        why: NotCovered,
+        grants: Grants,
+        resources: Resources,
+    },
+    /// The user must decide before a launch.
     Needed {
+        asked: Asked,
         grants: Grants,
         resources: Resources,
         /// The grants beyond what the user trusted (every grant when never asked).
@@ -109,9 +184,30 @@ pub enum TrustState {
 }
 
 impl TrustState {
-    pub fn decide(inputs: &TrustInputs, record: Option<&TrustRecord>) -> Self {
+    /// By what's in the checkout now.
+    pub fn decide(inputs: &TrustInputs, answer: &TrustAnswer) -> Self {
+        Self::with(inputs, Resources::of(inputs), answer)
+    }
+
+    fn with(inputs: &TrustInputs, resources: Resources, answer: &TrustAnswer) -> Self {
         let grants = inputs.grants.clone();
-        let resources = Resources::of(inputs);
+        let not_covered = match (&inputs.read_from, answer) {
+            (ReadFrom::Settings(Err(unclear)), _) => Some(NotCovered::UnclearSettings {
+                reason: unclear.to_string(),
+            }),
+            // Nothing is there to be loaded.
+            (ReadFrom::NoProject, _) => return TrustState::NothingToTrust,
+            (_, TrustAnswer::UnknownClone) => Some(NotCovered::UnknownClone),
+            (_, TrustAnswer::Never | TrustAnswer::ForAnother | TrustAnswer::Given(_)) => None,
+        };
+        if let Some(why) = not_covered {
+            return TrustState::NotCovered { why, grants, resources };
+        }
+        let (record, first) = match answer {
+            TrustAnswer::Given(record) => (Some(record), Asked::FirstTime),
+            TrustAnswer::ForAnother => (None, Asked::AnotherRepository),
+            TrustAnswer::Never | TrustAnswer::UnknownClone => (None, Asked::FirstTime),
+        };
         // What applies only once it was shown, and the answer didn't.
         let unseen: Grants = match record {
             Some(record) => inputs.shown_first.difference(&record.grants).cloned().collect(),
@@ -120,6 +216,7 @@ impl TrustState {
         match record {
             None if grants.is_empty() && resources.is_empty() => TrustState::NothingToTrust,
             None => TrustState::Needed {
+                asked: first,
                 added: grants.clone(),
                 grants,
                 resources,
@@ -130,6 +227,7 @@ impl TrustState {
                 ..
             }) => match (&inputs.about, unseen.is_empty()) {
                 (TrustAbout::Repository | TrustAbout::Fnox { .. }, false) => TrustState::Needed {
+                    asked: Asked::NewGrants,
                     grants,
                     resources,
                     added: unseen,
@@ -151,6 +249,7 @@ impl TrustState {
                         resources,
                     },
                     false => TrustState::Needed {
+                        asked: Asked::NewGrants,
                         until_answered: GrantFilter::Only(grants.difference(&unseen).cloned().collect()),
                         grants,
                         resources,
@@ -167,6 +266,7 @@ impl TrustState {
                             resources,
                         },
                         false => TrustState::Needed {
+                            asked: Asked::NewGrants,
                             grants,
                             resources,
                             added,
@@ -178,12 +278,23 @@ impl TrustState {
         }
     }
 
+    /// What trusting it lets in, as it was when this was decided.
+    fn resources(&self) -> Resources {
+        match self {
+            TrustState::NothingToTrust => Resources::default(),
+            TrustState::Trusted { resources, .. }
+            | TrustState::Declined { resources, .. }
+            | TrustState::NotCovered { resources, .. }
+            | TrustState::Needed { resources, .. } => resources.clone(),
+        }
+    }
+
     /// Which grants apply now: for a launch that doesn't ask (a restart), and for every reader outside one.
     pub fn filter(&self) -> GrantFilter {
         match self {
             TrustState::NothingToTrust => GrantFilter::Only(Grants::new()),
             TrustState::Trusted { filter, .. } => filter.clone(),
-            TrustState::Declined { .. } => GrantFilter::None,
+            TrustState::Declined { .. } | TrustState::NotCovered { .. } => GrantFilter::None,
             TrustState::Needed { until_answered, .. } => until_answered.clone(),
         }
     }
@@ -192,7 +303,7 @@ impl TrustState {
     pub fn pi_trusts(&self) -> bool {
         match self {
             TrustState::NothingToTrust | TrustState::Trusted { .. } => true,
-            TrustState::Declined { .. } => false,
+            TrustState::Declined { .. } | TrustState::NotCovered { .. } => false,
             TrustState::Needed { until_answered, .. } => match until_answered {
                 GrantFilter::All | GrantFilter::Only(_) => true,
                 GrantFilter::None => false,
@@ -213,16 +324,49 @@ pub struct Decided {
 }
 
 impl Decided {
-    fn new(inputs: TrustInputs, record: Option<&TrustRecord>) -> Self {
-        Self {
-            state: TrustState::decide(&inputs, record),
-            inputs,
+    /// With what's recorded about it, and the answer that was found.
+    fn read(inputs: TrustInputs, recorded: &dyn Recorded) -> Result<(Self, TrustAnswer), StateError> {
+        let answer = recorded_for(&inputs, recorded)?;
+        let state = TrustState::decide(&inputs, &answer);
+        Ok((Self { inputs, state }, answer))
+    }
+
+    /// Whether what's recorded now decides the same about what was read then.
+    fn stands(&self, recorded: &dyn Recorded) -> Result<bool, StateError> {
+        let answer = recorded_for(&self.inputs, recorded)?;
+        Ok(TrustState::with(&self.inputs, self.state.resources(), &answer) == self.state)
+    }
+
+    /// Whether there was nothing to ask about, and now there is.
+    fn gained(&self) -> bool {
+        match &self.state {
+            TrustState::NothingToTrust => match &self.inputs.read_from {
+                ReadFrom::NoProject => false,
+                ReadFrom::Checkout { .. } | ReadFrom::Settings(_) => !Resources::of(&self.inputs).is_empty(),
+            },
+            TrustState::Trusted { .. }
+            | TrustState::Declined { .. }
+            | TrustState::NotCovered { .. }
+            | TrustState::Needed { .. } => false,
         }
     }
 
-    pub fn needed(&self) -> Option<TrustNeeded> {
+    /// Whether the user has to answer about it before a launch.
+    pub fn is_open(&self) -> bool {
+        match &self.state {
+            TrustState::Needed { .. } => true,
+            TrustState::NothingToTrust
+            | TrustState::Trusted { .. }
+            | TrustState::Declined { .. }
+            | TrustState::NotCovered { .. } => false,
+        }
+    }
+
+    /// The question to the user, if there's one. `row` is what an answer names; the daemon makes it before it asks.
+    pub fn needed(&self, row: TrustRow) -> Option<TrustNeeded> {
         match &self.state {
             TrustState::Needed {
+                asked,
                 grants,
                 resources,
                 added,
@@ -230,12 +374,24 @@ impl Decided {
             } => Some(TrustNeeded {
                 about: self.inputs.about.subject(),
                 source: self.inputs.source.clone(),
+                repository: row.number(),
+                asked: *asked,
                 grants: grants.clone(),
                 resources: resources.clone(),
                 added: added.clone(),
             }),
-            TrustState::NothingToTrust | TrustState::Trusted { .. } | TrustState::Declined { .. } => None,
+            TrustState::NothingToTrust
+            | TrustState::Trusted { .. }
+            | TrustState::Declined { .. }
+            | TrustState::NotCovered { .. } => None,
         }
+    }
+}
+
+fn recorded_for(inputs: &TrustInputs, recorded: &dyn Recorded) -> Result<TrustAnswer, StateError> {
+    match key(inputs) {
+        Some(key) => recorded.answer(key),
+        None => Ok(TrustAnswer::Never),
     }
 }
 
@@ -265,6 +421,16 @@ fn undecided(inputs: &WorkspaceInputs) -> BTreeMap<PathBuf, Owner> {
     folders.chain(locals).collect()
 }
 
+/// Who is asked again whether the answers a decision was made from still stand.
+#[derive(Clone)]
+pub struct Answers(pub std::sync::Arc<dyn Recorded + Send + Sync>);
+
+impl std::fmt::Debug for Answers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Answers")
+    }
+}
+
 /// Every decision a workspace depends on: the folders above it that need one, farthest first, then its repository, then
 /// the fnox files in one.
 #[derive(Debug, Clone)]
@@ -274,32 +440,52 @@ pub struct WorkspaceTrust {
     /// Whether fnox may use a repository's files for the workspace; `None` when none need an answer.
     pub fnox: Option<Decided>,
     kept: KeptGrants,
-    /// Local files seen in the repository now and not before: the daemon keeps them ([`TrustKey::CameWithGit`]).
+    /// The daemon's. None outside it, where nothing is launched.
+    answers: Option<Answers>,
+    /// Local files seen in the repository now and not before: the daemon keeps them (`State::saw_local_file`).
     pub sighted: Vec<PathBuf>,
+    /// The repositories the fnox files were read in: the workspace's, and those around it.
+    pub fnox_from: Vec<Repository>,
+    /// Where the settings of each folder above came from, those in no repository too.
+    pub above: Vec<(PathBuf, Option<crate::project::repository::SettingsSource>)>,
 }
 
 impl WorkspaceTrust {
     /// From the workspace's files and what `recorded` holds.
-    pub fn read(
-        workspace: &Workspace,
-        paths: &Paths,
-        recorded: &dyn Fn(TrustKey<'_>) -> Result<Option<TrustRecord>, StateError>,
-    ) -> Result<Self, ReadError> {
+    pub fn read(workspace: &Workspace, paths: &Paths, recorded: &dyn Recorded) -> Result<Self, ReadError> {
+        Self::of(&TrustRead::Workspace(workspace), paths, recorded)
+    }
+
+    /// The decision about the settings of `folder` alone, with no project below it. None when they're in no repository.
+    pub fn folder(folder: &Path, paths: &Paths, recorded: &dyn Recorded) -> Result<Option<Decided>, ReadError> {
+        let trust = Self::of(&TrustRead::Folder(folder), paths, recorded)?;
+        Ok(trust
+            .folders
+            .into_iter()
+            .find(|decided| decided.inputs.source == folder))
+    }
+
+    fn of(read: &TrustRead<'_>, paths: &Paths, recorded: &dyn Recorded) -> Result<Self, ReadError> {
         let failed = std::cell::RefCell::new(None);
-        let before = |file: &Path| match recorded(TrustKey::CameWithGit(file)) {
-            Ok(record) => known(record.as_ref()),
+        let before = |file: &Path, source: &Repository| match recorded.local_file(file, source) {
+            Ok(known) => known,
             Err(e) => {
                 failed.replace(Some(e));
                 Known::CameWithGit
             }
         };
-        let inputs = crate::config::trust_inputs(workspace, paths, &before)?;
-        let sighted = inputs
-            .locals
-            .iter()
-            .filter(|(file, origin)| *origin == LocalOrigin::Repository && before(file) != Known::CameWithGit)
-            .map(|(file, _)| file.clone())
-            .collect();
+        let inputs = crate::config::trust_inputs(read, paths, &before)?;
+        let sighted = match &inputs.repository.read_from {
+            ReadFrom::Checkout { source, .. } => inputs
+                .locals
+                .iter()
+                .filter(|(file, origin)| {
+                    *origin == LocalOrigin::Repository && before(file, source) != Known::CameWithGit
+                })
+                .map(|(file, _)| file.clone())
+                .collect(),
+            ReadFrom::Settings(_) | ReadFrom::NoProject => Vec::new(),
+        };
         if let Some(e) = failed.take() {
             return Err(e.into());
         }
@@ -310,31 +496,30 @@ impl WorkspaceTrust {
         for folder in &inputs.folders {
             let mut folder = folder.clone();
             folder.trust = inputs.trust_table(&KeptGrants::checked(GrantFilter::None, owners.clone()))?;
-            let record = recorded(TrustKey::Folder(&folder.source))?;
-            let decided = Decided::new(folder, record.as_ref());
+            let (decided, _) = Decided::read(folder, recorded)?;
             // Nobody was asked about a folder with nothing to ask about: what it gains later isn't the user's.
             let filter = match &decided.state {
                 TrustState::NothingToTrust => GrantFilter::None,
-                state @ (TrustState::Trusted { .. } | TrustState::Declined { .. } | TrustState::Needed { .. }) => {
-                    state.filter()
-                }
+                state @ (TrustState::Trusted { .. }
+                | TrustState::Declined { .. }
+                | TrustState::NotCovered { .. }
+                | TrustState::Needed { .. }) => state.filter(),
             };
             owners.insert(decided.inputs.source.clone(), Owner::Folder(filter));
             folders.push(decided);
         }
         let mut repository = inputs.repository.clone();
         repository.trust = inputs.trust_table(&KeptGrants::checked(GrantFilter::None, owners.clone()))?;
-        let record = recorded(TrustKey::Repository(&repository.source))?;
-        let repository = Decided::new(repository, record.as_ref());
+        let (repository, answer) = Decided::read(repository, recorded)?;
+        let record = match &answer {
+            TrustAnswer::Given(record) => Some(record),
+            TrustAnswer::Never | TrustAnswer::ForAnother | TrustAnswer::UnknownClone => None,
+        };
         // A local file that came with the repository follows the answer that showed it.
         for (file, owner) in &mut owners {
             let shown = || {
                 let name = file.file_name()?.to_str()?;
-                record
-                    .as_ref()?
-                    .grants
-                    .contains(&GrantEntry::local_file(name))
-                    .then_some(())
+                record?.grants.contains(&GrantEntry::local_file(name)).then_some(())
             };
             if matches!(owner, Owner::Repository(_)) && shown().is_some() {
                 *owner = Owner::Repository(repository.state.filter());
@@ -345,21 +530,51 @@ impl WorkspaceTrust {
             folders,
             repository,
             fnox: None,
+            fnox_from: Vec::new(),
+            answers: None,
             sighted,
+            above: inputs.above,
         })
     }
 
-    /// With the `question` about the fnox files of `workspace`, and what `recorded` holds for it.
+    /// For what will be launched: with who says later whether it still stands.
+    pub fn asked_of(mut self, answers: Answers) -> Self {
+        self.answers = Some(answers);
+        self
+    }
+
+    /// Whether the user's answers still decide the same about what was read then: the repositories, the grants, and what
+    /// pi would load. Reads no file of the project, so what an update changes there isn't taken for another answer.
+    pub fn stands(&self) -> Result<bool, StateError> {
+        let Some(Answers(answers)) = &self.answers else {
+            return Ok(false);
+        };
+        for decided in self.decisions() {
+            if !decided.stands(&**answers)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether something pi would load came to where there was nothing to ask about. Only a start asks: pi loads the
+    /// project's own files there, and nobody was asked about these.
+    pub fn gained(&self) -> bool {
+        self.decisions().any(Decided::gained)
+    }
+
+    /// With the `question` about the fnox files of `workspace`, and what `recorded` holds for it. `around` is what
+    /// `workspace` was in when they were read.
     pub fn with_fnox(
         mut self,
         workspace: &Workspace,
         question: Question,
-        recorded: &dyn Fn(TrustKey<'_>) -> Result<Option<TrustRecord>, StateError>,
+        around: Vec<Repository>,
+        recorded: &dyn Recorded,
     ) -> Result<Self, StateError> {
         let Question { contents, lines } = question;
         let inputs = TrustInputs {
             about: TrustAbout::Fnox {
-                project: workspace.source().to_path_buf(),
                 contents: contents.hash.clone(),
             },
             source: workspace.path.clone(),
@@ -368,16 +583,20 @@ impl WorkspaceTrust {
             grants: lines,
             trust: Default::default(),
             mcp_servers: Vec::new(),
+            read_from: self.repository.inputs.read_from.clone(),
         };
-        let record = recorded(key(&inputs))?;
-        let decided = Decided::new(inputs, record.as_ref());
+        let (decided, _) = Decided::read(inputs, recorded)?;
         self.kept.fnox = match &decided.state {
             TrustState::Trusted { .. } => Approval::Approved {
                 contents: contents.hash,
             },
-            TrustState::NothingToTrust | TrustState::Declined { .. } | TrustState::Needed { .. } => Approval::Own,
+            TrustState::NothingToTrust
+            | TrustState::Declined { .. }
+            | TrustState::NotCovered { .. }
+            | TrustState::Needed { .. } => Approval::Own,
         };
         self.fnox = Some(decided);
+        self.fnox_from = around;
         Ok(self)
     }
 
@@ -391,9 +610,9 @@ impl WorkspaceTrust {
         self.repository.state.pi_trusts()
     }
 
-    /// The next question the user must answer before a launch.
-    pub fn needed(&self) -> Option<TrustNeeded> {
-        self.decisions().find_map(Decided::needed)
+    /// What the user must answer about next before a launch.
+    pub fn open(&self) -> Option<&Decided> {
+        self.decisions().find(|decided| decided.is_open())
     }
 
     /// Every decision, in the order they're asked.
@@ -412,8 +631,11 @@ impl WorkspaceTrust {
             shown_first: Grants::new(),
             trust: Default::default(),
             mcp_servers: Vec::new(),
+            read_from: ReadFrom::NoProject,
         };
         Self {
+            answers: Some(Answers(std::sync::Arc::new(tests::OneAnswer::default()))),
+            above: Vec::new(),
             folders: Vec::new(),
             kept: GrantFilter::Only(Grants::new()).into(),
             repository: Decided {
@@ -421,19 +643,9 @@ impl WorkspaceTrust {
                 state: TrustState::NothingToTrust,
             },
             fnox: None,
+            fnox_from: Vec::new(),
             sighted: Vec::new(),
         }
-    }
-}
-
-/// The workspace whose settings are those of the folders from `folder` up: for a decision about `folder` without a
-/// project below it.
-pub fn below(folder: &Path) -> Workspace {
-    let inside = folder.join(crate::config::PITON_DIR);
-    Workspace {
-        path: inside.clone(),
-        checkout: inside,
-        relation: crate::project::Relation::Source,
     }
 }
 
@@ -513,31 +725,14 @@ pub fn look_again(
     looked
 }
 
-/// What's kept about a local file (`TrustKey::CameWithGit`): declined when it was seen in the repository, trusted when the
-/// user said it's theirs.
-fn about_local(decision: Decision) -> TrustRecord {
-    TrustRecord {
-        decision,
-        grants: Grants::new(),
-        decided_at: now(),
-    }
-}
-
-/// A local file was seen in the repository: no answer of the user's.
-pub fn sighting() -> TrustRecord {
-    about_local(Decision::Declined)
-}
-
-/// The user said a local file is theirs, whatever its history.
-pub fn claim() -> TrustRecord {
-    about_local(Decision::Trusted)
-}
-
 /// The user saying that a project's local files are theirs, read whole before any of it is kept.
 #[derive(Debug)]
 pub struct LocalClaim {
-    /// The local files, each with what's to be kept about it; `None` keeps nothing.
-    pub records: Vec<(PathBuf, Option<TrustRecord>)>,
+    /// The local files, each with whether there's something to claim: one that isn't there, and never was in Git, is looked
+    /// at when it comes.
+    pub files: Vec<(PathBuf, bool)>,
+    /// The repository they're claimed for.
+    pub source: Repository,
     /// The project's trust once they're kept.
     pub trust: WorkspaceTrust,
 }
@@ -547,20 +742,45 @@ pub struct LocalClaim {
 pub enum ClaimRefused {
     #[error("{} is in Git, or leads into a repository: take it out first", .0.display())]
     InGit(PathBuf),
+    /// What says so isn't the project's own: it can't speak for it.
+    #[error("{} isn't a worker Piton made: say it in the project's own checkout", .0.display())]
+    UnknownClone(PathBuf),
     #[error(transparent)]
     GitNotRun(#[from] GitNotRun),
     #[error(transparent)]
     Read(#[from] ReadError),
 }
 
+/// What's recorded, as it will be once the claim is kept.
+struct Claimed<'a> {
+    files: &'a [(PathBuf, bool)],
+    recorded: &'a dyn Recorded,
+}
+
+impl Recorded for Claimed<'_> {
+    fn answer(&self, key: TrustKey<'_>) -> Result<TrustAnswer, StateError> {
+        self.recorded.answer(key)
+    }
+
+    fn local_file(&self, file: &Path, source: &Repository) -> Result<Known, StateError> {
+        match self.files.iter().find(|(claimed, _)| claimed == file) {
+            Some((_, true)) => Ok(Known::Claimed),
+            Some((_, false)) => Ok(Known::Nothing),
+            None => self.recorded.local_file(file, source),
+        }
+    }
+}
+
 impl LocalClaim {
     /// For `workspace`'s project, over what `recorded` holds. Keeps nothing.
-    pub fn read(
-        workspace: &Workspace,
-        paths: &Paths,
-        recorded: &dyn Fn(TrustKey<'_>) -> Result<Option<TrustRecord>, StateError>,
-    ) -> Result<Self, ClaimRefused> {
+    pub fn read(workspace: &Workspace, paths: &Paths, recorded: &dyn Recorded) -> Result<Self, ClaimRefused> {
         let (source, home) = (workspace.source(), &paths.home);
+        let looked = Repository::at(source).map_err(|e| {
+            ReadError::from(ConfigError::Read {
+                path: source.to_path_buf(),
+                source: e,
+            })
+        })?;
         let files = crate::config::LOCAL_FILES.map(|name| (name, source.join(crate::config::PITON_DIR).join(name)));
         for (name, file) in &files {
             match crate::config::local_file(source, name, home, Reach::Now)? {
@@ -568,50 +788,63 @@ impl LocalClaim {
                 None | Some(LocalOrigin::User | LocalOrigin::Unverified) => {}
             }
         }
-        let mut records = Vec::new();
+        let mut claimed = Vec::new();
         for (name, file) in files {
-            // One that isn't there, and never was in Git, is looked at when it comes.
             let nothing_known = !file.exists()
                 && crate::config::new_local_file(source, name, home, Reach::History)? != LocalOrigin::Repository;
-            records.push((file, (!nothing_known).then(claim)));
+            claimed.push((file, !nothing_known));
         }
-        let claimed = |key: TrustKey<'_>| match key {
-            TrustKey::CameWithGit(file) => match records.iter().find(|(claimed, _)| claimed == file) {
-                Some((_, record)) => Ok(record.clone()),
-                None => recorded(key),
+        let files = claimed;
+        let trust = WorkspaceTrust::read(
+            workspace,
+            paths,
+            &Claimed {
+                files: &files,
+                recorded,
             },
-            TrustKey::Repository(_) | TrustKey::Folder(_) | TrustKey::Fnox { .. } => recorded(key),
-        };
-        let trust = WorkspaceTrust::read(workspace, paths, &claimed)?;
+        )?;
+        match &trust.repository.state {
+            TrustState::NotCovered {
+                why: NotCovered::UnknownClone,
+                ..
+            } => return Err(ClaimRefused::UnknownClone(workspace.checkout.clone())),
+            TrustState::NothingToTrust
+            | TrustState::Trusted { .. }
+            | TrustState::Declined { .. }
+            | TrustState::Needed { .. }
+            | TrustState::NotCovered {
+                why: NotCovered::UnclearSettings { .. },
+                ..
+            } => {}
+        }
+        // Read from the repository it was all looked up in.
+        match &trust.repository.inputs.read_from {
+            ReadFrom::Checkout { source: read, .. } if read.continues(&looked) => {}
+            ReadFrom::Checkout { .. } | ReadFrom::Settings(_) | ReadFrom::NoProject => {
+                return Err(ReadError::from(ConfigError::replaced(source)).into());
+            }
+        }
         // Git got it since the look above.
         match trust.sighted.first() {
             Some(file) => Err(ClaimRefused::InGit(file.clone())),
-            None => Ok(Self { records, trust }),
+            None => Ok(Self {
+                files,
+                source: looked,
+                trust,
+            }),
         }
     }
-}
-
-/// What a local file's record says.
-pub fn known(record: Option<&TrustRecord>) -> Known {
-    match record.map(|record| record.decision) {
-        None => Known::Nothing,
-        Some(Decision::Declined) => Known::CameWithGit,
-        Some(Decision::Trusted) => Known::Claimed,
-    }
-}
-
-fn repository() -> TrustSubject {
-    TrustSubject::Repository
 }
 
 /// What a launch was refused with: the user must decide first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustNeeded {
-    /// Failed starts are kept with their question, and ones from before folders were asked about don't say.
-    #[serde(default = "repository")]
     pub about: TrustSubject,
     /// The source checkout, the folder above the project, or the workspace fnox's files are for.
     pub source: PathBuf,
+    /// The number of the repository it's about, or of the ones the folder's settings come from: what the answer names.
+    pub repository: u64,
+    pub asked: Asked,
     pub grants: Grants,
     pub resources: Resources,
     pub added: Grants,
@@ -621,16 +854,20 @@ impl std::fmt::Display for TrustNeeded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let source = self.source.display();
         let what = describe(&self.grants, &self.resources, &self.added);
+        let another = match self.asked {
+            Asked::FirstTime | Asked::NewGrants => "",
+            Asked::AnotherRepository => " (it isn't the repository you answered for before)",
+        };
         match self.about {
             TrustSubject::Repository => write!(
                 f,
-                "{source} needs your trust before a launch: {what}; answer with `piton trust allow {source}` or `piton \
+                "{source} needs your trust before a launch{another}: {what}; answer with `piton trust allow {source}` or `piton \
                  trust deny {source}`"
             ),
             TrustSubject::Folder => write!(
                 f,
                 "the settings of {source} are in a Git repository, so Piton can't tell whether they're yours: they need \
-                 your trust before a launch: {what}; answer with `piton trust allow --folder {source}` or `piton trust \
+                 your trust before a launch{another}: {what}; answer with `piton trust allow --folder {source}` or `piton trust \
                  deny --folder {source}`"
             ),
             TrustSubject::Fnox => write!(
@@ -663,42 +900,69 @@ fn describe(grants: &Grants, resources: &Resources, added: &Grants) -> String {
 /// Why a decision can't be recorded.
 #[derive(Debug, thiserror::Error)]
 pub enum DecideError {
-    /// The grants changed after the user was shown them: they never trust what they didn't see.
-    #[error("the grants of {} changed since they were shown; ask again", .checkout.display())]
-    Changed { checkout: PathBuf, state: Box<TrustState> },
+    /// The repository, or its grants, changed after the user was shown them: they never trust what they didn't see.
+    /// `repository` is the number of the one there now.
+    #[error("{} or its grants changed since you were asked; ask again", .checkout.display())]
+    Changed {
+        checkout: PathBuf,
+        repository: u64,
+        state: Box<TrustState>,
+    },
     #[error(transparent)]
     State(#[from] crate::state::StateError),
 }
 
-/// Where the decision about `inputs` is kept.
-pub fn key(inputs: &TrustInputs) -> TrustKey<'_> {
-    match &inputs.about {
-        TrustAbout::Repository => TrustKey::Repository(&inputs.source),
-        TrustAbout::Folder => TrustKey::Folder(&inputs.source),
-        TrustAbout::Fnox { project, contents } => TrustKey::Fnox { project, contents },
+/// Where the decision about `inputs` is kept. None when no answer can be about them.
+fn key(inputs: &TrustInputs) -> Option<TrustKey<'_>> {
+    match (&inputs.about, &inputs.read_from) {
+        (TrustAbout::Fnox { contents }, ReadFrom::Checkout { source, clone }) => Some(TrustKey::Fnox {
+            source,
+            clone: clone.as_ref(),
+            contents,
+        }),
+        (TrustAbout::Repository | TrustAbout::Folder, ReadFrom::Checkout { source, clone }) => {
+            Some(TrustKey::Repository {
+                source,
+                clone: clone.as_ref(),
+            })
+        }
+        (_, ReadFrom::Settings(Ok(settings))) => Some(TrustKey::Folder {
+            path: &inputs.source,
+            settings,
+        }),
+        (_, ReadFrom::Settings(Err(_)) | ReadFrom::NoProject) => None,
     }
 }
 
-/// A decision to record, checked against what the user was shown: `shown` must be the repository's grants now.
+/// What the user was shown when they answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub repository: u64,
+    pub grants: Grants,
+}
+
+/// A decision to record, checked against what the user was shown: it must be what's there now, `row` with `inputs`.
 pub fn record(
     state: &crate::state::State,
     inputs: &TrustInputs,
+    row: TrustRow,
     decision: Decision,
-    shown: &Grants,
+    shown: &Shown,
 ) -> Result<TrustState, DecideError> {
-    if *shown != inputs.grants {
-        let current = state.trust(key(inputs))?;
+    let now = || Decided::read(inputs.clone(), state).map(|(decided, _)| decided.state);
+    if shown.grants != inputs.grants || shown.repository != row.number() {
         return Err(DecideError::Changed {
             checkout: inputs.source.clone(),
-            state: Box::new(TrustState::decide(inputs, current.as_ref())),
+            repository: row.number(),
+            state: Box::new(now()?),
         });
     }
     let record = TrustRecord {
         decision,
         grants: inputs.grants.clone(),
-        decided_at: now(),
+        decided_at: crate::session::now_ms(),
     };
-    state.set_trust(key(inputs), &record)?;
+    state.set_trust(row, &record)?;
     crate::log!(
         "trust: {} {} ({} grant(s))",
         inputs.source.display(),
@@ -708,33 +972,13 @@ pub fn record(
         },
         inputs.grants.len()
     );
-    Ok(TrustState::decide(inputs, Some(&record)))
-}
-
-/// The current UTC time as RFC 3339, to the second.
-fn now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let days = secs / 86_400;
-    let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
-    // Civil date from days since the epoch (Howard Hinnant's algorithm).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z")
+    Ok(now()?)
 }
 
 /// A workspace's trust from the state database at `db`, read-only: for `piton config` and `piton sandbox` outside the
 /// daemon. No database means nothing decided.
 pub fn read_state(db: &Path, workspace: &Workspace, paths: &Paths) -> Result<WorkspaceTrust, ReadError> {
-    WorkspaceTrust::read(workspace, paths, &|key| crate::state::read_trust(db, key))
+    WorkspaceTrust::read(workspace, paths, &ReadOnly(db))
 }
 
 /// What `piton config` and `piton sandbox` keep: the session's (`facts`), when they run in one, so a session keeps no more
@@ -748,11 +992,10 @@ pub fn current_filter(view: &crate::agent::facts::View, db: &Path, workspace: &W
             |e| {
                 eprintln!("piton: can't read your trust decisions, so no repository's grants apply: {e}");
                 // A record that can't be read takes the file.
-                let before = |file: &Path| {
-                    crate::state::read_trust(db, TrustKey::CameWithGit(file))
-                        .map_or(Known::CameWithGit, |record| known(record.as_ref()))
+                let before = |file: &Path, source: &Repository| {
+                    ReadOnly(db).local_file(file, source).unwrap_or(Known::CameWithGit)
                 };
-                crate::config::trust_inputs(workspace, paths, &before).map_or_else(
+                crate::config::trust_inputs(&TrustRead::Workspace(workspace), paths, &before).map_or_else(
                     |_| KeptGrants::none(),
                     |inputs| KeptGrants::checked(GrantFilter::None, undecided(&inputs)),
                 )
@@ -777,8 +1020,11 @@ pub fn repository_level(view: &crate::agent::facts::View, source: &Path, paths: 
         crate::agent::facts::View::Session(_) | crate::agent::facts::View::NoSession => {
             let db = state_db(paths);
             let file = source.join(crate::config::PITON_DIR).join(LOCAL_CONFIG);
-            crate::state::read_trust(&db, TrustKey::CameWithGit(&file)).map_or(LocalOrigin::Unknown, |record| {
-                local_origin(known(record.as_ref()), source, LOCAL_CONFIG, &paths.home)
+            let known = Repository::at(source)
+                .ok()
+                .and_then(|looked| ReadOnly(&db).local_file(&file, &looked).ok());
+            known.map_or(LocalOrigin::Unknown, |known| {
+                local_origin(known, source, LOCAL_CONFIG, &paths.home)
             })
         }
     };
@@ -826,8 +1072,48 @@ pub fn lines(grants: &Grants, added: &Grants) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// The same answer to everything, until a test sets another.
+    pub struct OneAnswer(std::sync::Mutex<TrustAnswer>);
+
+    impl Default for OneAnswer {
+        fn default() -> Self {
+            Self(std::sync::Mutex::new(TrustAnswer::Never))
+        }
+    }
+
+    impl OneAnswer {
+        pub fn set(&self, answer: TrustAnswer) {
+            *crate::session::lock(&self.0) = answer;
+        }
+
+        /// The trust read for the checkout at `app` under this answer.
+        pub fn trust(self: &std::sync::Arc<Self>, app: &Path) -> WorkspaceTrust {
+            let paths = Paths {
+                home: "/h".into(),
+                global: "/h/global".into(),
+            };
+            let workspace = Workspace {
+                path: app.into(),
+                checkout: app.into(),
+                relation: crate::project::Relation::Source,
+            };
+            let trust = WorkspaceTrust::read(&workspace, &paths, &**self).unwrap();
+            trust.asked_of(Answers(self.clone()))
+        }
+    }
+
+    impl Recorded for OneAnswer {
+        fn answer(&self, _: TrustKey<'_>) -> Result<TrustAnswer, StateError> {
+            Ok(crate::session::lock(&self.0).clone())
+        }
+
+        fn local_file(&self, _: &Path, _: &Repository) -> Result<Known, StateError> {
+            Ok(Known::Nothing)
+        }
+    }
     use crate::config::TrustInputs;
 
     fn grant(name: &str) -> GrantEntry {
@@ -845,40 +1131,67 @@ mod tests {
                 reconfirm: Some(reconfirm),
             },
             mcp_servers: Vec::new(),
+            read_from: ReadFrom::Checkout {
+                source: Repository::at(dir).unwrap(),
+                clone: None,
+            },
         }
     }
 
-    fn trusted(grants: &[&str]) -> TrustRecord {
-        TrustRecord {
-            decision: Decision::Trusted,
+    fn answered(decision: Decision, grants: &[&str]) -> TrustAnswer {
+        TrustAnswer::Given(TrustRecord {
+            decision,
             grants: grants.iter().map(|g| grant(g)).collect(),
-            decided_at: "t".into(),
-        }
+            decided_at: 1,
+        })
+    }
+
+    fn trusted(grants: &[&str]) -> TrustAnswer {
+        answered(Decision::Trusted, grants)
     }
 
     #[test]
     fn nothing_to_trust_keeps_later_grants_out() {
         let dir = tempfile::tempdir().unwrap();
-        let state = TrustState::decide(&inputs(dir.path(), &[], Reconfirm::Never), None);
+        let state = TrustState::decide(&inputs(dir.path(), &[], Reconfirm::Never), &TrustAnswer::Never);
         assert_eq!(state, TrustState::NothingToTrust);
         assert!(state.pi_trusts());
         assert!(!state.filter().keeps(&grant("rust")), "a grant committed after launch");
     }
 
-    /// A failed start kept by a Piton that only asked about repositories.
     #[test]
-    fn a_kept_question_without_its_subject_is_a_repositorys() {
-        let kept = r#"{"source":"/r","grants":[],"added":[],
-            "resources":{"pi":[".pi/extensions"],"mcp_servers":[]}}"#;
-        let needed: TrustNeeded = serde_json::from_str(kept).unwrap();
-        assert_eq!(needed.about, TrustSubject::Repository);
+    fn what_no_answer_covers_is_declined_and_not_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut inputs = inputs(dir.path(), &["rust"], Reconfirm::Never);
+        let check = |state: TrustState, why| {
+            assert!(
+                matches!(&state, TrustState::NotCovered { why: found, .. } if *found == why),
+                "{state:?}"
+            );
+            assert_eq!((state.filter(), state.pi_trusts()), (GrantFilter::None, false));
+        };
+        check(
+            TrustState::decide(&inputs, &TrustAnswer::UnknownClone),
+            NotCovered::UnknownClone,
+        );
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".git"), "gitdir: nowhere\n").unwrap();
+        let unclear = crate::config::settings_source(dir.path(), home.path()).unwrap();
+        let reason = unclear.as_ref().unwrap_err().to_string();
+        inputs.read_from = ReadFrom::Settings(unclear);
+        for answer in [TrustAnswer::Never, trusted(&["rust"])] {
+            check(
+                TrustState::decide(&inputs, &answer),
+                NotCovered::UnclearSettings { reason: reason.clone() },
+            );
+        }
     }
 
     #[test]
     fn pi_resources_alone_need_a_decision() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".pi/extensions")).unwrap();
-        let state = TrustState::decide(&inputs(dir.path(), &[], Reconfirm::Never), None);
+        let state = TrustState::decide(&inputs(dir.path(), &[], Reconfirm::Never), &TrustAnswer::Never);
         let TrustState::Needed { resources, added, .. } = &state else {
             panic!("{state:?}")
         };
@@ -892,7 +1205,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = TrustState::decide(
             &inputs(dir.path(), &["rust", "swift"], Reconfirm::Never),
-            Some(&trusted(&["rust"])),
+            &trusted(&["rust"]),
         );
         assert!(matches!(state, TrustState::Trusted { .. }));
         assert_eq!(state.filter(), GrantFilter::All);
@@ -903,14 +1216,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let record = trusted(&["rust", "swift"]);
         // Removing one: still trusted, only what was trusted applies.
-        let state = TrustState::decide(&inputs(dir.path(), &["rust"], Reconfirm::OnChange), Some(&record));
+        let state = TrustState::decide(&inputs(dir.path(), &["rust"], Reconfirm::OnChange), &record);
         assert!(matches!(state, TrustState::Trusted { .. }), "{state:?}");
         assert!(state.filter().keeps(&grant("rust")));
         // Adding one: asked, with what was trusted applying meanwhile.
-        let state = TrustState::decide(
-            &inputs(dir.path(), &["rust", "node"], Reconfirm::OnChange),
-            Some(&record),
-        );
+        let state = TrustState::decide(&inputs(dir.path(), &["rust", "node"], Reconfirm::OnChange), &record);
         let TrustState::Needed { added, .. } = &state else {
             panic!("{state:?}")
         };
@@ -923,32 +1233,43 @@ mod tests {
     #[test]
     fn declined_keeps_every_grant_out() {
         let dir = tempfile::tempdir().unwrap();
-        let record = TrustRecord {
-            decision: Decision::Declined,
-            grants: Grants::new(),
-            decided_at: "t".into(),
-        };
-        let state = TrustState::decide(&inputs(dir.path(), &["rust"], Reconfirm::OnChange), Some(&record));
+        let record = answered(Decision::Declined, &[]);
+        let state = TrustState::decide(&inputs(dir.path(), &["rust"], Reconfirm::OnChange), &record);
         assert!(matches!(state, TrustState::Declined { .. }));
         assert_eq!(state.filter(), GrantFilter::None);
         assert!(!state.pi_trusts());
     }
 
     #[test]
-    fn a_decision_is_for_the_grants_shown() {
+    fn a_decision_is_for_what_was_shown() {
         let dir = tempfile::tempdir().unwrap();
-        let db = crate::state::State::open(&dir.path().join("piton.db")).unwrap();
+        let db = State::open(&dir.path().join("piton.db")).unwrap();
         let now = inputs(dir.path(), &["rust", "swift"], Reconfirm::Never);
-        let shown: Grants = [grant("rust")].into();
-        assert!(matches!(
-            record(&db, &now, Decision::Trusted, &shown),
-            Err(DecideError::Changed { .. })
-        ));
-        assert_eq!(db.trust(TrustKey::Repository(dir.path())).unwrap(), None);
-        let state = record(&db, &now, Decision::Trusted, &now.grants).unwrap();
+        let row = TrustRow::Source(db.source_found(&Repository::at(dir.path()).unwrap()).unwrap());
+        let key = key(&now).unwrap();
+        let shown = |repository, grants: &[&str]| Shown {
+            repository,
+            grants: grants.iter().map(|g| grant(g)).collect(),
+        };
+        for other in [
+            shown(row.number(), &["rust"]),
+            shown(row.number() + 1, &["rust", "swift"]),
+        ] {
+            let refused = record(&db, &now, row, Decision::Trusted, &other);
+            assert!(matches!(refused, Err(DecideError::Changed { repository, .. }) if repository == row.number()));
+        }
+        assert_eq!(db.trust(key).unwrap(), TrustAnswer::Never);
+        let state = record(
+            &db,
+            &now,
+            row,
+            Decision::Trusted,
+            &shown(row.number(), &["rust", "swift"]),
+        )
+        .unwrap();
         assert!(matches!(state, TrustState::Trusted { .. }));
-        let kept = crate::state::read_trust(&dir.path().join("piton.db"), TrustKey::Repository(dir.path())).unwrap();
-        assert_eq!(TrustState::decide(&now, kept.as_ref()), state);
+        let kept = crate::state::read_trust(&dir.path().join("piton.db"), key).unwrap();
+        assert_eq!(TrustState::decide(&now, &kept), state);
     }
 
     /// A home folder with `work/app`, a checkout, and a state of its own.
@@ -1021,18 +1342,48 @@ mod tests {
 
         /// As the daemon reads it: what's seen in the repository is kept.
         fn trust(&self) -> WorkspaceTrust {
-            let trust = WorkspaceTrust::read(&self.workspace(), &self.paths, &|key| self.db.trust(key)).unwrap();
+            let trust = WorkspaceTrust::read(&self.workspace(), &self.paths, &self.db).unwrap();
             for file in &trust.sighted {
-                self.db.set_trust(TrustKey::CameWithGit(file), &sighting()).unwrap();
+                self.db.saw_local_file(file).unwrap();
             }
             trust
         }
 
+        /// The row of a question, as the daemon makes it.
+        fn row(&self, inputs: &TrustInputs) -> TrustRow {
+            match &inputs.read_from {
+                ReadFrom::Checkout { source, .. } => {
+                    let found = self.db.source_found(source).unwrap();
+                    match &inputs.about {
+                        TrustAbout::Fnox { contents } => self.db.ask_fnox(found, contents).unwrap(),
+                        TrustAbout::Repository | TrustAbout::Folder => TrustRow::Source(found),
+                    }
+                }
+                ReadFrom::Settings(settings) => self.db.ask_folder(&inputs.source, settings.as_ref().unwrap()).unwrap(),
+                ReadFrom::NoProject => panic!("no project"),
+            }
+        }
+
+        fn asked(&self) -> Option<TrustNeeded> {
+            let trust = self.trust();
+            let open = trust.open()?;
+            open.needed(self.row(&open.inputs))
+        }
+
         fn answer(&self, decision: Decision) {
             let trust = self.trust();
-            let needed = trust.needed().expect("a question");
-            let asked = trust.decisions().find(|d| d.inputs.source == needed.source).unwrap();
-            record(&self.db, &asked.inputs, decision, &needed.grants).unwrap();
+            let open = trust.open().expect("a question");
+            let row = self.row(&open.inputs);
+            let needed = open.needed(row).unwrap();
+            let shown = Shown {
+                repository: needed.repository,
+                grants: needed.grants,
+            };
+            record(&self.db, &open.inputs, row, decision, &shown).unwrap();
+        }
+
+        fn claim(&self) -> Result<LocalClaim, ClaimRefused> {
+            LocalClaim::read(&self.workspace(), &self.paths, &self.db)
         }
 
         fn resolved(&self) -> crate::config::Resolved {
@@ -1057,12 +1408,38 @@ mod tests {
         }
     }
 
+    /// What was read counts while the user's answer is what it was: a reset or a no ends it, and the same yes again doesn't.
+    #[test]
+    fn a_decision_stands_while_its_answer_does() {
+        let p = Place::new();
+        p.write(p.app.join(".piton/config.toml"), READ);
+        p.commit(&p.app);
+        p.answer(Decision::Trusted);
+        let key = |db: &State, trust: &WorkspaceTrust| db.trust(super::key(&trust.repository.inputs).unwrap()).unwrap();
+        let answers = std::sync::Arc::new(OneAnswer::default());
+        let trust = p.trust().asked_of(Answers(answers.clone()));
+        let now = || answers.set(key(&p.db, &trust));
+        now();
+        assert!(trust.stands().unwrap());
+        assert!(!p.trust().stands().unwrap(), "nobody to ask: it can't be told");
+        p.db.reset_trust(p.row(&trust.repository.inputs)).unwrap();
+        now();
+        assert!(!trust.stands().unwrap());
+        p.answer(Decision::Declined);
+        now();
+        assert!(!trust.stands().unwrap());
+        p.db.reset_trust(p.row(&trust.repository.inputs)).unwrap();
+        p.answer(Decision::Trusted);
+        now();
+        assert!(trust.stands().unwrap());
+    }
+
     #[test]
     fn a_folder_above_in_no_repository_is_the_users() {
         let p = Place::new();
         p.write(p.work.join(".piton/config.toml"), &format!("{HOST}{READ}"));
         p.write(p.work.join(".piton/mcp.json"), SERVER);
-        assert!(p.trust().needed().is_none());
+        assert!(p.asked().is_none());
         assert_eq!(p.applies(), (true, true, true));
     }
 
@@ -1078,7 +1455,7 @@ mod tests {
         p.git(&p.work, &["init", "-q"]);
         p.write(p.app.join(".piton/config.toml"), "[sandbox]\npresets = [\"rust\"]\n");
 
-        let needed = p.trust().needed().unwrap();
+        let needed = p.asked().unwrap();
         assert_eq!((needed.about, &needed.source), (TrustSubject::Folder, &p.work));
         let shown: Vec<String> = needed.grants.iter().map(ToString::to_string).collect();
         assert_eq!(
@@ -1100,16 +1477,17 @@ mod tests {
 
         p.answer(Decision::Declined);
         assert_eq!((p.applies(), skills(&p)), ((false, false, false), false), "declined");
-        let needed = p.trust().needed().unwrap();
+        let needed = p.asked().unwrap();
         assert_eq!(
             (needed.about, &needed.source),
             (TrustSubject::Repository, &p.app),
             "then the project"
         );
         p.answer(Decision::Declined);
-        assert!(p.trust().needed().is_none());
+        assert!(p.asked().is_none());
 
-        p.db.reset_trust(TrustKey::Folder(&p.work)).unwrap();
+        let row = p.row(&p.trust().folders[0].inputs);
+        p.db.reset_trust(row).unwrap();
         p.answer(Decision::Trusted);
         assert_eq!(
             (p.applies(), skills(&p)),
@@ -1130,7 +1508,7 @@ mod tests {
         );
         p.git(&p.work, &["init", "-q"]);
         let trust = p.trust();
-        assert!(trust.needed().is_none());
+        assert!(trust.open().is_none());
         let launch = crate::config::resolve_launch(&p.workspace(), &p.paths, &trust.filter()).unwrap();
         assert!(!launch.mcp_hosts.files.contains(&file));
         p.write(file, SERVER);
@@ -1150,7 +1528,7 @@ mod tests {
         p.git(&p.work, &["init", "-q"]);
         p.answer(Decision::Trusted);
         p.write(p.work.join(".piton/config.toml"), &format!("{HOST}{READ}"));
-        let needed = p.trust().needed().unwrap();
+        let needed = p.asked().unwrap();
         assert_eq!(needed.added, [GrantEntry::host_runtime()].into());
         assert_eq!(p.applies(), (true, false, false), "what was shown applies meanwhile");
         p.answer(Decision::Trusted);
@@ -1172,7 +1550,7 @@ mod tests {
             p.work.join(".piton/config.toml"),
             &format!("{READ}[trust]\nreconfirm = \"never\"\n"),
         );
-        assert_eq!(p.trust().needed().unwrap().added.len(), 1);
+        assert_eq!(p.asked().unwrap().added.len(), 1);
     }
 
     #[test]
@@ -1180,7 +1558,7 @@ mod tests {
         let p = Place::new();
         p.write(p.app.join(LOCAL), &format!("{HOST}{READ}"));
         p.write(p.app.join(".piton/mcp.local.json"), SERVER);
-        assert!(p.trust().needed().is_none());
+        assert!(p.asked().is_none());
         assert_eq!(p.applies(), (true, true, true));
     }
 
@@ -1190,7 +1568,7 @@ mod tests {
         p.write(p.app.join(LOCAL), READ);
         p.write(p.app.join(".piton/mcp.local.json"), SERVER);
         p.commit(&p.app);
-        let needed = p.trust().needed().unwrap();
+        let needed = p.asked().unwrap();
         assert_eq!(needed.about, TrustSubject::Repository);
         assert!(needed.grants.contains(&GrantEntry::local_file("config.local.toml")));
         assert!(needed.grants.contains(&GrantEntry::local_file("mcp.local.json")));
@@ -1216,22 +1594,18 @@ mod tests {
             }
             p.write(p.app.join(LOCAL), &format!("{HOST}{READ}"));
             p.commit(&p.app);
-            assert!(
-                p.trust().needed().is_some(),
-                "{earlier:?}: asked, whatever the answer was"
-            );
+            assert!(p.asked().is_some(), "{earlier:?}: asked, whatever the answer was");
             assert_eq!(p.applies(), (false, false, false), "{earlier:?}");
             p.git(&p.app, &["rm", "-q", "--cached", LOCAL]);
             p.git(&p.app, &["commit", "-qm", "y"]);
             assert_eq!(p.applies(), (false, false, false), "{earlier:?}: Git let go of it");
             p.answer(Decision::Declined);
             assert_eq!(p.applies(), (false, false, false), "{earlier:?}: declined");
-            // Forgetting both finds it in the history; only the user can say it's theirs.
-            let file = p.app.join(LOCAL);
-            p.db.reset_trust(TrustKey::CameWithGit(&file)).unwrap();
-            p.db.reset_trust(TrustKey::Repository(&p.app)).unwrap();
-            assert_eq!(p.applies(), (false, false, false), "{earlier:?}: its history");
-            p.db.set_trust(TrustKey::CameWithGit(&file), &claim()).unwrap();
+            // Forgetting the answer changes nothing; only the user can say it's theirs.
+            p.db.reset_trust(p.row(&p.trust().repository.inputs)).unwrap();
+            assert_eq!(p.applies(), (false, false, false), "{earlier:?}: forgotten");
+            let claim = p.claim().unwrap();
+            p.db.claim_local_files(&claim.files, &claim.source).unwrap();
             assert_eq!(p.applies(), (true, true, false), "{earlier:?}: claimed");
             p.commit(&p.app);
             assert_eq!(p.applies(), (false, false, false), "{earlier:?}: in Git again");
@@ -1287,7 +1661,7 @@ mod tests {
         };
         let nothing = Exchange::NARROWEST;
         let trusted = |p: &Place| {
-            if p.trust().needed().is_some() {
+            if p.trust().open().is_some() {
                 p.answer(Decision::Trusted);
             }
         };
@@ -1323,10 +1697,39 @@ mod tests {
         p.git(&p.app, &["rm", "-q", "--cached", LOCAL]);
         p.git(&p.app, &["commit", "-qm", "y"]);
         assert_eq!(sync(&p), (nothing, came.clone()), "its history");
-        p.db.set_trust(TrustKey::CameWithGit(&local), &claim()).unwrap();
+        let claim = |p: &Place| {
+            let claim = p.claim().unwrap();
+            p.db.claim_local_files(&claim.files, &claim.source).unwrap();
+        };
+        claim(&p);
         assert_eq!(sync(&p), (theirs, vec![]), "claimed");
         p.commit(&p.app);
         assert_eq!(sync(&p), (nothing, came), "in Git again");
+
+        // What the user said is theirs is so in that repository alone: seen in Git before, or claimed without that.
+        for seen in [true, false] {
+            let p = Place::new();
+            let local = p.app.join(LOCAL);
+            p.write(local.clone(), SYNC);
+            if seen {
+                p.commit(&p.app);
+                trusted(&p);
+                p.git(&p.app, &["rm", "-q", "--cached", LOCAL]);
+                p.git(&p.app, &["commit", "-qm", "y"]);
+            }
+            claim(&p);
+            assert_eq!(sync(&p), (theirs, vec![]), "seen {seen}: claimed");
+            let away = p.work.join("away");
+            std::fs::rename(&p.app, &away).unwrap();
+            p.write(local.clone(), SYNC);
+            p.git(&p.app, &["init", "-q"]);
+            p.git(&p.app, &["commit", "-qm", "theirs", "--allow-empty"]);
+            let came = vec![(local.clone(), NotYours::CameWithRepository)];
+            assert_eq!(sync(&p), (nothing, came), "seen {seen}: another repository");
+            std::fs::remove_dir_all(&p.app).unwrap();
+            std::fs::rename(&away, &p.app).unwrap();
+            assert_eq!(sync(&p), (theirs, vec![]), "seen {seen}: the first one is back");
+        }
 
         // A link, wherever it leads, and a folder above the project: the user's own, until it's in a repository.
         let p = Place::new();
@@ -1367,25 +1770,18 @@ mod tests {
         let file = p.app.join(LOCAL);
         p.write(file.clone(), READ);
         p.commit(&p.app);
-        let read = || LocalClaim::read(&p.workspace(), &p.paths, &|key| p.db.trust(key));
+        let read = || p.claim();
         assert!(matches!(read(), Err(ClaimRefused::InGit(refused)) if refused == file));
         p.git(&p.app, &["rm", "-q", "--cached", LOCAL]);
         p.git(&p.app, &["commit", "-qm", "y"]);
-        p.db.set_trust(TrustKey::CameWithGit(&file), &sighting()).unwrap();
+        p.db.saw_local_file(&file).unwrap();
         let claimed = read().unwrap();
         assert_eq!(claimed.trust.filter().local(&file), Owner::User);
         assert_eq!(
-            claimed
-                .records
-                .iter()
-                .map(|(_, record)| known(record.as_ref()))
-                .collect::<Vec<_>>(),
-            [Known::Claimed, Known::Nothing]
+            claimed.files.iter().map(|(_, known)| *known).collect::<Vec<_>>(),
+            [true, false]
         );
-        assert_eq!(
-            known(p.db.trust(TrustKey::CameWithGit(&file)).unwrap().as_ref()),
-            Known::CameWithGit
-        );
+        assert_eq!(p.db.local_file(&file, &claimed.source).unwrap(), Known::CameWithGit);
         // The last thing read fails: refused, with nothing to undo.
         p.write(p.app.join(".piton/config.toml"), "[broken\n");
         assert!(matches!(read(), Err(ClaimRefused::Read(_))));
@@ -1397,7 +1793,7 @@ mod tests {
         let p = Place::new();
         p.write(p.app.join(".piton/config.toml"), "[broken\n");
         p.write(p.app.join(".piton/mcp.local.json"), SERVER);
-        assert!(WorkspaceTrust::read(&p.workspace(), &p.paths, &|key| p.db.trust(key)).is_err());
+        assert!(WorkspaceTrust::read(&p.workspace(), &p.paths, &p.db).is_err());
         let db = p.paths.home.join("state/piton.db");
         let server = || {
             let kept = current_filter(&crate::agent::facts::View::NoSession, &db, &p.workspace(), &p.paths);
@@ -1430,17 +1826,13 @@ mod tests {
         assert_eq!(origin(), LocalOrigin::User);
         p.commit(&p.app);
         assert_eq!(origin(), LocalOrigin::Repository);
-        p.trust();
         p.git(&p.app, &["rm", "-q", "--cached", LOCAL]);
         p.git(&p.app, &["commit", "-qm", "y"]);
-        assert_eq!(origin(), LocalOrigin::Repository, "seen before");
+        assert_eq!(origin(), LocalOrigin::Repository, "its history");
         std::fs::remove_file(p.app.join(LOCAL)).unwrap();
-        p.db.reset_trust(TrustKey::CameWithGit(&p.app.join(LOCAL))).unwrap();
-        assert_eq!(
-            origin(),
-            LocalOrigin::Repository,
-            "its history, before it's written again"
-        );
+        assert_eq!(origin(), LocalOrigin::Repository, "before it's written again");
+        p.db.saw_local_file(&p.app.join(LOCAL)).unwrap();
+        assert_eq!(origin(), LocalOrigin::Repository, "seen before");
     }
 
     #[test]
@@ -1462,16 +1854,77 @@ mod tests {
     fn a_state_that_cannot_be_read_is_an_error() {
         let p = Place::new();
         p.write(p.app.join(LOCAL), READ);
-        let broken = |_: TrustKey<'_>| {
-            Err(StateError::Encoding {
-                path: PathBuf::new(),
-                reason: "x".into(),
-            })
-        };
+        struct Broken;
+        impl Recorded for Broken {
+            fn answer(&self, _: TrustKey<'_>) -> Result<TrustAnswer, StateError> {
+                Err(StateError::Encoding {
+                    path: PathBuf::new(),
+                    reason: "x".into(),
+                })
+            }
+
+            fn local_file(&self, _: &Path, _: &Repository) -> Result<Known, StateError> {
+                Ok(Known::Nothing)
+            }
+        }
         assert!(matches!(
-            WorkspaceTrust::read(&p.workspace(), &p.paths, &broken),
+            WorkspaceTrust::read(&p.workspace(), &p.paths, &Broken),
             Err(ReadError::State(_))
         ));
+    }
+
+    #[test]
+    fn an_answer_holds_only_for_the_repository_it_was_given_for() {
+        let p = Place::new();
+        p.write(p.work.join(".piton/config.toml"), READ);
+        p.git(&p.work, &["init", "-q"]);
+        p.answer(Decision::Trusted);
+        assert_eq!(p.applies(), (true, false, false));
+        let git = p.work.join(".git");
+        std::fs::rename(&git, p.work.join("first")).unwrap();
+        for name in ["one", "two"] {
+            std::fs::write(&git, format!("gitdir: {name}\n")).unwrap();
+            let trust = p.trust();
+            assert!(trust.open().is_none(), "nothing an answer could be kept for");
+            assert!(matches!(
+                trust.folders[0].state,
+                TrustState::NotCovered {
+                    why: NotCovered::UnclearSettings { .. },
+                    ..
+                }
+            ));
+            assert_eq!(p.applies(), (false, false, false), "its restrictions stay");
+        }
+        std::fs::remove_file(&git).unwrap();
+        p.git(&p.work, &["init", "-q"]);
+        let needed = p.asked().unwrap();
+        assert_eq!(
+            (needed.about, needed.asked),
+            (TrustSubject::Folder, Asked::AnotherRepository)
+        );
+        std::fs::remove_dir_all(&git).unwrap();
+        std::fs::rename(p.work.join("first"), &git).unwrap();
+        assert_eq!(p.applies(), (true, false, false), "the first one is back");
+    }
+
+    #[test]
+    fn a_folder_with_only_skills_is_read_without_a_project() {
+        let p = Place::new();
+        let folder = p.paths.home.join("skills");
+        std::fs::create_dir_all(folder.join(".agents/skills")).unwrap();
+        let read = || WorkspaceTrust::folder(&folder, &p.paths, &p.db).unwrap();
+        assert!(read().is_none(), "in no repository");
+        p.git(&folder, &["init", "-q"]);
+        let decided = read().unwrap();
+        let row = p.row(&decided.inputs);
+        let needed = decided.needed(row).unwrap();
+        assert_eq!(needed.resources.pi, [".agents/skills"]);
+        let shown = Shown {
+            repository: needed.repository,
+            grants: needed.grants,
+        };
+        record(&p.db, &decided.inputs, row, Decision::Trusted, &shown).unwrap();
+        assert!(matches!(read().unwrap().state, TrustState::Trusted { .. }));
     }
 
     /// Only files the user writes name hosts the network gate trusts: never one in `.agents`, in a checkout or a worker.
@@ -1518,8 +1971,9 @@ mod tests {
             contents: crate::launch::fnox_files::Contents::for_tests(contents),
             lines: lines.iter().map(|line| GrantEntry::fnox((*line).into())).collect(),
         };
-        let recorded = |key: TrustKey<'_>| p.db.trust(key);
-        p.trust().with_fnox(&p.workspace(), question, &recorded).unwrap()
+        p.trust()
+            .with_fnox(&p.workspace(), question, Vec::new(), &p.db)
+            .unwrap()
     }
 
     /// The answer is for the contents asked about, whatever `[trust] reconfirm` says and whatever was said about the
@@ -1533,27 +1987,32 @@ mod tests {
             contents: contents.into(),
         };
         let asked = about_fnox(&p, "one", &["A goes to b"]);
-        let needed = asked.needed().unwrap();
+        let row = |trust: &WorkspaceTrust| p.row(&trust.fnox.as_ref().unwrap().inputs);
+        let needed = asked.open().unwrap().needed(row(&asked)).unwrap();
         assert_eq!((needed.about, &needed.source), (TrustSubject::Fnox, &p.app));
         assert_eq!(asked.filter().fnox, Approval::Own);
         let answer = |trust: &WorkspaceTrust, decision| {
             let inputs = &trust.fnox.as_ref().unwrap().inputs;
-            record(&p.db, inputs, decision, &inputs.grants).unwrap();
+            let shown = Shown {
+                repository: row(trust).number(),
+                grants: inputs.grants.clone(),
+            };
+            record(&p.db, inputs, row(trust), decision, &shown).unwrap();
         };
         answer(&asked, Decision::Trusted);
         let trusted = about_fnox(&p, "one", &["A goes to b"]);
-        assert!(trusted.needed().is_none());
+        assert!(trusted.open().is_none());
         let kept = trusted.filter();
         assert_eq!(kept.fnox, approved("one"));
         let round = serde_json::from_str::<KeptGrants>(&serde_json::to_string(&kept).unwrap()).unwrap();
         assert_eq!(round, kept, "as a session gets it");
 
         let changed = about_fnox(&p, "two", &["A goes to b"]);
-        assert!(changed.needed().is_some());
+        assert!(changed.open().is_some());
         assert_eq!(changed.filter().fnox, Approval::Own);
         answer(&changed, Decision::Declined);
         let declined = about_fnox(&p, "two", &["A goes to b"]);
-        assert!(declined.needed().is_none());
+        assert!(declined.open().is_none());
         assert_eq!(declined.filter().fnox, Approval::Own);
         assert_eq!(
             about_fnox(&p, "one", &["A goes to b"]).filter().fnox,
@@ -1564,16 +2023,67 @@ mod tests {
         // The user's own rules changed what the same files do.
         for contents in ["one", "two"] {
             let trust = about_fnox(&p, contents, &["A goes to b", "C goes to b"]);
-            assert!(trust.needed().is_some(), "{contents}");
+            assert!(trust.open().is_some(), "{contents}");
             assert_eq!(trust.filter().fnox, Approval::Own);
         }
         assert_eq!(KeptGrants::none().fnox, Approval::Own);
     }
 
+    /// The same files in another repository at the path, or in a worker Piton didn't make, have no yes.
     #[test]
-    fn timestamps_are_rfc3339() {
-        let t = now();
-        assert_eq!(t.len(), 20, "{t}");
-        assert!(t.ends_with('Z') && t.as_bytes()[10] == b'T', "{t}");
+    fn a_yes_to_fnox_files_is_for_the_repository_they_were_shown_in() {
+        let p = Place::new();
+        let lines = ["A goes to b"];
+        let asked = about_fnox(&p, "one", &lines);
+        let row = p.row(&asked.fnox.as_ref().unwrap().inputs);
+        let inputs = &asked.fnox.as_ref().unwrap().inputs;
+        let shown = Shown {
+            repository: row.number(),
+            grants: inputs.grants.clone(),
+        };
+        record(&p.db, inputs, row, Decision::Trusted, &shown).unwrap();
+        assert!(about_fnox(&p, "one", &lines).open().is_none());
+        let away = p.work.join("away");
+        std::fs::rename(&p.app, &away).unwrap();
+        std::fs::create_dir_all(&p.app).unwrap();
+        p.git(&p.app, &["init", "-q"]);
+        let other = about_fnox(&p, "one", &lines);
+        assert_eq!(other.filter().fnox, Approval::Own);
+        let open = other.open().unwrap();
+        let needed = open.needed(p.row(&open.inputs)).unwrap();
+        assert_eq!(
+            (needed.about, needed.asked),
+            (TrustSubject::Fnox, Asked::AnotherRepository)
+        );
+        assert_ne!(needed.repository, row.number());
+        std::fs::remove_dir_all(&p.app).unwrap();
+        std::fs::rename(&away, &p.app).unwrap();
+        assert!(about_fnox(&p, "one", &lines).open().is_none(), "the first one is back");
+
+        let clone = p.work.join("app.workers/fix");
+        std::fs::create_dir_all(&clone).unwrap();
+        p.git(&clone, &["init", "-q"]);
+        let worker = Workspace {
+            path: clone.clone(),
+            checkout: clone,
+            relation: crate::project::Relation::Worker {
+                source: p.app.clone(),
+                name: "fix".into(),
+            },
+        };
+        let question = Question {
+            contents: crate::launch::fnox_files::Contents::for_tests("one"),
+            lines: [GrantEntry::fnox(lines[0].into())].into(),
+        };
+        let trust = WorkspaceTrust::read(&worker, &p.paths, &p.db).unwrap();
+        let trust = trust.with_fnox(&worker, question, Vec::new(), &p.db).unwrap();
+        assert!(matches!(
+            trust.fnox.as_ref().unwrap().state,
+            TrustState::NotCovered {
+                why: NotCovered::UnknownClone,
+                ..
+            }
+        ));
+        assert_eq!((trust.open().is_none(), trust.filter().fnox), (true, Approval::Own));
     }
 }

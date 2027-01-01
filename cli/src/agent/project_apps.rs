@@ -251,7 +251,15 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: ProjectAppOp) -> R
             if let Some(asks) = plan.asks {
                 match ask(&daemon, session, plan.clone(), asks).await? {
                     ProjectAppAnswer::Once => {}
-                    ProjectAppAnswer::Always => daemon.always_allow_project_app_host(&plan.spec),
+                    ProjectAppAnswer::Always => {
+                        let spec = plan.spec.clone();
+                        blocking(&daemon, move |daemon| {
+                            daemon.confirm_project_app(&spec)?;
+                            daemon.always_allow_project_app_host(&spec);
+                            Ok(())
+                        })
+                        .await?;
+                    }
                     ProjectAppAnswer::Deny(reason) => {
                         return Err(not_done(denied(
                             "the user denied it; don't start it again unless they ask",

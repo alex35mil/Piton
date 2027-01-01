@@ -24,11 +24,23 @@ public struct TrustNeeded: Sendable, Hashable, Decodable {
     public let about: Subject
     /// The source checkout the decision is kept for (workers share it), the folder, or the workspace fnox's files are for.
     public let source: String
+    /// The number of the repository it's about, or of the ones the folder's settings come from: what the answer names.
+    public let repository: UInt64
+    /// Why it's asked.
+    public let asked: Asked
     /// Every granting entry of its settings, one line each.
     public let grants: [String]
     /// The grants the user hasn't trusted yet (all of them when never asked).
     public let added: [String]
     public let resources: Resources
+
+    public enum Asked: String, Sendable, Hashable, Decodable {
+        case firstTime = "first_time"
+        /// The grants gained some the user didn't trust.
+        case newGrants = "new_grants"
+        /// The user answered for another repository that was there.
+        case anotherRepository = "another_repository"
+    }
 
     public struct Resources: Sendable, Hashable, Decodable {
         /// pi's project files present in the checkout (`.pi/extensions`, …).
@@ -58,11 +70,28 @@ public struct TrustNeeded: Sendable, Hashable, Decodable {
         added.count < grants.count && added.contains(grant)
     }
 
+    /// What to say where the question can't be asked: nothing was sent, and the command that answers it.
+    public var refusal: String {
+        let (what, option) =
+            switch about {
+            case .repository: ("\(source) needs", "")
+            case .folder: ("The settings of \(source) need", "--folder ")
+            case .fnox: ("The fnox files for \(source) need", "--fnox ")
+            }
+        let path = "'" + source.replacing("'", with: #"'\''"#) + "'"
+        return "\(what) your trust first, so your message wasn't sent. On the Mac that runs Piton, see what it's about "
+            + "with `piton trust status \(option)\(path)` and answer with `piton trust allow \(option)\(path)`. Then "
+            + "send it again."
+    }
+
     public init(
-        about: Subject, source: String, grants: [String], added: [String], resources: Resources
+        about: Subject, source: String, repository: UInt64, asked: Asked, grants: [String], added: [String],
+        resources: Resources
     ) {
         self.about = about
         self.source = source
+        self.repository = repository
+        self.asked = asked
         self.grants = grants
         self.added = added
         self.resources = resources

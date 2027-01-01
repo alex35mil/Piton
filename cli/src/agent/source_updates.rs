@@ -136,8 +136,8 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
     let Some(handle) = daemon.session(session) else {
         return SourceUpdateResponse::Ended;
     };
-    let source = match daemon.session_place(session) {
-        Some(Ok(place)) => place.source().to_path_buf(),
+    let place = match daemon.session_place(session) {
+        Some(Ok(place)) => place,
         Some(Err(refusal)) => return not_updated(refusal.to_string()),
         None => return SourceUpdateResponse::Ended,
     };
@@ -145,8 +145,8 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
     loop {
         // Its own task: the update finishes even when the workflow's connection closes.
         let update = {
-            let (daemon, source, branch, approval) = (daemon.clone(), source.clone(), branch.clone(), approval.clone());
-            tokio::spawn(async move { daemon.update_source_branch(&source, &branch, approval).await })
+            let (daemon, place, branch, approval) = (daemon.clone(), place.clone(), branch.clone(), approval.clone());
+            tokio::spawn(async move { daemon.update_source_branch(&place, &branch, approval).await })
         };
         let blocked = match update.await {
             Ok(Ok(outcome)) => return SourceUpdateResponse::SourceUpdate { outcome },

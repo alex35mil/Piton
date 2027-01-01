@@ -153,7 +153,7 @@ public struct SessionListContent: Sendable, Hashable {
                         }
                     }
             }
-            let threads = project.chat == nil ? [] : project.threads.filter(\.showsUnderChat)
+            let threads = project.threads.filter(\.showsUnderChat)
             return (project.chat.map { [chat($0, [])] } ?? []) + threads.map { session($0, []) }
                 + project.drafts.map {
                     SessionListFacts($0, project: project.project, now: now, calendar: calendar)

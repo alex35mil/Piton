@@ -23,7 +23,7 @@ const until = async (check, what) => {
 const entry = async (c, key) => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
 const trust = async (ctx, cwd) => {
     const status = await cli(ctx, ["trust", "status", "--json"], cwd);
-    await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants)], cwd);
+    await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants), "--repository", String(status.json.repository)], cwd);
 };
 const create = async (ctx, name, item, cwd) => {
     const made = await cli(ctx, ["worker", "create", name, ...(item ? ["--item-id", item] : []), "--json"], cwd);
@@ -111,7 +111,7 @@ await runCases({
         const asked = await status(worker.path);
         assert.deepEqual([asked.source, asked.trust.state], [path, "needed"]);
         const c = viewClient(socket(ctx));
-        const answer = { workspace: worker.path, about: "repository", source: path, decision: "trusted", grants: asked.trust.grants };
+        const answer = { workspace: worker.path, about: "repository", source: path, decision: "trusted", repository: asked.repository, grants: asked.trust.grants };
         const config = join(path, ".git/config");
         const text = readFileSync(config, "utf8");
         writeFileSync(config, "[broken\n");
@@ -239,7 +239,7 @@ await runCases({
         rmSync(team);
         symlinkSync(join(ctx.dir, "disk"), team);
         const moved = join(ctx.dir, "disk/app");
-        // Trust is a path's until #1106: the new place is asked about, as before.
+        // Trust never moves by itself: the new place is asked about.
         await c.req("session.resume", { session: keys[0] });
         await until(async () => (await entry(c, keys[0])).state === "failed", "it isn't asked about");
         assert.equal((await entry(c, keys[0])).error.needed.source, moved);
@@ -305,7 +305,7 @@ await runCases({
         const config = join(ctx.source, ".git/config");
         const before = readFileSync(config);
         writeFileSync(config, "[[broken");
-        for (const args of [["status"], ["allow", "--grants", "[]"]]) {
+        for (const args of [["status"], ["allow", "--grants", "[]", "--repository", "1"]]) {
             const asked = await cli(ctx, ["trust", ...args, "--json"], worker.path);
             assert.notEqual(asked.code, 0, asked.out);
         }

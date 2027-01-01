@@ -285,7 +285,7 @@ fn read_branch(runner: &dyn GitRunner, depot: &Depot, checkout: &Path, branch: &
         return Ok(None);
     };
     let target = Sha::try_from(target.to_string()).map_err(other)?;
-    if let Err(reason) = depot.seed(checkout, &sends) {
+    if let Err(reason) = depot.seed(runner, checkout, &sends) {
         crate::log!(
             "{}: its history can't be reused, so all of it is fetched: {reason}",
             checkout.display()
@@ -426,6 +426,10 @@ mod tests {
 
         fn remote(&self, _: Command, _: Duration) -> Result<String, CommandFailure> {
             self.0.lock().unwrap().remove(0)
+        }
+
+        fn stands(&self) -> Result<(), String> {
+            Ok(())
         }
     }
 
@@ -599,6 +603,10 @@ mod tests {
             let mut command: tokio::process::Command = command.into();
             command.env("GIT_SSH_COMMAND", &self.ssh).env("GIT_SSH_VARIANT", "ssh");
             crate::launch::git::run_remote(&mut command, self.silence)
+        }
+
+        fn stands(&self) -> Result<(), String> {
+            Ok(())
         }
     }
 

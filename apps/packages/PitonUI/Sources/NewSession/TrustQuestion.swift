@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 extension TrustNeeded: Identifiable {
-    public var id: String { about.rawValue + source + grants.joined(separator: "\n") }
+    public var id: String { "\(about.rawValue) \(repository)\n" + grants.joined(separator: "\n") }
 }
 
 /// Asks whether to trust a repository, a folder's settings above it, or the fnox files in one, before the first session there, as a dialog over
@@ -16,7 +16,7 @@ struct TrustQuestion: View {
     var body: some View {
         PitonDialog(
             title: title,
-            message: message,
+            message: why + message,
             actions: [
                 DialogAction(title: "Don't Trust", role: .danger) { answer(.declined) },
                 DialogAction(title: "Trust", primary: true) { answer(.trusted) },
@@ -31,6 +31,19 @@ struct TrustQuestion: View {
         case .repository: "Trust \(name)?"
         case .folder: "Trust Settings in \(name)?"
         case .fnox: "Trust fnox Files for \(name)?"
+        }
+    }
+
+    /// What the user should know first: a place they answered for before asks again.
+    private var why: String {
+        switch (needed.asked, needed.about) {
+        case (.firstTime, _), (.newGrants, _): ""
+        case (.anotherRepository, .repository):
+            "This isn't the repository you answered for before: another one is in its folder now. "
+        case (.anotherRepository, .folder):
+            "These settings come from another repository than the one you answered for before. "
+        case (.anotherRepository, .fnox):
+            "This isn't the repository you answered for before, though the files say the same. "
         }
     }
 

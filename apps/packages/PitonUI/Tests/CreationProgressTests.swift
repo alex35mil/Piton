@@ -7,7 +7,7 @@ import Testing
 /// A project that needs trust is a question, never the daemon's terminal commands; any other failure is its message.
 @Test func aProjectThatNeedsTrustAsksInsteadOfFailing() {
     let needed = TrustNeeded(
-        about: .repository, source: "/Users/me/Projects/app", grants: [], added: [],
+        about: .repository, source: "/Users/me/Projects/app", repository: 1, asked: .firstTime, grants: [], added: [],
         resources: .init(pi: [], mcpServers: ["chat"]))
     let trust = FailedRunCard(.trustNeeded(needed), message: "answer with `piton trust allow`")
     #expect(trust == .trustQuestion(project: "app"))

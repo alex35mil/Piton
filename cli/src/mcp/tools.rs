@@ -292,6 +292,10 @@ fn trust(paths: &Paths, workspace: &crate::project::Workspace, resolved: &crate:
         crate::trust::TrustState::NothingToTrust => "nothing_to_trust",
         crate::trust::TrustState::Trusted { .. } => "trusted",
         crate::trust::TrustState::Declined { .. } => "declined",
+        crate::trust::TrustState::NotCovered { why, .. } => match why {
+            crate::trust::NotCovered::UnknownClone => "unknown_clone",
+            crate::trust::NotCovered::UnclearSettings { .. } => "unclear_settings",
+        },
         crate::trust::TrustState::Needed { .. } => "not_decided",
     };
     let (repository, folders) = match crate::trust::read_state(&crate::trust::state_db(paths), workspace, paths) {

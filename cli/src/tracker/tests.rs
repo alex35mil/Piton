@@ -61,7 +61,7 @@ fn github_node(
 }
 
 /// A user who was never asked.
-fn undecided(_: &CheckoutPlace, _: &Subject) -> Result<Standing, crate::state::StateError> {
+fn undecided(_: &CheckoutPlace, _: &Subject) -> Result<Standing, TrackerError> {
     Ok(Standing::Undecided)
 }
 
@@ -649,8 +649,8 @@ async fn workspaces_without_a_tracker_read_nothing() {
         &crate::launch::Env::new(),
     );
     let base_env = crate::launch::Env::new();
-    let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
-    let workers = |_: &std::path::Path| Vec::new();
+    let trust = |_: &crate::project::place::CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
+    let workers = |_: &CheckoutPlace| Vec::new();
     let context = Context {
         config: &config,
         integrations: &integrations,
@@ -805,8 +805,8 @@ async fn real_tracker() {
         .await
         .expect("the login shell's environment");
     let integrations = crate::integrations::Integrations::resolve(&config, &base_env);
-    let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
-    let workers = |_: &std::path::Path| Vec::new();
+    let trust = |_: &crate::project::place::CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
+    let workers = |_: &CheckoutPlace| Vec::new();
     let context = Context {
         config: &config,
         integrations: &integrations,
@@ -2303,7 +2303,7 @@ async fn two_servers_stay_apart() {
 /// An agreed server's token, and what comes before a yes, never ask what a launch in the workspace follows: fnox runs there to
 /// tell, and a yes to its files is for its sessions.
 fn never_asked(
-    _: &crate::project::Workspace,
+    _: &CheckoutPlace,
     _: crate::trust::WorkspaceTrust,
 ) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> {
     panic!("asked what a launch follows")
@@ -2311,7 +2311,7 @@ fn never_asked(
 
 /// Nothing of fnox's to ask about.
 fn as_read(
-    _: &crate::project::Workspace,
+    _: &CheckoutPlace,
     files: crate::trust::WorkspaceTrust,
 ) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> {
     Ok(files)
@@ -2380,8 +2380,8 @@ impl Place {
     }
 
     async fn list(&self, standing: Standing) -> (Result<Listing, TrackerError>, Timings) {
-        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
-        let workers = |_: &std::path::Path| Vec::new();
+        let trust = |_: &CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let workers = |_: &CheckoutPlace| Vec::new();
         let standing = move |_: &CheckoutPlace, _: &Subject| Ok(standing);
         let context = self.context(&trust, &workers, &standing);
         list(&context, &at(&self.repo), List::Recent).await
@@ -2390,12 +2390,10 @@ impl Place {
     fn context<'a>(
         &'a self,
         trust: &'a (
-                dyn Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
-                    + Send
-                    + Sync
+                dyn Fn(&CheckoutPlace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> + Send + Sync
             ),
-        workers: &'a (dyn Fn(&std::path::Path) -> Vec<crate::relations::WorkerRow> + Send + Sync),
-        standing: &'a (dyn Fn(&CheckoutPlace, &Subject) -> Result<Standing, crate::state::StateError> + Send + Sync),
+        workers: &'a (dyn Fn(&CheckoutPlace) -> Vec<crate::relations::WorkerRow> + Send + Sync),
+        standing: &'a (dyn Fn(&CheckoutPlace, &Subject) -> Result<Standing, TrackerError> + Send + Sync),
     ) -> Context<'a> {
         Context {
             config: &self.config,
@@ -2468,11 +2466,11 @@ esac
     }
 
     async fn secret(&self, access: &Access) -> Result<credential::Secret, CredentialError> {
-        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
-        let workers = |_: &std::path::Path| Vec::new();
+        let trust = |_: &CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let workers = |_: &CheckoutPlace| Vec::new();
         let context = self.context(&trust, &workers, &undecided);
         let lookups = credential::Lookups::of(crate::trust::WorkspaceTrust::nothing());
-        credential::resolve(&context, &at(&self.repo).workspace(), &lookups, access).await
+        credential::resolve(&context, &at(&self.repo), &lookups, access).await
     }
 }
 
@@ -2555,8 +2553,8 @@ async fn the_forge_needs_neither_tracker_nor_workflows() {
     let read = async |parts: &[&str]| {
         let place = Place::new(None);
         place.write(".piton/config.toml", &parts.concat());
-        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
-        let workers = |_: &std::path::Path| Vec::new();
+        let trust = |_: &CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let workers = |_: &CheckoutPlace| Vec::new();
         let context = place.context(&trust, &workers, &undecided);
         let place = at(&place.repo);
         match target(&context, &place, &mut Timings::default()).await.unwrap() {
@@ -2631,7 +2629,25 @@ esac"#,
 /// A yes to a repository's fnox files is for its sessions: they get its secret, and an agreed server still the user's own.
 #[tokio::test]
 async fn a_yes_to_a_repositorys_fnox_files_is_not_for_an_agreed_server() {
-    use crate::state::{Decision, TrustKey, TrustRecord};
+    use crate::{
+        config::Known,
+        project::repository::Repository,
+        state::{Decision, StateError, TrustAnswer, TrustKey, TrustRecord},
+        trust::{Answers, Recorded, WorkspaceTrust},
+    };
+    /// The answer about fnox's files, and none to anything else.
+    struct AboutFnox(TrustAnswer);
+    impl Recorded for AboutFnox {
+        fn answer(&self, key: TrustKey<'_>) -> Result<TrustAnswer, StateError> {
+            Ok(match key {
+                TrustKey::Fnox { .. } => self.0.clone(),
+                TrustKey::Repository { .. } | TrustKey::Folder { .. } => TrustAnswer::Never,
+            })
+        }
+        fn local_file(&self, _: &std::path::Path, _: &Repository) -> Result<Known, StateError> {
+            Ok(Known::Nothing)
+        }
+    }
     let place = Place::new(Some(
         r#"[ -e fnox.toml ] && name=$(cat fnox.toml) || name=none
 case "$*" in
@@ -2647,32 +2663,31 @@ esac"#,
     ));
     std::fs::write(place.root.join("fnox.toml"), "MINE").unwrap();
     place.write("fnox.toml", "PROJECTS");
-    let workspace = at(&place.repo).workspace();
+    let checkout = at(&place.repo);
     // What a launch follows, as the daemon tells it, with the user's `answer` about the fnox files.
-    let launch = |answer: Option<TrustRecord>| {
-        let recorded = move |key: TrustKey<'_>| {
-            Ok(match key {
-                TrustKey::Fnox { .. } => answer.clone(),
-                TrustKey::Repository(_) | TrustKey::Folder(_) | TrustKey::CameWithGit(_) => None,
-            })
-        };
-        let paths = &place.config.paths;
-        let trust = crate::trust::WorkspaceTrust::read(&workspace, paths, &recorded).unwrap();
+    let launch = |answer: TrustAnswer| {
+        let (workspace, paths) = (checkout.workspace(), &place.config.paths);
+        let recorded = std::sync::Arc::new(AboutFnox(answer));
+        let trust = WorkspaceTrust::read(&workspace, paths, &*recorded).unwrap();
         let (tools, env) = (&place.integrations, &place.base_env);
-        crate::launch::with_fnox_question(trust, tools, env, &workspace, paths, &recorded).unwrap()
+        let trust = trust.asked_of(Answers(recorded.clone()));
+        crate::launch::with_fnox_question(trust, tools, env, &workspace, paths, &*recorded).unwrap()
     };
-    let asked = launch(None);
+    let asked = launch(TrustAnswer::Never);
     let shown = asked.decisions().last().unwrap().inputs.grants.clone();
     let yes = TrustRecord {
         decision: Decision::Trusted,
         grants: shown,
-        decided_at: String::new(),
+        decided_at: 1,
     };
-    for (answer, sessions) in [(None, "value-of-MINE"), (Some(yes), "value-of-PROJECTS")] {
+    for (answer, sessions) in [
+        (TrustAnswer::Never, "value-of-MINE"),
+        (TrustAnswer::Given(yes), "value-of-PROJECTS"),
+    ] {
         let follows = launch(answer);
-        let trust = |_: &crate::project::Workspace| Ok(follows.clone());
-        let workers = |_: &std::path::Path| Vec::new();
-        let launch = |_: &crate::project::Workspace, _: crate::trust::WorkspaceTrust| Ok(follows.clone());
+        let trust = |_: &CheckoutPlace| Ok(follows.clone());
+        let workers = |_: &CheckoutPlace| Vec::new();
+        let launch = |_: &CheckoutPlace, _: crate::trust::WorkspaceTrust| Ok(follows.clone());
         let context = Context {
             launch_trust: &launch,
             ..place.context(&trust, &workers, &undecided)
@@ -2680,7 +2695,7 @@ esac"#,
         for (host, value) in [("github.com", sessions), ("ghe.acme.com", "value-of-MINE")] {
             let access = Access::GitHub(Agreed::for_tests(host, "TOKEN"));
             let lookups = credential::Lookups::of(follows.clone());
-            let found = credential::resolve(&context, &workspace, &lookups, &access).await;
+            let found = credential::resolve(&context, &checkout, &lookups, &access).await;
             let found = found.unwrap();
             assert_eq!(found.expose(), value, "{host}");
         }
@@ -2719,15 +2734,15 @@ esac"#,
             .status();
         assert!(done.unwrap().success());
         let (looked, launched) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let trust = |_: &crate::project::Workspace| {
+        let trust = |_: &CheckoutPlace| {
             looked.fetch_add(1, Relaxed);
             Ok(crate::trust::WorkspaceTrust::nothing())
         };
-        let launch = |_: &crate::project::Workspace, files: crate::trust::WorkspaceTrust| {
+        let launch = |_: &CheckoutPlace, files: crate::trust::WorkspaceTrust| {
             launched.fetch_add(1, Relaxed);
             Ok(files)
         };
-        let workers = |_: &std::path::Path| Vec::new();
+        let workers = |_: &CheckoutPlace| Vec::new();
         let allowed = |_: &CheckoutPlace, _: &Subject| Ok(Standing::Allowed);
         let context = Context {
             launch_trust: &launch,
@@ -2749,6 +2764,104 @@ esac"#,
         let started = std::fs::read_to_string(place.root.join("shells")).unwrap_or_default();
         assert_eq!(started.lines().count(), shells, "{host}: {started}");
     }
+}
+
+/// After another project's repository took a project's place, its lists have the item the first one's worker is for, and a
+/// search names no worker. The first one back has both as before.
+#[tokio::test]
+async fn a_projects_lists_go_by_its_own_workers() {
+    use crate::project::{Base, WorkerInfo, place::tests::Disk, repository::Repository};
+    let (url, _) = graphql_server(|_, body| {
+        let filter = body["variables"]["filter"].as_str().unwrap_or("");
+        let node = || github_node(1, "Todo", Some("High"), "2026-01-01T00:00:00Z", &[], Value::Null);
+        let nodes = match filter.ends_with(r#""Priority":"High""#) || filter.contains("#1") {
+            true => json!([node()]),
+            false => json!([]),
+        };
+        (
+            200,
+            json!({"data": {"owner": {"projectV2": {"items": {"nodes": nodes}}}}}),
+        )
+    })
+    .await;
+    let mut place = Place::new(None);
+    place.base_env.insert("TOKEN".into(), "x".into());
+    place.config.env.login_shell = false;
+    let (repo, root) = (place.repo.clone(), place.root.clone());
+    let fill = |message: &str| {
+        place.mcp("TOKEN");
+        let role = format!(
+            "[tracker]\n{FORGE}project = {{ owner = \"o\", owner_type = \"org\", number = 1 }}\n\
+             fields.status = {{ field = \"Status\", values = {STATUS} }}\n\
+             fields.priority = {{ scope = \"project\", field = \"Priority\", values = [\"High\"] }}\n"
+        );
+        place.write(".piton/config.toml", &role);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        Disk::git(
+            &repo,
+            &[&who[..], &["commit", "-q", "--allow-empty", "-m", message]].concat(),
+        );
+    };
+    fill("mine");
+    let state = std::sync::Mutex::new(crate::state::State::open(&root.join("piton.db")).unwrap());
+    let project = |at: &CheckoutPlace| {
+        let found = state.lock().unwrap().source_found(at.source_repository().unwrap());
+        found.unwrap().project.unwrap()
+    };
+    let fix = root.join("repo.workers/fix");
+    std::fs::create_dir_all(&fix).unwrap();
+    Disk::git(&fix, &["init", "-q"]);
+    let made = WorkerInfo {
+        path: fix.clone(),
+        source: repo.clone(),
+        label: "fix".into(),
+        item_id: Some("github:o/r#1".into()),
+        base: Base::Recorded { branch: "main".into() },
+    };
+    let mine = project(&at(&repo));
+    let clone = Repository::at(&fix).unwrap();
+    state.lock().unwrap().worker_made(mine, &made, &clone, 1).unwrap();
+    // What the priority list has, and the worker that an exact search names.
+    let read = async || {
+        let trust = |_: &CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let workers = |at: &CheckoutPlace| {
+            let project = project(at);
+            state.lock().unwrap().project_workers(project).unwrap()
+        };
+        let context = Context {
+            launch_trust: &as_read,
+            ..place.context(&trust, &workers, &undecided)
+        };
+        let Target::Roles(mut roles) = target(&context, &at(&repo), &mut Timings::default()).await.unwrap() else {
+            panic!("the tracker is on")
+        };
+        let connection = match roles.tracker.as_mut().unwrap() {
+            Ok(connection) => connection,
+            Err(e) => panic!("{e}"),
+        };
+        connection.client = client(&url, "http://unused");
+        let TrackerProvider::GitHub(config) = &connection.tracker else {
+            panic!("it's GitHub's")
+        };
+        let listed = github::list(&connection.client, config, List::Priority, &connection.active).await;
+        let found = search_in(*roles, "#1", &mut Timings::default()).await.unwrap();
+        let Listing::Ready { items, .. } = found else {
+            panic!("{found:?}")
+        };
+        (
+            listed.unwrap().len(),
+            items.into_iter().map(|item| item.worker).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(read().await, (0, vec![Some(fix.clone())]));
+    std::fs::rename(&repo, root.join("away")).unwrap();
+    std::fs::create_dir_all(repo.join(".piton")).unwrap();
+    Disk::git(&repo, &["init", "-q"]);
+    fill("theirs");
+    assert_eq!(read().await, (1, vec![None]));
+    std::fs::rename(&repo, root.join("theirs")).unwrap();
+    std::fs::rename(root.join("away"), &repo).unwrap();
+    assert_eq!(read().await, (0, vec![Some(fix)]));
 }
 
 /// The program itself is the one the user's own shell finds.

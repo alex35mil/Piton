@@ -2,12 +2,19 @@
 //! `scopes`: one of each, made with the database). The only place that turns a path into a number: a project is the one
 //! whose source is at that path, made here the first time it's seen.
 //!
+//! A path can have had several repositories. Each has a source row of its own, at most one of them present, and a repository
+//! found at the path is told by it ([`matching`]). One that isn't known there yet is another project's, unless it may be
+//! the same project's: its clone, or one that can't be compared ([`State::record_source`]).
+//!
 //! A worker's clone has a row from its creation on, with the item it's for and its base branch, which are read from here
 //! (`project::worker` takes the rows), never from its Git config. The row outlives the clone, so a session that ran there
 //! still names it. A clone Piton has no record of gets a row without a base when something has to name it: it's still
 //! unrecorded to everyone who asks for its item or base.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    path::{Path, PathBuf},
+};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -16,10 +23,11 @@ use crate::{
     project::{
         Relation, WorkerInfo,
         identity::{FolderId, ProjectId, ProjectRef},
-        place::{CheckoutPlace, Mark},
+        place::CheckoutPlace,
+        repository::{FirstCommits, Mark, Repository, RepositoryId},
     },
     relations::{TrackerItemId, WorkerRow},
-    session::{Placement, Record, WorkerPlacement},
+    session::{Placement, Record, SessionKey, WorkerPlacement},
 };
 
 /// The host's machine and the default scope, unless they're there. Part of what makes a database this host's.
@@ -51,6 +59,95 @@ fn project_ref(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRef> {
 
 fn now() -> i64 {
     crate::session::now_ms() as i64
+}
+
+/// The row of a repository that was found at its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoundSource {
+    pub folder: FolderId,
+    /// None for the Assistant's folder.
+    pub project: Option<ProjectId>,
+}
+
+/// A repository that is or was at a path.
+pub(super) struct SourceRow {
+    pub(super) found: FoundSource,
+    present: bool,
+    /// None: only the path is known, nobody looked yet.
+    repository: Option<RepositoryId>,
+    mark: Option<Mark>,
+    first_commits: Option<FirstCommits>,
+}
+
+/// Those at `path`, what's there now first, then the latest.
+pub(super) fn source_rows(conn: &Connection, path: &Path) -> rusqlite::Result<Vec<SourceRow>> {
+    conn.prepare(&format!(
+        "SELECT id, project, state = 'present', repository, mark, first_commits FROM project_folders \
+         WHERE machine = {HOST} AND path = ?1 AND kind IN ('source', 'assistant') ORDER BY state = 'present' DESC, id DESC"
+    ))?
+    .query_map(params![path.to_string_lossy()], |row| {
+        Ok(SourceRow {
+            found: FoundSource {
+                folder: FolderId(row.get::<_, i64>(0)? as u64),
+                project: row.get::<_, Option<i64>>(1)?.map(|id| ProjectId(id as u64)),
+            },
+            present: row.get(2)?,
+            repository: row.get::<_, Option<String>>(3)?.map(RepositoryId),
+            mark: row.get::<_, Option<String>>(4)?.map(Mark),
+            first_commits: row
+                .get::<_, Option<String>>(5)?
+                .and_then(|text| FirstCommits::parse(&text)),
+        })
+    })?
+    .collect()
+}
+
+/// The one `repository` is: the same folders, and a log that goes on from the kept mark. Without that entry, something
+/// else was copied into them, or nobody can tell any more.
+pub(super) fn matching<'a>(rows: &'a [SourceRow], repository: &Repository) -> Option<&'a SourceRow> {
+    let id = repository.id();
+    rows.iter()
+        .find(|row| row.repository.as_ref() == Some(&id) && row.mark.as_ref().is_none_or(|mark| repository.has(mark)))
+}
+
+/// A clone's row: whose it is, and which one, if Piton made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MadeClone {
+    pub project: ProjectId,
+    pub repository: Option<RepositoryId>,
+    /// It's in deletion: it may be moved aside already, which couldn't be saved yet, and another one put in its place.
+    pub deleting: bool,
+}
+
+impl MadeClone {
+    /// Whether the clone whose repository is `there`, beside `project`'s source, may be this one: it's that very one, or
+    /// this one says nothing about it. Piton has then no record of making it.
+    pub fn allows(&self, there: &RepositoryId, project: Option<ProjectId>) -> bool {
+        match &self.repository {
+            None => true,
+            Some(repository) if repository == there => Some(self.project) == project,
+            Some(_) => self.deleting,
+        }
+    }
+}
+
+/// The clone that's at `path` as far as the rows know.
+pub(super) fn clone_made(conn: &Connection, path: &Path) -> rusqlite::Result<Option<MadeClone>> {
+    conn.query_row(
+        &format!(
+            "SELECT project, repository, state = 'deleting' FROM project_folders WHERE machine = {HOST} AND path = ?1 AND kind = 'clone' \
+             AND state IN ('present', 'deleting')"
+        ),
+        params![path.to_string_lossy()],
+        |row| {
+            Ok(MadeClone {
+                project: ProjectId(row.get::<_, i64>(0)? as u64),
+                repository: row.get::<_, Option<String>>(1)?.map(RepositoryId),
+                deleting: row.get(2)?,
+            })
+        },
+    )
+    .optional()
 }
 
 /// What holds a path now.
@@ -104,8 +201,8 @@ impl State {
 
     /// The project whose source checkout is or was at `source` (canonical), made now when none was ever there. None for the
     /// Assistant's folder, which is no project's. For a path the caller only keeps (a draft's, a session's): a worker's
-    /// clone there now neither answers for its own project nor loses its place. [`State::project_here`] is for a source
-    /// that was just found there.
+    /// clone there now neither answers for its own project nor loses its place. [`State::source_found`] is for a source
+    /// that was just looked at.
     pub fn project_at(&self, source: &Path) -> Result<Option<ProjectRef>, StateError> {
         match self.source_at(source)? {
             Some((_, project)) => self.project(project),
@@ -119,25 +216,196 @@ impl State {
         }
     }
 
-    /// The project whose source checkout the caller just found at `source` (canonical): it's there, whatever had its place
-    /// before. None for the Assistant's folder.
-    pub fn project_here(&self, source: &Path) -> Result<Option<ProjectRef>, StateError> {
-        let Some(project) = self.project_at(source)? else {
+    /// The row of `repository`, just looked at: what has its path from now on, whatever had it before. Reads its first
+    /// commits when it's new there; the daemon does that without holding the database (`Daemon::project_of`).
+    pub fn source_found(&self, repository: &Repository) -> Result<FoundSource, StateError> {
+        match self.known_source(repository)? {
+            Some(known) => Ok(known.found),
+            None => self.record_source(repository, repository.first_commits().as_ref()),
+        }
+    }
+
+    /// [`State::source_found`], for one that's known. Only then is its mark brought up to date: it's the evidence the next
+    /// look goes by.
+    pub fn known_source(&self, repository: &Repository) -> Result<Option<KnownSource>, StateError> {
+        let rows = self.sql(source_rows(self.conn(), repository.path()))?;
+        let Some(row) = matching(&rows, repository) else {
             return Ok(None);
         };
-        match self.occupant(source)? {
-            Some(Occupant::Source) => {}
-            Some(Occupant::Clone { .. } | Occupant::Assistant { .. }) | None => self.together(|conn| {
-                vacate(conn, source, now())?;
-                conn.execute(
-                    "UPDATE project_folders SET state = 'present', deleted_at = NULL \
-                     WHERE project = ?1 AND kind = 'source' AND path = ?2",
-                    params![project.id.0 as i64, source.to_string_lossy()],
-                )
-                .map(drop)
-            })?,
+        let mark = repository.mark();
+        let moved_on = mark.is_some() && mark != row.mark;
+        if !row.present {
+            self.place(repository.path(), row.found)?;
         }
-        Ok(Some(project))
+        if moved_on {
+            let kept = self.conn().execute(
+                "UPDATE project_folders SET mark = ?2 WHERE id = ?1",
+                params![row.found.folder.0 as i64, mark.map(|mark| mark.0)],
+            );
+            self.sql(kept)?;
+        }
+        Ok(Some(KnownSource {
+            found: row.found,
+            read_commits: moved_on || row.first_commits.is_none(),
+        }))
+    }
+
+    /// A row for `repository`, which [`State::known_source`] doesn't know at its path: another one of the project that was
+    /// there when it may be, else a new project's. That decides whose sessions run in it, never what's trusted.
+    pub fn record_source(
+        &self,
+        repository: &Repository,
+        first_commits: Option<&FirstCommits>,
+    ) -> Result<FoundSource, StateError> {
+        let path = repository.path();
+        let rows = self.sql(source_rows(self.conn(), path))?;
+        let (id, mark) = (repository.id().0, repository.mark().map(|mark| mark.0));
+        let commits = first_commits.map(FirstCommits::text);
+        let keep = |conn: &Connection, folder: FolderId| {
+            conn.execute(
+                "UPDATE project_folders SET repository = ?1, mark = ?2, first_commits = ?3 WHERE id = ?4",
+                params![id, mark, commits, folder.0 as i64],
+            )
+            .map(drop)
+        };
+        let last = rows.first();
+        // The one its path was known for before anyone looked.
+        if let Some(row) = last.filter(|row| row.repository.is_none()) {
+            self.sql(keep(self.conn(), row.found.folder))?;
+            self.place(path, row.found)?;
+            return Ok(row.found);
+        }
+        // The Assistant's folder stays that, whatever is in it: no project, and a row for each repository.
+        if last.is_some_and(|row| row.found.project.is_none()) {
+            return self.together(|conn| {
+                vacate(conn, path, now())?;
+                let folder = add_assistant(conn, path)?;
+                keep(conn, folder)?;
+                Ok(FoundSource { folder, project: None })
+            });
+        }
+        let related = |row: &&SourceRow| {
+            row.repository
+                .as_ref()
+                .is_some_and(|id| repository.shares_git_folder(id))
+                || match (&row.first_commits, first_commits) {
+                    (Some(theirs), Some(ours)) => theirs.meets(ours),
+                    (Some(_) | None, Some(_) | None) => false,
+                }
+        };
+        let unclear = |row: &&SourceRow| row.first_commits.is_none() || first_commits.is_none();
+        let project = rows
+            .iter()
+            .find(related)
+            .or_else(|| last.filter(unclear))
+            .and_then(|row| row.found.project);
+        self.together(|conn| {
+            vacate(conn, path, now())?;
+            let folder = match project {
+                Some(project) => {
+                    // Its source is here now, wherever the rows had it.
+                    conn.execute(
+                        &format!(
+                            "UPDATE project_folders SET state = 'deleted', deleted_at = ?2 WHERE project = ?1 \
+                             AND machine = {HOST} AND kind = 'source' AND state = 'present'"
+                        ),
+                        params![project.0 as i64, now()],
+                    )?;
+                    add_source(conn, project, path, "present", None)?
+                }
+                None => {
+                    let project = new_project(conn, path)?;
+                    add_source(conn, project, path, "present", None)?
+                }
+            };
+            keep(conn, folder.folder)?;
+            Ok(folder)
+        })
+    }
+
+    /// Keeps the first commits of `repository`, read again when none were known or its history went on. Not once another one has its place.
+    pub fn keep_first_commits(&self, repository: &Repository, commits: &FirstCommits) -> Result<(), StateError> {
+        let rows = self.sql(source_rows(self.conn(), repository.path()))?;
+        let Some(row) = matching(&rows, repository) else {
+            return Ok(());
+        };
+        let kept = self.conn().execute(
+            "UPDATE project_folders SET first_commits = ?2 WHERE id = ?1",
+            params![row.found.folder.0 as i64, commits.text()],
+        );
+        self.sql(kept).map(drop)
+    }
+
+    /// Makes `found` what's at `path`.
+    fn place(&self, path: &Path, found: FoundSource) -> Result<(), StateError> {
+        self.together(|conn| {
+            vacate(conn, path, now())?;
+            if let Some(project) = found.project {
+                conn.execute(
+                    &format!(
+                        "UPDATE project_folders SET state = 'deleted', deleted_at = ?2 WHERE project = ?1 \
+                         AND machine = {HOST} AND kind = 'source' AND state = 'present'"
+                    ),
+                    params![project.0 as i64, now()],
+                )?;
+            }
+            conn.execute(
+                "UPDATE project_folders SET state = 'present', deleted_at = NULL WHERE id = ?1",
+                params![found.folder.0 as i64],
+            )
+            .map(drop)
+        })
+    }
+
+    /// Whether more than one project's repository is or was at `path`: then what's only kept by that path can't say whose
+    /// it is.
+    pub fn path_shared(&self, path: &Path) -> Result<bool, StateError> {
+        let projects = self.conn().query_row(
+            &format!(
+                "SELECT count(DISTINCT project) FROM project_folders WHERE machine = {HOST} AND path = ?1 AND kind = 'source'"
+            ),
+            params![path.to_string_lossy()],
+            |row| row.get::<_, i64>(0),
+        );
+        self.sql(projects).map(|n| n > 1)
+    }
+
+    /// The project session `key` was made in. None for the Assistant's, and for one that isn't saved.
+    pub fn session_project(&self, key: SessionKey) -> Result<Option<ProjectId>, StateError> {
+        let project = self.conn().query_row(
+            "SELECT project FROM sessions WHERE id = ?1",
+            params![key as i64],
+            |row| row.get::<_, Option<i64>>(0),
+        );
+        self.sql(project.optional())
+            .map(|found| found.flatten().map(|id| ProjectId(id as u64)))
+    }
+
+    /// Every session's project, as [`State::session_project`] and [`State::project`] have it, for a list of sessions: one
+    /// query, and one for each project. A session without one isn't there.
+    pub fn session_projects(&self) -> Result<BTreeMap<SessionKey, ProjectRef>, StateError> {
+        let rows: Vec<(i64, i64)> = self.sql(
+            self.conn()
+                .prepare("SELECT id, project FROM sessions WHERE project IS NOT NULL")
+                .and_then(|mut statement| statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()),
+        )?;
+        let mut projects = BTreeMap::new();
+        let mut found = BTreeMap::new();
+        for (session, project) in rows {
+            let project = match projects.entry(project) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => new.insert(self.project(ProjectId(project as u64))?),
+            };
+            if let Some(project) = project {
+                found.insert(session as SessionKey, project.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// The clone that's at `path` as far as Piton knows.
+    pub fn clone_made(&self, path: &Path) -> Result<Option<MadeClone>, StateError> {
+        self.sql(clone_made(self.conn(), path))
     }
 
     /// A project with its source's path. None for a number no project has.
@@ -151,29 +419,14 @@ impl State {
         self.sql(found.optional())
     }
 
-    /// Keeps what tells the source at `path` from other repositories (`CheckoutPlace::mark`), as it is now.
-    pub fn mark_source(&self, path: &Path, mark: &Mark) -> Result<(), StateError> {
-        let Some((folder, _)) = self.source_at(path)? else {
-            return Ok(());
-        };
-        let kept = self.conn().execute(
-            "UPDATE project_folders SET mark = ?2 WHERE id = ?1 AND mark IS NOT ?2",
-            params![folder.0 as i64, mark.0],
-        );
-        self.sql(kept).map(drop)
-    }
-
-    /// What told the source that is or was at `path` from other repositories when it was last used.
-    pub fn source_mark(&self, path: &Path) -> Result<Option<Mark>, StateError> {
-        let Some((folder, _)) = self.source_at(path)? else {
-            return Ok(None);
-        };
-        let mark = self.conn().query_row(
-            "SELECT mark FROM project_folders WHERE id = ?1",
-            params![folder.0 as i64],
-            |row| row.get::<_, Option<String>>(0),
-        );
-        self.sql(mark).map(|mark| mark.map(Mark))
+    /// What told the source that is or was at `path` from other repositories when it was last used: `project`'s, or, for what
+    /// knows only the path, the last one's.
+    pub fn source_mark(&self, path: &Path, project: Option<ProjectId>) -> Result<Option<Mark>, StateError> {
+        let rows = self.sql(source_rows(self.conn(), path))?;
+        Ok(rows
+            .into_iter()
+            .find(|row| project.is_none() || row.found.project == project)
+            .and_then(|row| row.mark))
     }
 
     /// Whether a project's source is or was at `path`: Piton made that path canonical and kept it.
@@ -241,33 +494,19 @@ impl State {
     /// A new project with its source at `source`, named for its folder. Where something else is now, the source is one
     /// that was there.
     fn add_project(&self, source: &Path) -> Result<(FolderId, ProjectId), StateError> {
-        let name = source
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| source.display().to_string());
         let (state, deleted_at) = match self.occupant(source)? {
             None => ("present", None),
             Some(Occupant::Source | Occupant::Clone { .. } | Occupant::Assistant { .. }) => ("deleted", Some(now())),
         };
         self.together(|conn| {
-            conn.execute(
-                &format!("INSERT INTO projects (scope, name) VALUES ({DEFAULT_SCOPE}, ?1)"),
-                params![name],
-            )?;
-            let project = conn.last_insert_rowid();
-            conn.execute(
-                &format!(
-                    "INSERT INTO project_folders (project, machine, kind, name, path, state, created_at, deleted_at) \
-                     VALUES (?1, {HOST}, 'source', ?2, ?3, ?4, ?5, ?6)"
-                ),
-                params![project, name, source.to_string_lossy(), state, now(), deleted_at],
-            )?;
-            Ok((FolderId(conn.last_insert_rowid() as u64), ProjectId(project as u64)))
+            let project = new_project(conn, source)?;
+            let added = add_source(conn, project, source, state, deleted_at)?;
+            Ok((added.folder, project))
         })
     }
 
     /// Runs `work` whole or not at all, also inside a transaction someone else began.
-    fn together<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, StateError> {
+    pub(super) fn together<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, StateError> {
         self.whole(|| self.sql(work(self.conn())))
     }
 
@@ -288,36 +527,23 @@ impl State {
             Some(Occupant::Assistant { .. } | Occupant::Source | Occupant::Clone { .. }) => return Ok(()),
             None => {}
         }
-        let added = self.conn().execute(
-            &format!(
-                "INSERT INTO project_folders (machine, kind, name, path, state, created_at) \
-                 VALUES ({HOST}, 'assistant', 'Assistant', ?1, 'present', ?2)"
-            ),
-            params![path.to_string_lossy(), now()],
-        );
-        self.sql(added).map(drop)
+        self.sql(add_assistant(self.conn(), path)).map(drop)
     }
 
-    /// Records that the user started a session in the source just found at `source`.
-    pub fn use_project(&self, source: &Path, at: u64) -> Result<(), StateError> {
-        let Some(project) = self.project_here(source)? else {
-            return Ok(());
-        };
+    /// Records that the user started a session in `project`.
+    pub fn use_project(&self, project: ProjectId, at: u64) -> Result<(), StateError> {
         let used = self.conn().execute(
             "UPDATE projects SET last_used_at = ?2 WHERE id = ?1",
-            params![project.id.0 as i64, at as i64],
+            params![project.0 as i64, at as i64],
         );
         self.sql(used).map(drop)
     }
 
-    /// Whether the user ever started a session in `source`. One that's only known (a favorite's, a chat's) isn't used.
-    pub fn project_used(&self, source: &Path) -> Result<bool, StateError> {
+    /// Whether the user ever started a session in `project`. One that's only known (a favorite's, a chat's) isn't used.
+    pub fn project_used(&self, project: ProjectId) -> Result<bool, StateError> {
         let used = self.conn().query_row(
-            &format!(
-                "SELECT 1 FROM projects p JOIN project_folders f ON f.project = p.id \
-                 WHERE f.kind = 'source' AND f.machine = {HOST} AND f.path = ?1 AND p.last_used_at IS NOT NULL"
-            ),
-            params![source.to_string_lossy()],
+            "SELECT 1 FROM projects WHERE id = ?1 AND last_used_at IS NOT NULL",
+            params![project.0 as i64],
             |_| Ok(()),
         );
         self.sql(used.optional()).map(|found| found.is_some())
@@ -346,26 +572,31 @@ impl State {
         self.sql(vacate(self.conn(), path, at as i64)).map(drop)
     }
 
-    /// Records a clone the daemon made: what it's for and its base. It keeps the number it got while it was being made.
-    pub fn worker_made(&self, worker: &WorkerInfo, at: u64) -> Result<FolderId, StateError> {
+    /// Records a clone the daemon made for `project`: what it's for, its base, and which one it is. It keeps the number it
+    /// got while it was being made.
+    pub fn worker_made(
+        &self,
+        project: ProjectId,
+        worker: &WorkerInfo,
+        repository: &Repository,
+        at: u64,
+    ) -> Result<FolderId, StateError> {
         let (item, base) = (worker.item_id.as_deref(), worker.base.branch());
-        let project = self.clones_project(&worker.source)?;
-        match self.occupant(&worker.path)? {
+        let folder = match self.occupant(&worker.path)? {
             Some(Occupant::Clone {
                 folder,
                 project: its,
                 recorded: false,
-            }) if its == project => {
-                let recorded = self.conn().execute(
-                    "UPDATE project_folders SET item = ?2, base = ?3 WHERE id = ?1",
-                    params![folder.0 as i64, item, base],
-                );
-                self.sql(recorded).map(|_| folder)
-            }
+            }) if its == project => folder,
             Some(Occupant::Clone { .. } | Occupant::Source | Occupant::Assistant { .. }) | None => {
-                self.add_clone(project, &worker.path, item, Some(base), at)
+                self.add_clone(project, &worker.path, item, Some(base), at)?
             }
-        }
+        };
+        let recorded = self.conn().execute(
+            "UPDATE project_folders SET item = ?2, base = ?3, repository = ?4 WHERE id = ?1",
+            params![folder.0 as i64, item, base, repository.id().0],
+        );
+        self.sql(recorded).map(|_| folder)
     }
 
     /// The project `source`'s clones are of.
@@ -411,31 +642,46 @@ impl State {
     /// The number of `source`'s clone at `path`, which the caller found to be one. One Piton has no record of gets a row
     /// that says only that.
     pub fn clone_folder(&self, source: &Path, path: &Path) -> Result<FolderId, StateError> {
-        let project = self.clones_project(source)?;
+        self.clone_of(self.clones_project(source)?, path)
+    }
+
+    /// The number of the clone at `path`, for its deletion: the one Piton made there, whoever is at its source's path by now,
+    /// else `source`'s ([`State::clone_folder`]).
+    pub fn worker_folder(&self, source: &Path, path: &Path) -> Result<FolderId, StateError> {
+        match self.occupant(path)? {
+            Some(Occupant::Clone {
+                folder, recorded: true, ..
+            }) => Ok(folder),
+            Some(Occupant::Clone { recorded: false, .. } | Occupant::Source | Occupant::Assistant { .. }) | None => {
+                self.clone_folder(source, path)
+            }
+        }
+    }
+
+    pub(super) fn clone_of(&self, project: ProjectId, path: &Path) -> Result<FolderId, StateError> {
         match self.occupant(path)? {
             Some(Occupant::Clone {
                 folder, project: its, ..
             }) if its == project => Ok(folder),
-            Some(Occupant::Clone { .. } | Occupant::Source | Occupant::Assistant { .. }) | None => {
+            // It's that project's still, with its item and sessions, whoever is at its source's path.
+            Some(Occupant::Clone { recorded: true, .. }) => {
+                Err(self.corrupt(format!("{} is another project's worker", path.display())))
+            }
+            Some(Occupant::Clone { recorded: false, .. } | Occupant::Source | Occupant::Assistant { .. }) | None => {
                 self.add_clone(project, path, None, None, now() as u64)
             }
         }
     }
 
-    /// The number of the checkout the caller just looked at.
-    pub fn checkout_folder(&self, place: &CheckoutPlace) -> Result<FolderId, StateError> {
-        match place.relation() {
-            Relation::Worker { source, .. } => self.clone_folder(source, place.checkout()),
-            Relation::Source => match self.occupant(place.checkout())? {
-                Some(Occupant::Assistant { folder }) => Ok(folder),
-                Some(Occupant::Source | Occupant::Clone { .. }) | None => {
-                    self.project_here(place.checkout())?;
-                    let found = self.source_at(place.checkout())?;
-                    found
-                        .map(|(folder, _)| folder)
-                        .ok_or_else(|| self.corrupt(format!("{} has no folder", place.checkout().display())))
-                }
-            },
+    /// The number of the checkout the caller just looked at, whose source's repository is `source`.
+    pub fn checkout_folder(&self, place: &CheckoutPlace, source: FoundSource) -> Result<FolderId, StateError> {
+        match (place.relation(), source.project) {
+            (Relation::Source, _) => Ok(source.folder),
+            (Relation::Worker { .. }, Some(project)) => self.clone_of(project, place.checkout()),
+            (Relation::Worker { source, .. }, None) => Err(self.corrupt(format!(
+                "{} is the Assistant's folder, which has no workers",
+                source.display()
+            ))),
         }
     }
 
@@ -472,15 +718,14 @@ impl State {
         Ok(FolderCheckout { source, checkout })
     }
 
-    /// The number of the clone a session of `source` keeps as its place, which nobody looked for now: where something else
+    /// The number of the clone a session of `project` keeps as its place, which nobody looked for now: where something else
     /// is, it's one that was there, and what is there keeps its place.
-    fn kept_clone(&self, source: &Path, path: &Path) -> Result<FolderId, StateError> {
-        let project = self.clones_project(source)?;
+    fn kept_clone(&self, project: ProjectId, path: &Path) -> Result<FolderId, StateError> {
         match self.occupant(path)? {
             Some(Occupant::Clone {
                 folder, project: its, ..
             }) if its == project => Ok(folder),
-            None => self.clone_folder(source, path),
+            None => self.clone_of(project, path),
             Some(Occupant::Clone { .. } | Occupant::Source | Occupant::Assistant { .. }) => {
                 self.gone_clone(project, path)
             }
@@ -506,10 +751,9 @@ impl State {
         Ok(FolderId(self.conn().last_insert_rowid() as u64))
     }
 
-    /// The folder of a session that waits for a new worker of `source`: planned until the session has its clone, whose own
+    /// The folder of a session that waits for a new worker of `project`: planned until the session has its clone, whose own
     /// row it takes then.
-    fn plan_clone(&self, source: &Path) -> Result<FolderId, StateError> {
-        let project = self.clones_project(source)?;
+    fn plan_clone(&self, project: ProjectId) -> Result<FolderId, StateError> {
         let added = self.conn().execute(
             &format!(
                 "INSERT INTO project_folders (project, machine, kind, name, state, created_at) \
@@ -519,6 +763,18 @@ impl State {
         );
         self.sql(added)?;
         Ok(FolderId(self.conn().last_insert_rowid() as u64))
+    }
+
+    /// The project `folder` is one of.
+    fn folders_project(&self, folder: FolderId) -> Result<ProjectId, StateError> {
+        let project: Option<i64> = self.sql(self.conn().query_row(
+            "SELECT project FROM project_folders WHERE id = ?1",
+            params![folder.0 as i64],
+            |row| row.get(0),
+        ))?;
+        project
+            .map(|project| ProjectId(project as u64))
+            .ok_or_else(|| self.corrupt(format!("folder {} is no project's", folder.0)))
     }
 
     /// What `folder` is to the session that's in it.
@@ -573,14 +829,37 @@ impl State {
         self.sql(deleted).map(|n| n > 0)
     }
 
-    /// `source`'s workers that aren't deleted, by path.
+    /// `project`'s workers that aren't deleted, by path.
+    pub fn project_workers(&self, project: ProjectId) -> Result<Vec<WorkerRow>, StateError> {
+        let rows = self
+            .conn()
+            .prepare(&format!(
+                "SELECT path, item, base FROM project_folders WHERE project = ?1 AND machine = {HOST} AND kind = 'clone' \
+                 AND state IN ('present', 'deleting') ORDER BY path"
+            ))
+            .and_then(|mut statement| statement.query_map(params![project.0 as i64], worker_row)?.collect());
+        self.sql(rows)
+    }
+
+    /// The workers that aren't deleted of every project whose source is or was at `source`, by path: for one worker that's
+    /// named by its path. A project's are [`State::project_workers`].
     pub fn workers(&self, source: &Path) -> Result<Vec<WorkerRow>, StateError> {
         workers(self.conn(), self.path(), source)
     }
 
     /// The folder `record`'s session runs in or, archived, ran in: the `kept` one it was saved with, unless it only waited
-    /// there for its worker, which it has now. One that waits for its worker gets a planned one.
-    pub(super) fn folder_of(&self, record: &Record, kept: Option<FolderId>) -> Result<FolderId, StateError> {
+    /// there for its worker, which it has now. One that waits for its worker gets a planned one. `from` is the source a new
+    /// one was asked for, whatever has its path by now.
+    pub(super) fn folder_of(
+        &self,
+        record: &Record,
+        kept: Option<FolderId>,
+        from: Option<FoundSource>,
+    ) -> Result<FolderId, StateError> {
+        let project = || match from.and_then(|from| from.project) {
+            Some(project) => Ok(project),
+            None => self.clones_project(&record.project),
+        };
         let clone_path = |name: &str| {
             crate::project::workers_dir(&record.project)
                 .map(|dir| dir.join(name))
@@ -588,6 +867,7 @@ impl State {
         };
         match (&record.placement, kept) {
             (Placement::Source { .. }, Some(kept)) => Ok(kept),
+            (Placement::Source { .. }, None) if let Some(from) = from => Ok(from.folder),
             (Placement::Source { .. }, None) => match self.occupant(&record.project)? {
                 Some(Occupant::Assistant { folder }) => Ok(folder),
                 Some(Occupant::Source | Occupant::Clone { .. }) | None => match self.source_at(&record.project)? {
@@ -597,22 +877,83 @@ impl State {
             },
             (Placement::Worker { worker }, kept) => match (worker, kept) {
                 (WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. }, Some(kept)) => Ok(kept),
-                (WorkerPlacement::Pending { .. }, None) => self.plan_clone(&record.project),
-                (WorkerPlacement::Archived { name, .. }, None) => {
-                    self.gone_clone(self.clones_project(&record.project)?, &clone_path(name)?)
-                }
+                (WorkerPlacement::Pending { .. }, None) => self.plan_clone(project()?),
+                (WorkerPlacement::Archived { name, .. }, None) => self.gone_clone(project()?, &clone_path(name)?),
                 (WorkerPlacement::Active { name, .. }, Some(kept)) => match self.session_folder_at(kept)? {
                     SessionFolder::Clone { .. } => Ok(kept),
-                    SessionFolder::Planned => self.kept_clone(&record.project, &clone_path(name)?),
+                    // Its project's, whatever is at the source's path by now.
+                    SessionFolder::Planned => self.kept_clone(self.folders_project(kept)?, &clone_path(name)?),
                     SessionFolder::Source => Err(self.corrupt(format!(
                         "session {} is in a worker, but its folder is a source",
                         record.key
                     ))),
                 },
-                (WorkerPlacement::Active { name, .. }, None) => self.kept_clone(&record.project, &clone_path(name)?),
+                (WorkerPlacement::Active { name, .. }, None) => self.kept_clone(project()?, &clone_path(name)?),
             },
         }
     }
+}
+
+/// What [`State::known_source`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownSource {
+    pub found: FoundSource,
+    /// Its first commits are to be read: none are known yet, or its log went on since Piton last looked, so they may be others.
+    pub read_commits: bool,
+}
+
+fn add_assistant(conn: &Connection, path: &Path) -> rusqlite::Result<FolderId> {
+    conn.execute(
+        &format!(
+            "INSERT INTO project_folders (machine, kind, name, path, state, created_at) \
+             VALUES ({HOST}, 'assistant', 'Assistant', ?1, 'present', ?2)"
+        ),
+        params![path.to_string_lossy(), now()],
+    )?;
+    Ok(FolderId(conn.last_insert_rowid() as u64))
+}
+
+/// A new project, named for its source's folder.
+fn new_project(conn: &Connection, source: &Path) -> rusqlite::Result<ProjectId> {
+    conn.execute(
+        &format!("INSERT INTO projects (scope, name) VALUES ({DEFAULT_SCOPE}, ?1)"),
+        params![folder_name(source)],
+    )?;
+    Ok(ProjectId(conn.last_insert_rowid() as u64))
+}
+
+fn add_source(
+    conn: &Connection,
+    project: ProjectId,
+    source: &Path,
+    state: &str,
+    deleted_at: Option<i64>,
+) -> rusqlite::Result<FoundSource> {
+    conn.execute(
+        &format!(
+            "INSERT INTO project_folders (project, machine, kind, name, path, state, created_at, deleted_at) \
+             VALUES (?1, {HOST}, 'source', ?2, ?3, ?4, ?5, ?6)"
+        ),
+        params![
+            project.0 as i64,
+            folder_name(source),
+            source.to_string_lossy(),
+            state,
+            now(),
+            deleted_at
+        ],
+    )?;
+    Ok(FoundSource {
+        folder: FolderId(conn.last_insert_rowid() as u64),
+        project: Some(project),
+    })
+}
+
+fn folder_name(source: &Path) -> String {
+    source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| source.display().to_string())
 }
 
 /// Whatever the rows have at `path` isn't there any more.
@@ -626,7 +967,16 @@ fn vacate(conn: &Connection, path: &Path, at: i64) -> rusqlite::Result<usize> {
     )
 }
 
-/// `source`'s worker rows on `conn` (the database at `path`), by path.
+/// A clone's path, item, and base.
+fn worker_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkerRow> {
+    Ok(WorkerRow {
+        path: PathBuf::from(row.get::<_, String>(0)?),
+        item: row.get(1)?,
+        base: row.get(2)?,
+    })
+}
+
+/// [`State::workers`] on `conn` (the database at `path`).
 pub(super) fn workers(conn: &Connection, path: &Path, source: &Path) -> Result<Vec<WorkerRow>, StateError> {
     conn.prepare(&format!(
         "SELECT c.path, c.item, c.base FROM project_folders c \
@@ -636,13 +986,7 @@ pub(super) fn workers(conn: &Connection, path: &Path, source: &Path) -> Result<V
     ))
     .and_then(|mut statement| {
         statement
-            .query_map(params![source.to_string_lossy()], |row| {
-                Ok(WorkerRow {
-                    path: PathBuf::from(row.get::<_, String>(0)?),
-                    item: row.get(1)?,
-                    base: row.get(2)?,
-                })
-            })?
+            .query_map(params![source.to_string_lossy()], worker_row)?
             .collect()
     })
     .map_err(|e| sqlite(path, e))
@@ -673,6 +1017,12 @@ mod tests {
             item: item.map(str::to_string),
             base: Some("main".into()),
         }
+    }
+
+    fn made(state: &State, worker: &WorkerInfo, at: u64) -> FolderId {
+        let project = state.project_at(&worker.source).unwrap().unwrap().id;
+        let clone = Repository::imagined(&worker.path, 100 * at);
+        state.worker_made(project, worker, &clone, at).unwrap()
     }
 
     fn count(state: &State, table: &str) -> i64 {
@@ -706,7 +1056,7 @@ mod tests {
             app.id, other.id,
             "a folder of the same name elsewhere is another project"
         );
-        let clone = state.worker_made(&worker("fix", None), 1).unwrap();
+        let clone = made(&state, &worker("fix", None), 1);
         drop(state);
         let state = open(&dir);
         assert_eq!(state.project_at(Path::new("/p/app")).unwrap(), Some(app.clone()));
@@ -770,13 +1120,13 @@ mod tests {
     fn only_used_projects_are_recent_newest_first() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
-        state.project_at(Path::new("/known")).unwrap();
-        assert!(!state.project_used(Path::new("/a")).unwrap());
-        state.use_project(Path::new("/a"), 1).unwrap();
-        state.use_project(Path::new("/b"), 2).unwrap();
-        state.use_project(Path::new("/a"), 3).unwrap();
-        assert!(state.project_used(Path::new("/a")).unwrap());
-        assert!(!state.project_used(Path::new("/known")).unwrap());
+        let [known, a, b] = ["/known", "/a", "/b"].map(|path| state.project_at(Path::new(path)).unwrap().unwrap().id);
+        assert!(!state.project_used(a).unwrap());
+        state.use_project(a, 1).unwrap();
+        state.use_project(b, 2).unwrap();
+        state.use_project(a, 3).unwrap();
+        assert!(state.project_used(a).unwrap());
+        assert!(!state.project_used(known).unwrap());
         let recent: Vec<_> = state.recent_projects(10).unwrap().into_iter().map(|p| p.path).collect();
         assert_eq!(recent, [PathBuf::from("/a"), PathBuf::from("/b")]);
         assert_eq!(state.recent_projects(1).unwrap().len(), 1);
@@ -790,16 +1140,23 @@ mod tests {
         state.use_assistant_folder(folder).unwrap();
         state.use_assistant_folder(folder).unwrap();
         assert_eq!(state.project_at(folder).unwrap(), None);
-        state.use_project(folder, 1).unwrap();
-        assert_eq!((count(&state, "projects"), count(&state, "project_folders")), (0, 1));
+        // Each repository there has a row, which an answer about it names.
+        let [first, second, again] = [1, 5, 1].map(|inode| {
+            let found = state.source_found(&Repository::imagined(folder, inode)).unwrap();
+            assert_eq!(found.project, None);
+            assert_eq!(state.project_at(folder).unwrap(), None);
+            found.folder
+        });
+        assert_eq!((first == again, first == second), (true, false));
+        assert_eq!((count(&state, "projects"), count(&state, "project_folders")), (0, 2));
     }
 
     #[test]
     fn workers_are_made_and_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
-        state.worker_made(&worker("b", None), 7).unwrap();
-        state.worker_made(&worker("a", Some("github:o/r#1")), 7).unwrap();
+        made(&state, &worker("b", None), 7);
+        made(&state, &worker("a", Some("github:o/r#1")), 7);
         assert_eq!(
             state.workers(Path::new("/p/app")).unwrap(),
             [row("a", Some("github:o/r#1")), row("b", None)]
@@ -816,7 +1173,7 @@ mod tests {
             state.workers(Path::new("/p/app")).unwrap(),
             [row("a", Some("github:o/r#9")), row("b", Some("github:o/r#9"))]
         );
-        state.worker_made(&worker("b", None), 8).unwrap();
+        made(&state, &worker("b", None), 8);
         assert!(state.worker_deleted(Path::new("/p/app.workers/a"), 9).unwrap());
         assert!(!state.worker_deleted(Path::new("/p/app.workers/a"), 9).unwrap());
         assert_eq!(state.workers(Path::new("/p/app")).unwrap(), [row("b", None)]);
@@ -839,11 +1196,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
         let path = Path::new("/p/app.workers/fix");
-        let first = state.worker_made(&worker("fix", Some("github:o/r#1")), 1).unwrap();
+        let first = made(&state, &worker("fix", Some("github:o/r#1")), 1);
         state.worker_deleted(path, 2).unwrap();
-        let second = state.worker_made(&worker("fix", Some("github:o/r#2")), 3).unwrap();
+        let second = made(&state, &worker("fix", Some("github:o/r#2")), 3);
         // This one's folder vanished without Piton, and a third takes its place.
-        let third = state.worker_made(&worker("fix", None), 4).unwrap();
+        let third = made(&state, &worker("fix", None), 4);
         // Its number, item, base, state, and when it was deleted.
         type Clone = (i64, Option<String>, Option<String>, String, Option<i64>);
         let rows: Vec<Clone> = state
@@ -879,6 +1236,49 @@ mod tests {
         assert_eq!(state.clone_folder(Path::new("/p/app"), path).unwrap(), third);
     }
 
+    /// Two projects' repositories at one path, one after the other: each has its own workers, and the one that's there now
+    /// doesn't take the other's over.
+    #[test]
+    fn a_workers_row_stays_its_projects() {
+        let (disk, dir) = (Disk::new(), tempfile::tempdir().unwrap());
+        let state = open(&dir);
+        let app = disk.repository("app");
+        disk.commit(&app, "mine");
+        let fix = disk.worker(&app, "fix");
+        let project = || {
+            let source = Repository::at(&app).unwrap();
+            state.source_found(&source).unwrap().project.unwrap()
+        };
+        let mine = project();
+        let made = WorkerInfo {
+            path: fix.clone(),
+            source: app.clone(),
+            ..worker("fix", Some("github:o/r#1"))
+        };
+        let clone = state
+            .worker_made(mine, &made, &Repository::at(&fix).unwrap(), 1)
+            .unwrap();
+        let rows = state.project_workers(mine).unwrap();
+        assert_eq!((rows.len(), rows[0].item.as_deref()), (1, Some("github:o/r#1")));
+        std::fs::rename(&app, disk.root.join("away")).unwrap();
+        disk.repository("app");
+        disk.commit(&app, "theirs");
+        let theirs = project();
+        assert_ne!(mine, theirs);
+        assert_eq!(state.project_workers(theirs).unwrap(), []);
+        assert!(state.clone_folder(&app, &fix).is_err());
+        assert_eq!(state.worker_folder(&app, &fix).unwrap(), clone, "to delete it");
+        assert_eq!(state.project_workers(mine).unwrap(), rows, "as it was");
+        // One Piton has no record of making is whoever's finds it.
+        let own = disk.worker(&app, "own");
+        assert_ne!(state.clone_folder(&app, &own).unwrap(), clone);
+        std::fs::rename(&app, disk.root.join("theirs")).unwrap();
+        std::fs::rename(disk.root.join("away"), &app).unwrap();
+        assert_eq!(project(), mine);
+        assert_eq!(state.clone_folder(&app, &fix).unwrap(), clone);
+        assert_eq!(state.project_workers(mine).unwrap(), rows);
+    }
+
     /// Another checkout where a worker's clone was is a project of its own, and one's clone where another's project was is
     /// that one's: a path never answers with somebody else's number.
     #[test]
@@ -886,7 +1286,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
         let (app, path) = (Path::new("/p/app"), Path::new("/p/app.workers/fix"));
-        let clone = state.worker_made(&worker("fix", Some("github:o/r#1")), 1).unwrap();
+        let clone = made(&state, &worker("fix", Some("github:o/r#1")), 1);
         let apps = state.project_at(app).unwrap().unwrap();
         // What's only kept of a repository that was there is another project's, and the clone keeps its place.
         let own = state.project_at(path).unwrap().unwrap();
@@ -894,29 +1294,111 @@ mod tests {
         assert_eq!(state.workers(app).unwrap(), [row("fix", Some("github:o/r#1"))]);
         assert_eq!(state.clone_folder(app, path).unwrap(), clone);
         // The clone was removed by hand, and the repository is there now.
-        assert_eq!(state.project_here(path).unwrap(), Some(own.clone()));
+        let here = Repository::imagined(path, 7);
+        assert_eq!(state.source_found(&here).unwrap().project, Some(own.id));
         assert_eq!((own.name.as_str(), own.path.as_path()), ("fix", path));
         assert_eq!(state.workers(app).unwrap(), []);
         assert_eq!(state.project_at(path).unwrap().unwrap().id, own.id);
         // It goes, and a worker is made there again. What the project left still finds it, and doesn't take the clone's
         // place back.
         state.making_clone(path, 2).unwrap();
-        let again = state.worker_made(&worker("fix", None), 2).unwrap();
+        let again = made(&state, &worker("fix", None), 2);
         assert_ne!(again, clone);
         assert_eq!(state.project_at(path).unwrap().unwrap().id, own.id);
         assert_eq!(state.workers(app).unwrap(), [row("fix", None)]);
         assert_eq!(state.recent_projects(9).unwrap(), []);
         // The user starts a session in the repository there once more: it's the project it was.
-        state.use_project(path, 3).unwrap();
+        assert_eq!(state.source_found(&here).unwrap().project, Some(own.id));
+        state.use_project(own.id, 3).unwrap();
         assert_eq!(state.workers(app).unwrap(), []);
         assert_eq!(state.recent_projects(9).unwrap(), [own]);
         // A session's kept clone takes nobody's place.
-        let kept = state.kept_clone(app, path).unwrap();
+        let kept = state.kept_clone(apps.id, path).unwrap();
         assert!(![clone, again].contains(&kept));
         assert_eq!(state.recent_projects(9).unwrap().len(), 1, "the source is still there");
         // The same path under another source is another clone.
         let other = state.clone_folder(Path::new("/q/app"), path).unwrap();
         assert!(![clone, again].contains(&other));
+    }
+
+    /// Whose repository is at a path: the same project's while it may be, another one's when it can't.
+    #[test]
+    fn another_repository_at_a_path_is_another_project() {
+        use crate::project::place::tests::Disk;
+        let disk = Disk::new();
+        let state = State::open(&disk.root.join("piton.db")).unwrap();
+        let app = disk.root.join("app");
+        let found = || state.source_found(&Repository::at(&app).unwrap()).unwrap();
+        let put = |from: &str, away: &str| {
+            std::fs::rename(&app, disk.root.join(away)).unwrap();
+            std::fs::rename(disk.root.join(from), &app).unwrap();
+        };
+        // First seen without a commit, then with one.
+        disk.repository("app");
+        let mine = found();
+        disk.commit(&app, "mine");
+        assert_eq!(found(), mine);
+        let known = state.known_source(&Repository::at(&app).unwrap()).unwrap().unwrap();
+        assert!(known.read_commits, "it had none when it was recorded");
+        let repository = Repository::at(&app).unwrap();
+        state
+            .keep_first_commits(&repository, &repository.first_commits().unwrap())
+            .unwrap();
+        assert!(
+            !state.known_source(&repository).unwrap().unwrap().read_commits,
+            "once kept"
+        );
+        for name in ["theirs", "empty"] {
+            disk.repository(name);
+        }
+        disk.commit(&disk.root.join("theirs"), "theirs");
+        Disk::git(&disk.root, &["clone", "-q", "app", "clone"]);
+        assert!(!state.path_shared(&app).unwrap());
+        // Another clone of it, and one that can't be compared, are the project's.
+        put("clone", "mine");
+        let clone = found();
+        assert_eq!((clone.project, clone.folder == mine.folder), (mine.project, false));
+        put("mine", "clone");
+        assert_eq!(found(), mine, "its own row again");
+        put("empty", "mine");
+        assert_eq!(found().project, mine.project);
+        put("mine", "empty");
+        // An unrelated one isn't.
+        assert_eq!(found(), mine);
+        put("theirs", "mine");
+        let theirs = found();
+        assert_ne!(theirs.project, mine.project);
+        assert!(state.path_shared(&app).unwrap());
+        assert_eq!(state.project_at(&app).unwrap().unwrap().id, theirs.project.unwrap());
+        // The clone after it is its first project's again, and so is the first repository.
+        put("clone", "theirs");
+        assert_eq!(found(), clone);
+        put("mine", "clone");
+        assert_eq!(found(), mine);
+        // Its history begun anew in the same Git folder is a rewritten one; in a new Git folder it's another repository.
+        for step in [
+            &["checkout", "-q", "--orphan", "new"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "new",
+            ],
+            &["reflog", "expire", "--expire=now", "--all"],
+            &["branch", "-D", "main"],
+        ] {
+            Disk::git(&app, step);
+        }
+        assert_eq!(found().project, mine.project);
+        std::fs::remove_dir_all(app.join(".git")).unwrap();
+        disk.repository("app");
+        disk.commit(&app, "begun anew");
+        assert_ne!(found().project, mine.project);
     }
 
     /// A clone that something names while it's being made keeps that number once it's recorded.
@@ -930,10 +1412,7 @@ mod tests {
         state.making_clone(path, 1).unwrap();
         let listed = state.clone_folder(app, path).unwrap();
         assert_ne!(listed, vanished);
-        assert_eq!(
-            state.worker_made(&worker("fix", Some("github:o/r#1")), 2).unwrap(),
-            listed
-        );
+        assert_eq!(made(&state, &worker("fix", Some("github:o/r#1")), 2), listed);
         assert_eq!(state.workers(app).unwrap(), [row("fix", Some("github:o/r#1"))]);
     }
 
@@ -947,10 +1426,14 @@ mod tests {
         let (fix, assistant) = (disk.worker(&app, "fix"), disk.repository("assistant"));
         state.use_assistant_folder(&assistant).unwrap();
         let made = state.clone_folder(&app, &fix).unwrap();
+        let number = |place: &CheckoutPlace| {
+            let source = state.source_found(place.source_repository().unwrap())?;
+            state.checkout_folder(place, source)
+        };
         for (checkout, source) in [(&app, &app), (&fix, &app), (&assistant, &assistant)] {
             let place = CheckoutPlace::at(checkout).unwrap();
-            let folder = state.checkout_folder(&place).unwrap();
-            assert_eq!(state.checkout_folder(&place).unwrap(), folder);
+            let folder = number(&place).unwrap();
+            assert_eq!(number(&place).unwrap(), folder);
             let at = FolderCheckout {
                 source: source.clone(),
                 checkout: checkout.clone(),
@@ -958,13 +1441,13 @@ mod tests {
             assert_eq!(state.folder_checkout(folder).unwrap(), at);
         }
         let place = CheckoutPlace::at(&fix).unwrap();
-        assert_eq!(state.checkout_folder(&place).unwrap(), made);
+        assert_eq!(number(&place).unwrap(), made);
         assert_eq!((count(&state, "projects"), count(&state, "project_folders")), (1, 3));
         // A database that can't take the folder gives no number.
         let full = "CREATE TRIGGER full BEFORE INSERT ON project_folders BEGIN SELECT RAISE (ABORT, 'full'); END;";
         state.conn().execute_batch(full).unwrap();
         let other = CheckoutPlace::at(&disk.repository("other")).unwrap();
-        assert!(state.checkout_folder(&other).is_err());
+        assert!(number(&other).is_err());
         assert!(state.folder_checkout(FolderId(99)).is_err());
     }
 

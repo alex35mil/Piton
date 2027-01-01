@@ -30,7 +30,7 @@ impl Daemon {
             SessionRuntime::Host => {}
         }
         let workspace = place.workspace();
-        let trust = self.trust_state(&workspace)?;
+        let trust = self.place_trust(place)?;
         let launch_config = launch::resolve_config(&config, &workspace, &trust.filter())?;
         let prepared = launch::prepare(
             &config,
@@ -39,10 +39,11 @@ impl Daemon {
             &self.base_env,
             &workspace.path,
             runtime,
+            &launch::basis::Basis::before_fnox(place, &trust, &config.paths.home)?,
         )
         .await?;
         Ok(Lookup {
-            run: oneoff::Launch::new(place, &config, &prepared, &launch_config.mcp_hosts),
+            run: oneoff::Launch::new(place, &trust, &config, &prepared, &launch_config.mcp_hosts)?,
             config,
             workspace,
             launch_config,

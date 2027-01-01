@@ -8,9 +8,11 @@
 //! - [`table`]: the process table and each process's memory.
 //! - [`registry`]: the trees the daemon watches, by session, and the processes it couldn't stop.
 //! - [`quiet`]: running a command that's ended when it goes silent.
+//! - [`output`]: what a short command printed, whoever else has its pipes.
 //! - [`open_files`]: how many files the daemon may have open, and [`command`], which every program it starts begins with.
 
 pub mod open_files;
+pub mod output;
 pub mod quiet;
 pub mod registry;
 pub mod table;

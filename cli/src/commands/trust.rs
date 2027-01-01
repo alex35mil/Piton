@@ -10,7 +10,7 @@ use crate::{
     apps::TrustDecisionWire,
     config::{DaemonConfig, TrustSubject},
     daemon::{ControlRequest, ControlResponse},
-    trust::{TrustNeeded, TrustState},
+    trust::{Asked, NotCovered, Shown, TrustNeeded, TrustState},
 };
 
 pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
@@ -46,12 +46,15 @@ pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
             )
             .await;
             match response {
-                Ok(ControlResponse::Trust { source, trust }) => {
+                Ok(ControlResponse::Trust {
+                    source,
+                    repository,
+                    trust,
+                }) => {
                     match json {
                         true => println!(
                             "{}",
-                            serde_json::to_string(&serde_json::json!({"source": source, "trust": trust}))
-                                .unwrap_or_default()
+                            serde_json::json!({"source": source, "repository": repository, "trust": trust})
                         ),
                         false => print_state(&source, &trust),
                     }
@@ -60,11 +63,23 @@ pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
                 other => report(other),
             }
         }
-        TrustAction::Allow { workspace, grants, .. } => {
-            decide(config, here(workspace), about, TrustDecisionWire::Trusted, grants).await
+        TrustAction::Allow {
+            workspace,
+            grants,
+            repository,
+            ..
+        } => {
+            let shown = (grants, repository);
+            decide(config, here(workspace), about, TrustDecisionWire::Trusted, shown).await
         }
-        TrustAction::Deny { workspace, grants, .. } => {
-            decide(config, here(workspace), about, TrustDecisionWire::Declined, grants).await
+        TrustAction::Deny {
+            workspace,
+            grants,
+            repository,
+            ..
+        } => {
+            let shown = (grants, repository);
+            decide(config, here(workspace), about, TrustDecisionWire::Declined, shown).await
         }
         TrustAction::Reset {
             workspace,
@@ -104,24 +119,28 @@ pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
     }
 }
 
-/// Records a decision for `shown` (a JSON list), the grants another client displayed, so the daemon refuses when they
-/// changed since; without it, for the grants as they are now (what `status` printed to the user).
+/// Records a decision for `shown`, the grants (a JSON list) and the repository another client displayed, so the daemon
+/// refuses when either changed since; without them, for what's there now (what `status` printed to the user).
 async fn decide(
     config: &DaemonConfig,
     workspace: PathBuf,
     about: TrustSubject,
     decision: TrustDecisionWire,
-    shown: Option<String>,
+    shown: (Option<String>, Option<u64>),
 ) -> ExitCode {
-    let grants = match shown {
-        Some(json) => match serde_json::from_str::<crate::config::Grants>(&json) {
-            Ok(grants) => grants,
+    let shown = match shown {
+        (Some(json), Some(repository)) => match serde_json::from_str::<crate::config::Grants>(&json) {
+            Ok(grants) => Shown { repository, grants },
             Err(e) => {
                 eprintln!("piton: --grants must be a JSON list of grants: {e}");
                 return ExitCode::from(2);
             }
         },
-        None => match control(
+        (Some(_), None) | (None, Some(_)) => {
+            eprintln!("piton: give --grants and --repository together, both from `piton trust status --json`");
+            return ExitCode::from(2);
+        }
+        (None, None) => match control(
             &config.socket,
             ControlRequest::TrustStatus {
                 workspace: workspace.clone(),
@@ -130,7 +149,21 @@ async fn decide(
         )
         .await
         {
-            Ok(ControlResponse::Trust { trust, .. }) => grants_of(&trust),
+            Ok(ControlResponse::Trust {
+                source,
+                repository,
+                trust,
+            }) => match repository {
+                Some(repository) => Shown {
+                    repository,
+                    grants: grants_of(&trust),
+                },
+                None => {
+                    eprintln!("piton: no answer can be kept, so nothing was recorded");
+                    print_state(&source, &trust);
+                    return ExitCode::FAILURE;
+                }
+            },
             other => return report(other),
         },
     };
@@ -140,18 +173,19 @@ async fn decide(
             workspace,
             about,
             decision,
-            grants,
+            repository: shown.repository,
+            grants: shown.grants,
         },
     )
     .await
     {
-        Ok(ControlResponse::Trust { source, trust }) => {
+        Ok(ControlResponse::Trust { source, trust, .. }) => {
             print_state(&source, &trust);
             ExitCode::SUCCESS
         }
-        Ok(ControlResponse::TrustChanged { source, trust }) => {
+        Ok(ControlResponse::TrustChanged { source, trust, .. }) => {
             eprintln!(
-                "piton: the grants of {} changed since they were shown; nothing was recorded",
+                "piton: {} or its grants changed since they were shown; nothing was recorded",
                 source.display()
             );
             print_state(&source, &trust);
@@ -161,7 +195,7 @@ async fn decide(
     }
 }
 
-/// Exit code of `piton trust allow|deny --grants` when the grants changed since they were shown.
+/// Exit code of `piton trust allow|deny --grants --repository` when what was shown changed since.
 pub const EXIT_CHANGED: u8 = 4;
 
 fn grants_of(trust: &TrustState) -> crate::config::Grants {
@@ -169,6 +203,7 @@ fn grants_of(trust: &TrustState) -> crate::config::Grants {
         TrustState::NothingToTrust => Default::default(),
         TrustState::Trusted { grants, .. }
         | TrustState::Declined { grants, .. }
+        | TrustState::NotCovered { grants, .. }
         | TrustState::Needed { grants, .. } => grants.clone(),
     }
 }
@@ -184,12 +219,34 @@ fn print_state(source: &std::path::Path, trust: &TrustState) {
         }
         TrustState::Trusted { grants, resources, .. } => ("trusted", grants, resources, None),
         TrustState::Declined { grants, resources } => ("declined", grants, resources, None),
+        TrustState::NotCovered { why, grants, resources } => {
+            let word = match why {
+                NotCovered::UnknownClone => {
+                    "a worker Piton didn't make, which the trust in its project doesn't cover".to_string()
+                }
+                NotCovered::UnclearSettings { reason } => {
+                    format!("left out, since nobody can tell which repository its settings come from ({reason})")
+                }
+            };
+            println!("{}: {word}", source.display());
+            for line in contents(grants, resources, None) {
+                println!("{line}");
+            }
+            return;
+        }
         TrustState::Needed {
+            asked,
             grants,
             resources,
             added,
             ..
-        } => ("not decided", grants, resources, Some(added)),
+        } => {
+            let word = match asked {
+                Asked::FirstTime | Asked::NewGrants => "not decided",
+                Asked::AnotherRepository => "not decided (you answered for another repository that was here)",
+            };
+            (word, grants, resources, Some(added))
+        }
     };
     println!("{}: {word}", source.display());
     for line in contents(grants, resources, added) {
@@ -236,6 +293,10 @@ pub fn ask(needed: &TrustNeeded) -> Option<Answer> {
         return None;
     }
     let source = needed.source.display();
+    match needed.asked {
+        Asked::FirstTime | Asked::NewGrants => {}
+        Asked::AnotherRepository => eprintln!("{source} isn't the repository you answered for before."),
+    }
     match needed.about {
         TrustSubject::Repository => eprintln!("{source} isn't trusted yet. Trusting it applies:"),
         TrustSubject::Folder => eprintln!(
@@ -281,6 +342,7 @@ pub async fn answer(config: &DaemonConfig, needed: &TrustNeeded, answer: &Answer
             workspace: needed.source.clone(),
             about: needed.about,
             decision,
+            repository: needed.repository,
             grants: needed.grants.clone(),
         },
     )
@@ -289,7 +351,7 @@ pub async fn answer(config: &DaemonConfig, needed: &TrustNeeded, answer: &Answer
         Ok(ControlResponse::Trust { .. }) => Ok(()),
         // Changed while asked: the start asks again with what's there now.
         Ok(ControlResponse::TrustChanged { source, .. }) => {
-            eprintln!("piton: the grants of {} changed while you were asked", source.display());
+            eprintln!("piton: {} or its grants changed while you were asked", source.display());
             Ok(())
         }
         other => Err(report(other)),

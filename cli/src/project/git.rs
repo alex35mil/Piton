@@ -12,14 +12,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
-    io::{Read, Write},
+    io::Write,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use crate::processes::open_files::explain;
+use crate::processes::{
+    open_files::explain,
+    output::{Finished, finished, finished_within, output},
+};
 
 /// `git <args>` in `dir`: its trimmed stdout, or its message (stderr, else stdout) when it fails.
 pub fn read(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -33,7 +36,7 @@ pub fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
 
 /// The same, its stdout as Git wrote it: a file's content, or NUL-separated names.
 pub fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    stdout(command(dir, args)?.output())
+    stdout(output(&mut command(dir, args)?))
 }
 
 /// The same with `input` on its stdin.
@@ -55,7 +58,7 @@ fn fed(mut command: Command, input: &[u8]) -> Result<Vec<u8>, String> {
             Some(mut stdin) => stdin.write_all(input),
             None => Ok(()),
         });
-        let ran = child.wait_with_output();
+        let ran = finished(child);
         let written = writing.join();
         (
             ran,
@@ -123,7 +126,7 @@ pub(super) fn in_submodule(
     args: &[&str],
     env: &[(&str, &Path)],
 ) -> Result<Vec<u8>, String> {
-    stdout(prepared(dir, checkout, args, env)?.output())
+    stdout(output(&mut prepared(dir, checkout, args, env)?))
 }
 
 /// `git <args>`, one of [`PURE_READS`], on the repository whose Git folder is `folder`, whether or not its files are checked
@@ -158,39 +161,14 @@ pub fn answer(mut command: Command, input: &[u8]) -> Result<Output, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("can't run git: {}", explain(&e)))?;
-    // A few names, less than a pipe holds. A Git that ended without reading them says why itself.
+    // Less than a pipe holds: every caller's is empty. A Git that ended without reading it says why itself.
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input);
     }
-    let reader = |from: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut read = Vec::new();
-            from.map_or(Ok(0), |mut from| from.read_to_end(&mut read)).map(|_| read)
-        })
-    };
-    let out = reader(child.stdout.take().map(|out| Box::new(out) as _));
-    let err = reader(child.stderr.take().map(|err| Box::new(err) as _));
-    let until = Instant::now() + ANSWER;
-    let status = loop {
-        match child.try_wait().map_err(|e| format!("can't wait for git: {e}"))? {
-            Some(status) => break status,
-            None if Instant::now() < until => std::thread::sleep(Duration::from_millis(2)),
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("Git gave no answer in {}s", ANSWER.as_secs()));
-            }
-        }
-    };
-    let read = |reader: std::thread::JoinHandle<std::io::Result<Vec<u8>>>| match reader.join() {
-        Ok(read) => read.map_err(|e| format!("can't read git's answer: {e}")),
-        Err(_) => Err("can't read git's answer".into()),
-    };
-    Ok(Output {
-        status,
-        stdout: read(out)?,
-        stderr: read(err)?,
-    })
+    match finished_within(child, ANSWER).map_err(|e| format!("can't read git's answer: {e}"))? {
+        Finished::Ended(out) => Ok(out),
+        Finished::Late => Err(format!("Git gave no answer in {}s", ANSWER.as_secs())),
+    }
 }
 
 /// The path the user's own settings have for `key` in the repository at `dir`, a folder of `checkout`, whatever the
@@ -209,9 +187,9 @@ fn users_path_with(dir: &Path, checkout: &Path, key: &str, env: &[(&str, &Path)]
         "--get-all",
         key,
     ];
-    let output = stdout(prepared(dir, checkout, &args, env).ok()?.output()).ok()?;
+    let found = stdout(output(&mut prepared(dir, checkout, &args, env).ok()?)).ok()?;
     let agents = agents_folders(checkout);
-    let fields: Vec<&[u8]> = output.split(|byte| *byte == 0).collect();
+    let fields: Vec<&[u8]> = found.split(|byte| *byte == 0).collect();
     let (settings, _) = fields.as_chunks::<3>();
     settings
         .iter()

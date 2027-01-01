@@ -16,7 +16,7 @@ use crate::project::{
 pub fn of(source: &Path) -> Depot {
     let name = source.file_name().unwrap().to_string_lossy();
     Origin {
-        source,
+        source: &Repository::at(source).unwrap(),
         home: &source.with_file_name(format!("{name}.depot")),
         env: &std::env::vars().collect(),
         writable: &|_| false,
@@ -118,7 +118,7 @@ impl World {
     fn open_with(&self, writable: &[PathBuf]) -> Result<Depot, DepotRefusal> {
         let may = |file: &Path| writable.iter().any(|w| file.starts_with(w));
         Origin {
-            source: &self.path("source"),
+            source: &Repository::at(&self.path("source")).unwrap(),
             home: &self.path("state/git/1"),
             env: &self.env,
             writable: &may,
@@ -152,7 +152,7 @@ impl World {
     /// Brings the remote's `main` into the source, as an update does.
     fn update(&self) -> Result<(), String> {
         let (depot, source) = (self.open(), self.path("source"));
-        depot.seed(&source, &self.end("upload-pack"))?;
+        depot.seed(&Boxed(self), &source, &self.end("upload-pack"))?;
         self.fetch(&depot);
         let tip = git(&self.path("remote"), &["rev-parse", "HEAD"]);
         assert!(depot.has_commit(&tip));
@@ -179,7 +179,7 @@ impl GitRunner for Boxed<'_> {
             .env_clear()
             .envs(end.env);
         fed.to(&mut command);
-        output(command)
+        given(command)
     }
 
     fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
@@ -188,6 +188,10 @@ impl GitRunner for Boxed<'_> {
 
     fn remote(&self, command: Command, _silence: Duration) -> Result<String, CommandFailure> {
         output(command).map_err(|stderr| CommandFailure::Failed { stderr })
+    }
+
+    fn stands(&self) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -254,7 +258,7 @@ fn what_a_clone_names_runs_on_its_own_side() {
     ] {
         git(&source, &["config", key, &value]);
     }
-    depot.seed(&source, &world.end("upload-pack")).unwrap();
+    depot.seed(&Boxed(&world), &source, &world.end("upload-pack")).unwrap();
     world.fetch(&depot);
     let tip = git(&world.path("remote"), &["rev-parse", "HEAD"]);
     depot.give(&Boxed(&world), &source, "main", &tip).unwrap();
@@ -357,6 +361,45 @@ fn a_remembered_address_holds() {
     assert!(matches!(world.open_with(&[]), Err(DepotRefusal::Failed { .. })));
 }
 
+/// Finding Git and reading settings take a while: what comes to the path meanwhile has an address of its own, which is
+/// neither taken for this project's nor signed in to.
+#[test]
+fn another_repository_at_the_path_is_refused() {
+    for open in [false, true] {
+        let world = World::new();
+        let (source, home) = (world.path("source"), world.path("state/git/1"));
+        git(&world.root, &["clone", "-q", "remote", "theirs"]);
+        git(&world.path("theirs"), &["remote", "set-url", "origin", "/theirs"]);
+        let found = Repository::at(&source).unwrap();
+        let swap = |_: &Path| {
+            if world.path("theirs").exists() {
+                std::fs::rename(&source, world.path("away")).unwrap();
+                std::fs::rename(world.path("theirs"), &source).unwrap();
+            }
+            false
+        };
+        let origin = Origin {
+            source: &found,
+            home: &home,
+            env: &world.env,
+            writable: &swap,
+        };
+        let refused = match open {
+            true => origin.open().map(drop),
+            false => origin.addresses().map(drop),
+        };
+        assert!(matches!(refused, Err(DepotRefusal::Place(_))), "{refused:?}");
+        assert!(!world.path("theirs").exists(), "it came");
+        assert!(!is_remembered(&home));
+    }
+    let world = World::new();
+    let mut depot = world.open();
+    std::fs::rename(world.path("source"), world.path("away")).unwrap();
+    git(&world.root, &["clone", "-q", "remote", "source"]);
+    let refused = depot.login(&world.path("home"), &|_| false, Operation::Fetch);
+    assert!(matches!(refused, Err(DepotRefusal::Place(_))));
+}
+
 /// Said only when Git finds none either, however the section is written and wherever the settings are.
 #[test]
 fn no_remote_is_said_only_when_git_has_none() {
@@ -416,7 +459,7 @@ fn looking_at_once_keeps_one_address() {
             for _ in 0..8 {
                 scope.spawn(|| {
                     let origin = Origin {
-                        source: &source,
+                        source: &Repository::at(&source).unwrap(),
                         home: &home,
                         env: &world.env,
                         writable: &|_| false,
@@ -988,6 +1031,10 @@ impl GitRunner for Failing {
             false => self.git.remote(command, silence),
         }
     }
+
+    fn stands(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The server that failed is named, not the project's: in the retries, the error, and the advice.
@@ -1381,11 +1428,8 @@ fn each_address_has_its_own_login() {
     let mut fill = depot.command(&["-c", "core.askPass=", "credential", "fill"], &depot.env);
     let asked = world.path("asked");
     std::fs::write(&asked, "url=https://example.invalid/team/app.git\n\n").unwrap();
-    let said = output({
-        fill.stdin(std::fs::File::open(&asked).unwrap());
-        fill
-    })
-    .unwrap();
+    Fed::input(std::fs::File::open(&asked).unwrap()).to(&mut fill);
+    let said = given(fill).unwrap();
     assert!(
         said.contains("username=team") && said.contains("password=the-team"),
         "another account"
@@ -1956,6 +2000,10 @@ impl GitRunner for Losing {
             false => done,
         }
     }
+
+    fn stands(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn push_work(world: &World, commit: &Sha) -> Result<Pushed, PushRefusal> {
@@ -2202,7 +2250,7 @@ async fn a_push_in_the_real_sandbox() {
     let workspace = |checkout: &Path| crate::project::resolve(checkout).unwrap();
     let policy = crate::launch::git::policy_before_tools(&config, &env, &workspace(&request.source), &trust).unwrap();
     let mut depot = Origin {
-        source: &request.source,
+        source: &Repository::at(&request.source).unwrap(),
         home: &request.dir.join("push-state/git/1"),
         env: &env,
         writable: &|file| policy.decide(file, crate::launch::sandbox::Access::Write).allowed,
@@ -2217,7 +2265,7 @@ async fn a_push_in_the_real_sandbox() {
         )
         .unwrap();
     let clone = workspace(&request.clone);
-    let git = crate::launch::git::CheckoutGit::for_workspace(&config, &tools, &env, &clone, &trust, &login)
+    let git = crate::launch::git::CheckoutGit::for_workspace(&config, &tools, &env, &clone, None, &login)
         .await
         .unwrap();
     let outcome = request.outcome.clone();

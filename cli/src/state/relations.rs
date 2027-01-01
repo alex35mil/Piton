@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use super::{StateError, db::State, sqlite};
+use super::{StateError, db::State, projects::FoundSource, sqlite};
 use crate::{
     relations::{
         Change, ChildRecord, ChildView, Finish, FoundPart, ItemRead, Keeping, Kept, KeptItem, Lifecycle, LinkedRecord,
@@ -2025,11 +2025,11 @@ impl State {
 
     /// Saves a new session's record with its first prompt's `draft`, when it has one, and, when it was created for an
     /// item, has it take the item up (its first item), in one transaction: no read finds the session without the item it
-    /// was created for or its prompt.
-    pub fn create_session(&self, record: &Record, draft: Option<&Draft>) -> Result<()> {
+    /// was created for or its prompt. It's in the project of `from`, the source it was asked for.
+    pub fn create_session(&self, record: &Record, draft: Option<&Draft>, from: FoundSource) -> Result<()> {
         let tx = self.transaction()?;
         // On the transaction's connection, so they're part of it.
-        self.put_session(record)?;
+        self.put_session_from(record, Some(from))?;
         if let Some(draft) = draft {
             self.put_draft(draft)?;
         }
@@ -2946,8 +2946,13 @@ pub(super) mod tests {
             }))
             .unwrap();
         let prompt = draft(crate::session::DraftTarget::Session { session: 1 });
-        state.create_session(&record(1, Some(item(1))), Some(&prompt)).unwrap();
-        state.create_session(&record(2, None), None).unwrap();
+        let from = state
+            .source_found(&crate::project::repository::Repository::imagined(Path::new(SOURCE), 7))
+            .unwrap();
+        state
+            .create_session(&record(1, Some(item(1))), Some(&prompt), from)
+            .unwrap();
+        state.create_session(&record(2, None), None, from).unwrap();
         assert_eq!(state.drafts().unwrap(), [prompt]);
         assert_eq!(
             state.sessions().unwrap().iter().map(|r| r.key).collect::<Vec<_>>(),

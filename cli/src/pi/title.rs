@@ -44,7 +44,7 @@ pub async fn for_workspace(
 
 /// Reads the user's trust decision for a workspace's repository.
 pub type Trust<'a> =
-    dyn Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, launch::LaunchError> + Send + Sync + 'a;
+    dyn Fn(&CheckoutPlace) -> Result<crate::trust::WorkspaceTrust, launch::LaunchError> + Send + Sync + 'a;
 
 async fn within(
     context: &Context<'_>,
@@ -61,7 +61,7 @@ async fn within(
     }
     let place = workspace;
     let workspace = place.workspace();
-    let state = trust(&workspace)?;
+    let state = trust(place)?;
     let filter = state.filter();
     let launch_config = launch::resolve_config(config, &workspace, &filter)?;
     let pattern = pattern.map(str::to_owned);
@@ -72,9 +72,10 @@ async fn within(
         context.base_env,
         &workspace.path,
         runtime,
+        &launch::basis::Basis::before_fnox(place, &state, &config.paths.home)?,
     )
     .await?;
-    let run = oneoff::Launch::new(place, config, &prepared, &launch_config.mcp_hosts);
+    let run = oneoff::Launch::new(place, &state, config, &prepared, &launch_config.mcp_hosts)?;
     let pi = &config.pi.command;
     let pi_program = pi.first().map(String::as_str).unwrap_or("pi");
     let project_trusted = state.pi_trusts();
@@ -107,16 +108,7 @@ async fn within(
             found
         }
     }?;
-    generate(
-        &run,
-        context.tokens,
-        pi,
-        &found,
-        project_trusted,
-        &workspace.path,
-        prompt,
-    )
-    .await
+    generate(&run, context.tokens, pi, &found, project_trusted, prompt).await
 }
 
 /// How long pi may take to answer.
@@ -212,18 +204,17 @@ pub fn clean(answer: &str) -> Option<Title> {
     (!title.is_empty()).then_some(Title(title))
 }
 
-/// The title for `prompt`, run in `launch` in `workspace` with `found`'s model.
+/// The title for `prompt`, run in `launch` with `found`'s model.
 pub async fn generate(
     launch: &oneoff::Launch,
     tokens: &std::sync::Arc<crate::agent::Tokens>,
     pi: &[String],
     found: &Found,
     project_trusted: bool,
-    workspace: &std::path::Path,
     prompt: &str,
 ) -> Result<Title, TitleError> {
     let argv = command_line(pi, found, project_trusted);
-    let out = match launch.run(tokens, argv, workspace, prompt, TIMEOUT).await {
+    let out = match launch.run(tokens, argv, prompt, TIMEOUT).await {
         Ok(out) => out,
         Err(oneoff::RunError::Launch(e)) => return Err(TitleError::Launch(e)),
         Err(oneoff::RunError::TimedOut { after }) => return Err(TitleError::TimedOut { after }),
@@ -271,6 +262,7 @@ mod tests {
         .into();
         let launch = oneoff::Launch::new(
             &CheckoutPlace::at(dir.path()).unwrap(),
+            &crate::trust::WorkspaceTrust::nothing(),
             &crate::config::DaemonConfig::for_tests(),
             &crate::launch::Prepared::Host {
                 env,
@@ -279,21 +271,20 @@ mod tests {
                 fnox_files: Vec::new(),
             },
             &Default::default(),
-        );
+        )
+        .unwrap();
         (dir, launch)
     }
 
     async fn title_from(answer: &str, timeout: Duration) -> Result<Title, TitleError> {
-        let (dir, launch) = fake(answer);
+        let (_dir, launch) = fake(answer);
         let found = Found {
             model: crate::pi::models::ModelRef::new("faux", "faux-1"),
             extension: None,
         };
         let tokens = std::sync::Arc::new(crate::agent::Tokens::default());
         let argv = command_line(&["pi".into()], &found, false);
-        let out = launch
-            .run(&tokens, argv, dir.path(), "add a dark mode toggle", timeout)
-            .await;
+        let out = launch.run(&tokens, argv, "add a dark mode toggle", timeout).await;
         match out {
             Ok(out) if out.status.success() => clean(&out.stdout).ok_or(TitleError::Empty),
             Ok(out) => Err(TitleError::Failed {
@@ -366,7 +357,7 @@ mod tests {
             tokens: &tokens,
             providers: &cache,
         };
-        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let trust = |_: &CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
         let runtimes = match std::env::var_os("PITON_TEST_HELPER") {
             Some(_) => vec![SessionRuntime::Host, SessionRuntime::Sandbox],
             None => vec![SessionRuntime::Host],

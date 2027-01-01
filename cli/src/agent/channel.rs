@@ -17,7 +17,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::answer::Asks;
-use crate::session::{SessionKey, lock};
+use crate::{
+    launch::basis::Basis,
+    session::{SessionKey, lock},
+};
 
 /// The variable a sandboxed process reads its own token from: pi's session token, or a bash call's.
 pub const TOKEN_ENV: &str = "PITON_AGENT_TOKEN";
@@ -238,9 +241,16 @@ pub enum Unaccepted {
 pub struct Tokens {
     tokens: std::sync::Mutex<HashMap<String, Credential>>,
     pi: std::sync::Mutex<HashMap<SessionKey, PiProcess>>,
-    runs: std::sync::Mutex<HashMap<RunId, tokio::sync::oneshot::Sender<Option<String>>>>,
+    runs: std::sync::Mutex<HashMap<RunId, AwaitedRun>>,
     next_call: std::sync::atomic::AtomicU64,
     next_run: std::sync::atomic::AtomicU64,
+}
+
+/// A one-off run whose helper hasn't reported yet.
+#[derive(Debug)]
+struct AwaitedRun {
+    report: tokio::sync::oneshot::Sender<Option<String>>,
+    basis: std::sync::Arc<Basis>,
 }
 
 impl Tokens {
@@ -301,8 +311,8 @@ impl Tokens {
     }
 
     /// A launch token for a one-off run behind fnox: its helper reports fnox's proxy with it (`launched`), which the
-    /// returned guard receives. Forgotten when the guard drops.
-    pub fn issue_run(self: &std::sync::Arc<Self>) -> std::io::Result<RunToken> {
+    /// returned guard receives. Its program starts only while `basis` stands. Forgotten when the guard drops.
+    pub fn issue_run(self: &std::sync::Arc<Self>, basis: std::sync::Arc<Basis>) -> std::io::Result<RunToken> {
         let token = random_bytes_hex(32)?;
         let run = RunId(self.next_run.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let (report, reported) = tokio::sync::oneshot::channel();
@@ -313,7 +323,7 @@ impl Tokens {
                 starter: Starter::Starting,
             },
         );
-        lock(&self.runs).insert(run, report);
+        lock(&self.runs).insert(run, AwaitedRun { report, basis });
         Ok(RunToken {
             token,
             run,
@@ -322,12 +332,11 @@ impl Tokens {
         })
     }
 
-    /// A one-off run's helper reported its start, with fnox's proxy URL when it has one. False when the run ended.
+    /// A one-off run's helper reported its start, with fnox's proxy URL when it has one. False when the run ended, or what it
+    /// was decided from changed while fnox read its secrets: the helper doesn't start it then.
     pub fn run_launched(&self, run: RunId, upstream: Option<String>) -> bool {
-        match lock(&self.runs).remove(&run) {
-            Some(report) => report.send(upstream).is_ok(),
-            None => false,
-        }
+        let awaited = lock(&self.runs).remove(&run);
+        awaited.is_some_and(|awaited| awaited.basis.may_start().is_ok() && awaited.report.send(upstream).is_ok())
     }
 
     fn forget_run(&self, token: &str, run: RunId) {
@@ -1375,7 +1384,10 @@ mod tests {
         let pid = child.id() as i32;
         let tokens = Arc::new(Tokens::default());
         let session = tokens.issue_session(5, true).unwrap().launch.unwrap();
-        let run = tokens.issue_run().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let run = tokens
+            .issue_run(crate::launch::basis::tests::basis(dir.path(), None))
+            .unwrap();
         let answers = [(&session, Launch::Session(5)), (&run.token, Launch::Run(run.run))].map(|(token, launch)| {
             // Started as the child: this process, its parent, isn't its descendant.
             tokens.launch_started(token, pid);
@@ -1441,7 +1453,10 @@ mod tests {
     #[tokio::test]
     async fn a_run_token_reports_to_its_run() {
         let tokens = Arc::new(Tokens::default());
-        let mut issued = tokens.issue_run().unwrap();
+        let disk = crate::project::place::tests::Disk::new();
+        let app = disk.repository("app");
+        let basis = crate::launch::basis::tests::basis(&app, None);
+        let mut issued = tokens.issue_run(basis.clone()).unwrap();
         assert_eq!(tokens.accept(&issued.token, &peer(42, 42)), Err(Unaccepted::NotYet));
         issued.started(42);
         assert_eq!(tokens.accept(&issued.token, &peer(1, 1)), Err(Unaccepted::WrongProcess));
@@ -1457,7 +1472,13 @@ mod tests {
         assert_eq!(issued.reported().await, Some(Some("http://fnox".into())));
         assert!(!tokens.run_launched(run, None), "reported once");
 
-        let unused = tokens.issue_run().unwrap();
+        // Another repository came while fnox read its secrets.
+        let late = tokens.issue_run(basis.clone()).unwrap();
+        std::fs::rename(&app, disk.root.join("away")).unwrap();
+        disk.repository("app");
+        assert!(!tokens.run_launched(late.run, None), "its helper doesn't start it");
+
+        let unused = tokens.issue_run(basis).unwrap();
         let token = unused.token.clone();
         drop(unused);
         assert_eq!(tokens.accept(&token, &peer(42, 42)), Err(Unaccepted::UnknownToken));

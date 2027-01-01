@@ -568,9 +568,9 @@ pub enum StopReason {
     /// The daemon restarts it on its file (a credential refresh, the user's restart): attached clients reconnect, and
     /// prompts sent while it stops are refused with [`RESTARTING`].
     Restart,
-    /// fnox didn't read its secrets in time, so pi never started: the launch step starts it again another way. Nothing
-    /// can be lost, so it's stopped at once.
-    Stalled,
+    /// The launch step gives it up before its first prompt: fnox didn't read its secrets in time, so it's started again
+    /// another way, or its folder isn't the one that was checked. Nothing can be lost, so it's stopped at once.
+    GivenUp,
 }
 
 /// How a session's pi ended, as the session task tells the daemon.
@@ -589,7 +589,7 @@ impl PiEnd {
         match self {
             PiEnd::Stopped(StopReason::Requested) | PiEnd::Exited => EndReason::PiExited,
             PiEnd::Stopped(StopReason::DaemonShutdown) => EndReason::DaemonShutdown,
-            PiEnd::Stopped(StopReason::Restart | StopReason::Stalled) => EndReason::Restart,
+            PiEnd::Stopped(StopReason::Restart | StopReason::GivenUp) => EndReason::Restart,
         }
     }
 }
@@ -669,6 +669,8 @@ pub struct SessionHandle {
     pub limits: Option<Arc<launch::sandbox::Limits>>,
     /// The session's view, decided at launch: what `facts` answers.
     pub facts: Arc<crate::agent::facts::Facts>,
+    /// The repositories it was launched for.
+    pub basis: Arc<launch::basis::Basis>,
     /// The credential proxy pi started behind, when it did: its rules name the secrets pi's requests get.
     pub proxy: Option<Arc<launch::fnox::Proxy>>,
     /// Whether pi's process runs: at once without fnox; behind it, once the helper reports that fnox read the secrets and

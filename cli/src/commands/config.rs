@@ -291,6 +291,14 @@ fn print_trust(paths: &Paths, resolved: &Resolved) {
             crate::trust::TrustState::NothingToTrust => "nothing to trust".to_string(),
             crate::trust::TrustState::Trusted { .. } => "trusted".to_string(),
             crate::trust::TrustState::Declined { .. } => "declined: its grants are left out".to_string(),
+            crate::trust::TrustState::NotCovered { why, .. } => match why {
+                crate::trust::NotCovered::UnknownClone => {
+                    "not shared: Piton didn't make this worker, so its source's grants are left out".to_string()
+                }
+                crate::trust::NotCovered::UnclearSettings { reason } => {
+                    format!("unclear which repository its settings come from ({reason}): its grants are left out")
+                }
+            },
             crate::trust::TrustState::Needed { added, .. } => format!(
                 "not decided ({} grant(s) to decide): the next launch asks; `{allow}` answers ahead",
                 added.len()

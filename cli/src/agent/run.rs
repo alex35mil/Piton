@@ -19,7 +19,7 @@ use super::socket::{WakeOnDrop, Writer, send};
 use crate::{
     config::CommandPattern,
     daemon::Daemon,
-    launch::{Env, sandbox::Policy},
+    launch::{Env, basis::Basis, sandbox::Policy},
     processes::{self, AfterExit, Overuse, Process, Registry, Running},
     session::{Holds, SessionCmd, SessionKey},
 };
@@ -468,6 +468,11 @@ async fn execute(daemon: &Daemon, approved: &Approved, session: SessionKey, writ
         Ok(helper) => helper,
         Err(e) => return Some(RunLine::Error { message: e.to_string() }),
     };
+    let Some(handle) = daemon.session(session) else {
+        return Some(RunLine::Error {
+            message: "unknown or ended session".into(),
+        });
+    };
     if let Some(ran) = approved.runtime.ran()
         && !send(write, &RunLine::Ran(ran)).await
     {
@@ -495,6 +500,7 @@ async fn execute(daemon: &Daemon, approved: &Approved, session: SessionKey, writ
         runtime: &approved.runtime,
         spawn: &approved.spawn,
         cwd: &approved.cwd,
+        place: RunPlace::Checkout(&handle.basis),
         env: &env,
         timeout: approved.timeout.as_ref(),
         call: call.as_ref(),
@@ -714,11 +720,21 @@ pub struct RunSpec<'a> {
     pub runtime: &'a Runtime,
     pub spawn: &'a Spawn,
     pub cwd: &'a Path,
+    pub place: RunPlace<'a>,
     pub env: &'a Env,
     pub timeout: Option<&'a TimeLimit>,
     /// The call's token, bound to the run's process group once it starts.
     pub call: Option<&'a super::channel::CallToken>,
     pub owner: Owner<'a>,
+}
+
+/// Where a command works, which is looked at right before it starts: it may have waited for the user, or for the one before it.
+#[derive(Clone, Copy)]
+pub enum RunPlace<'a> {
+    /// A checkout, as it was found when the run was decided.
+    Checkout(&'a Basis),
+    /// A folder Piton made for it.
+    Own,
 }
 
 /// Whose a run's processes are.
@@ -779,6 +795,10 @@ fn begin(spec: &RunSpec<'_>, input: Stdio) -> Result<Started, String> {
         }
     };
     let program = command.as_std().get_program().to_string_lossy().into_owned();
+    match spec.place {
+        RunPlace::Checkout(basis) => basis.checkout_stays().map_err(|e| e.to_string())?,
+        RunPlace::Own => {}
+    }
     command
         .current_dir(spec.cwd)
         .stdin(input)
@@ -1013,6 +1033,40 @@ mod tests {
         assert_eq!(PiShell::read(&env, home, &workspace).command("ls"), "set -e\nls");
     }
 
+    /// It may have waited long for the user's yes.
+    #[tokio::test]
+    async fn a_command_runs_only_in_the_checkout_it_was_decided_for() {
+        let disk = crate::project::place::tests::Disk::new();
+        let app = disk.repository("app");
+        let basis = crate::launch::basis::tests::basis(&app, None);
+        let processes = std::sync::Arc::default();
+        let env: Env = [("PATH".to_string(), "/usr/bin:/bin".to_string())].into();
+        let host = Runtime::Host { by: Why::Approval };
+        let spawn = sh("touch ran");
+        let touch = || {
+            collect(RunSpec {
+                helper: Path::new("/nowhere"),
+                runtime: &host,
+                spawn: &spawn,
+                cwd: &app,
+                place: RunPlace::Checkout(&basis),
+                env: &env,
+                timeout: None,
+                call: None,
+                owner: owner(&processes),
+            })
+        };
+        assert_eq!(touch().await.1, exited(0));
+        std::fs::rename(&app, disk.root.join("away")).unwrap();
+        disk.repository("app");
+        let (_, end) = touch().await;
+        assert!(
+            matches!(&end, RunEnd::Failed { reason } if reason.contains("another repository")),
+            "{end:?}"
+        );
+        assert!(!app.join("ran").exists());
+    }
+
     #[tokio::test]
     async fn output_streams_and_the_exit_code_returns() {
         let processes = std::sync::Arc::default();
@@ -1030,6 +1084,7 @@ mod tests {
             runtime: &sandboxed,
             spawn: &sh("echo out; echo err >&2; pwd; echo cmd-x=$X; exit 3"),
             cwd: dir.path(),
+            place: RunPlace::Own,
             env: &env,
             timeout: None,
             call: None,
@@ -1053,6 +1108,7 @@ mod tests {
             runtime: &host,
             spawn: &sh("echo policy=${PITON_SANDBOX_POLICY:-none} cmd-x=$X; pwd; exit 4"),
             cwd: dir.path(),
+            place: RunPlace::Own,
             env: &env,
             timeout: None,
             call: None,
@@ -1091,6 +1147,7 @@ mod tests {
                 runtime: &runtime,
                 spawn: &argv,
                 cwd: dir.path(),
+                place: RunPlace::Own,
                 env: &env,
                 timeout: None,
                 call: None,
@@ -1221,6 +1278,7 @@ mod tests {
             // On the host the shell is the run's first process: its pid is the group's.
             spawn: &sh("echo $$"),
             cwd: dir.path(),
+            place: RunPlace::Own,
             env: &env,
             timeout: None,
             call: Some(&call),
@@ -1331,6 +1389,7 @@ mod tests {
             runtime,
             spawn,
             cwd: dir,
+            place: RunPlace::Own,
             env,
             timeout,
             call: None,
@@ -1405,6 +1464,7 @@ mod tests {
             runtime: &host,
             spawn: &grows,
             cwd: dir.path(),
+            place: RunPlace::Own,
             env: &env,
             timeout: Some(&limit),
             call: None,

@@ -327,6 +327,7 @@ fn handle(
             about,
             source,
             decision,
+            repository,
             grants,
         } => {
             crate::log!("view client {watcher}: trust decision for {}", source.display());
@@ -347,9 +348,9 @@ fn handle(
                                     source,
                                 },
                                 decision.into(),
-                                &grants,
+                                &crate::trust::Shown { repository, grants },
                             )
-                            .map(|decided| json!({"trust": decided.state}))
+                            .map(|status| json!({"trust": status.decided.state}))
                             .map_err(|e| e.to_string())
                     })
                     .await

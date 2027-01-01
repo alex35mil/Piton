@@ -248,7 +248,7 @@ async fn policy(
         crate::agent::facts::View::NoSession => {
             // Without the user's answers, only their own fnox files.
             if let Ok(trust) = crate::trust::read_state(&db, &workspace, &config.paths) {
-                let recorded = |key: crate::state::TrustKey<'_>| crate::state::read_trust(&db, key);
+                let recorded = crate::trust::ReadOnly(&db);
                 filter.fnox = launch::with_fnox_question(trust, &tools, &base, &workspace, &config.paths, &recorded)
                     .map_err(|e| e.to_string())?
                     .filter()

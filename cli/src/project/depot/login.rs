@@ -3,10 +3,10 @@
 //! answers stay in memory: they're compared, never printed, stored, or passed on.
 
 use std::{
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use super::{
@@ -19,7 +19,10 @@ use super::{
 };
 use crate::{
     launch::Env,
-    processes::open_files::explain,
+    processes::{
+        open_files::explain,
+        output::{Finished, finished, finished_within},
+    },
     project::{
         passed_on::PassedOn,
         remote::{host_of, short_ssh},
@@ -142,7 +145,11 @@ fn get(helper: &Helper) -> Vec<String> {
 }
 
 /// Runs `helper` as `command`, asked `about` a login.
-fn ask(helper: &Helper, mut command: Command, about: &str) -> Result<Outcome, String> {
+fn ask(helper: &Helper, command: Command, about: &str) -> Result<Outcome, String> {
+    ask_within(helper, command, about, PATIENCE)
+}
+
+fn ask_within(helper: &Helper, mut command: Command, about: &str, limit: Duration) -> Result<Outcome, String> {
     let mut child = command
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
@@ -154,32 +161,13 @@ fn ask(helper: &Helper, mut command: Command, about: &str) -> Result<Outcome, St
         // It may have failed already, and then says so by its status.
         let _ = stdin.write_all(format!("{about}\n").as_bytes());
     }
-    // Read beside the wait, or a helper that says much would wait for us.
-    fn heard(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
-        std::thread::spawn(move || {
-            let mut said = Vec::new();
-            if let Some(mut from) = from {
-                let _ = from.read_to_end(&mut said);
-            }
-            String::from_utf8_lossy(&said).into_owned()
-        })
-    }
-    let (out, err) = (heard(child.stdout.take()), heard(child.stderr.take()));
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
-            None if started.elapsed() > PATIENCE => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("it gave no answer for {}s", PATIENCE.as_secs()));
-            }
-            None => std::thread::sleep(Duration::from_millis(10)),
+    match finished_within(child, limit).map_err(|e| format!("its answer can't be read: {e}"))? {
+        Finished::Ended(out) => {
+            let said = |said: &[u8]| String::from_utf8_lossy(said).into_owned();
+            helper.outcome(out.status.code(), &said(&out.stdout), &said(&out.stderr))
         }
-    };
-    let said =
-        |heard: std::thread::JoinHandle<String>| heard.join().map_err(|_| "its answer can't be read".to_string());
-    helper.outcome(status.code(), &said(out)?, &said(err)?)
+        Finished::Late => Err(format!("it gave no answer for {}s", limit.as_secs())),
+    }
 }
 
 /// The settings about `http` the depot's Git gets: how to reach a server, and a client's certificate by its path.
@@ -326,6 +314,7 @@ impl Depot {
         writable: &dyn Fn(&Path) -> bool,
         operation: Operation,
     ) -> Result<Login, DepotRefusal> {
+        super::still(&self.source)?;
         let own = self.addresses_for(operation);
         let modules: Vec<(String, Address)> = match operation {
             Operation::Fetch => {
@@ -434,7 +423,7 @@ impl Depot {
 
     fn failed(&self, message: String) -> DepotRefusal {
         DepotRefusal::Failed {
-            checkout: self.source.clone(),
+            checkout: self.source.path().to_path_buf(),
             message,
         }
     }
@@ -458,7 +447,7 @@ impl Depot {
         for address in std::iter::once(&self.origin)
             .chain(push)
             .cloned()
-            .chain(large_files.filter_map(|(_, url)| Address::parse(url, &self.source).ok()))
+            .chain(large_files.filter_map(|(_, url)| Address::parse(url, self.source.path()).ok()))
         {
             if !all.contains(&address) {
                 all.push(address);
@@ -645,7 +634,7 @@ impl Depot {
         operation: Operation,
         login: &mut Login,
     ) -> Result<Vec<Setting>, DepotRefusal> {
-        let source = self.source.clone();
+        let source = self.source.path().to_path_buf();
         let failed = |message: String| DepotRefusal::Failed {
             checkout: source.clone(),
             message,
@@ -753,7 +742,7 @@ fn telling_helpers(mut command: Command, url: &str) -> Result<String, String> {
         let _ = stdin.write_all(format!("url={url}\n\n").as_bytes());
     }
     // It fails in the end: nobody gave it a login.
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let out = finished(child).map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -791,6 +780,28 @@ pub(super) fn passes(setting: &Setting) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// It may be asking the user, who isn't there. What else has its pipes isn't waited for either.
+    #[test]
+    fn a_helper_that_never_answers_is_ended() {
+        let helper = Helper::Gh {
+            program: "/bin/sh".into(),
+        };
+        let asked = |script: &str| {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            ask_within(&helper, command, "protocol=https", Duration::from_millis(500))
+        };
+        let started = std::time::Instant::now();
+        for script in ["sleep 20", "sleep 20 & wait"] {
+            let Err(refused) = asked(script) else {
+                panic!("{script}")
+            };
+            assert!(refused.contains("no answer"), "{refused}");
+        }
+        assert!(matches!(asked("sleep 20 & echo password=x"), Ok(Outcome::Login(login)) if login == "x"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 
     #[test]
     fn an_address_as_git_gives_it_to_ssh() {

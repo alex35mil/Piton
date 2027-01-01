@@ -88,9 +88,8 @@ public enum Request: Sendable, Hashable {
     case workerKeep(path: String)
     /// Try again to remove what's left of a deleted worker's files.
     case workerClear(path: String)
-    /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
-    case trustDecide(
-        workspace: String, about: TrustNeeded.Subject, source: String, decision: TrustDecision, grants: [String])
+    /// The user's answer to a question `workspace` asked: for the repository and the grants it showed them.
+    case trustDecide(workspace: String, TrustNeeded, decision: TrustDecision)
     case sessionStop(SessionKey)
     /// Restarts a live session on its conversation; without `interrupt`, one that would lose something isn't touched.
     case sessionRestart(SessionKey, interrupt: Bool)
@@ -446,13 +445,14 @@ public enum Request: Sendable, Hashable {
         case .workerClear(let path):
             fields["type"] = .string("worker.clear")
             fields["path"] = .string(path)
-        case .trustDecide(let workspace, let about, let source, let decision, let grants):
+        case .trustDecide(let workspace, let needed, let decision):
             fields["type"] = .string("trust.decide")
             fields["workspace"] = .string(workspace)
-            fields["about"] = .string(about.rawValue)
-            fields["source"] = .string(source)
+            fields["about"] = .string(needed.about.rawValue)
+            fields["source"] = .string(needed.source)
             fields["decision"] = .string(decision.rawValue)
-            fields["grants"] = .array(grants.map { .string($0) })
+            fields["repository"] = .integer(Int64(needed.repository))
+            fields["grants"] = .array(needed.grants.map { .string($0) })
         case .sessionStop(let key):
             fields["type"] = .string("session.stop")
             session(key)

@@ -568,7 +568,12 @@ enum ListRowSpacing {
     static let gap: CGFloat = 4
 
     init(_ line: GroupLine) {
-        self = line.closesGroup ? .closingGroup : .inGroup
+        switch line.item {
+        // A thread of a project without a chat: in no group.
+        case .session where line.rails.isEmpty: self = .row
+        case .session, .chat, .projectChat, .header, .covered, .pile:
+            self = line.closesGroup ? .closingGroup : .inGroup
+        }
     }
 }
 

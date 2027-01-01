@@ -224,7 +224,8 @@ impl Destination<'_> {
             let all = ["+refs/heads/*:refs/remotes/origin/*".to_string()];
             with.remote(depot.server(), depot.fetch_refs(&sends, &all))?;
         }
-        depot.take(with.checkout, &sends, &format!("+refs/heads/{branch}:{TAKEN}"))?;
+        let branch = format!("+refs/heads/{branch}:{TAKEN}");
+        depot.take(with.runner, with.checkout, &sends, &branch)?;
         Ok(depot.local(&["rev-parse", "--verify", TAKEN])?)
     }
 

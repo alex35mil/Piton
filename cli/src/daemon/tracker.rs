@@ -19,17 +19,14 @@ pub(super) struct TrackerReads<'d, T, W> {
     pub launch_trust: Box<LaunchTrustOf<'d>>,
 }
 
-/// What a launch in a workspace follows.
-type LaunchTrustOf<'d> = dyn Fn(
-        &crate::project::Workspace,
-        crate::trust::WorkspaceTrust,
-    ) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
+/// What a launch in a place follows.
+type LaunchTrustOf<'d> = dyn Fn(&CheckoutPlace, crate::trust::WorkspaceTrust) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
     + Send
     + Sync
     + 'd;
 
-/// What the user said to a subject of a workspace's project.
-type StandingOf<'d> = dyn Fn(&CheckoutPlace, &Subject) -> Result<Standing, crate::state::StateError> + Send + Sync + 'd;
+/// What the user said to a subject of a place's project.
+type StandingOf<'d> = dyn Fn(&CheckoutPlace, &Subject) -> Result<Standing, TrackerError> + Send + Sync + 'd;
 
 impl Daemon {
     /// The daemon's answers a tracker read asks for.
@@ -37,16 +34,14 @@ impl Daemon {
         &self,
     ) -> TrackerReads<
         '_,
-        impl Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
-        + Send
-        + Sync,
-        impl Fn(&Path) -> Vec<crate::relations::WorkerRow> + Send + Sync,
+        impl Fn(&CheckoutPlace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> + Send + Sync,
+        impl Fn(&CheckoutPlace) -> Vec<crate::relations::WorkerRow> + Send + Sync,
     > {
         TrackerReads {
-            trust: |workspace: &crate::project::Workspace| self.files_trust(workspace),
-            workers: |source: &Path| self.worker_rows(source),
+            trust: |place: &CheckoutPlace| self.place_files_trust(place),
+            workers: |place: &CheckoutPlace| self.place_worker_rows(place),
             standing: Box::new(|place: &CheckoutPlace, subject: &Subject| self.standing(place, subject)),
-            launch_trust: Box::new(|workspace: &crate::project::Workspace, files| self.launch_trust(workspace, files)),
+            launch_trust: Box::new(|place: &CheckoutPlace, files| self.launch_trust(place, files)),
         }
     }
 
@@ -57,10 +52,8 @@ impl Daemon {
         reads: &'a TrackerReads<'a, T, W>,
     ) -> tracker::Context<'a>
     where
-        T: Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
-            + Send
-            + Sync,
-        W: Fn(&Path) -> Vec<crate::relations::WorkerRow> + Send + Sync,
+        T: Fn(&CheckoutPlace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> + Send + Sync,
+        W: Fn(&CheckoutPlace) -> Vec<crate::relations::WorkerRow> + Send + Sync,
     {
         tracker::Context {
             config,

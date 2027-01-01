@@ -41,7 +41,7 @@ const saving = (files, from) => ({
 /// A session at the trusted `ctx.source` that asks for writes and answers the question each one asks.
 export async function writing(ctx, runtime = "host", checkout = "source") {
     const status = await cli(ctx, ["trust", "status", "--json"]);
-    const trusted = await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants)]);
+    const trusted = await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants), "--repository", String(status.json.repository)]);
     assert.equal(trusted.code, 0, trusted.err);
     const c = viewClient(join(ctx.dir, "state/piton.sock"));
     const { key, token, relay } = await piSession(c, ctx.source, checkout, runtime);

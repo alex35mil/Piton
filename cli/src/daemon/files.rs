@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use super::{Caller, Daemon, DraftTargetRequest, RouteError, places::checkout_place};
+use super::{Caller, Daemon, DraftTargetRequest, RouteError};
 use crate::{
     apps::PromptPlace,
     chat::ChatId,
@@ -63,7 +63,7 @@ impl Daemon {
         checkout: NewCheckout,
         item: Option<&TrackerItem>,
     ) -> Result<ListedCheckout, RouteError> {
-        let place = checkout_place(&project, &checkout)?;
+        let place = self.checkout_place(&project, &checkout)?;
         Ok(match checkout {
             NewCheckout::Source | NewCheckout::Worker { .. } => {
                 ListedCheckout::Existing(place.checkout().to_path_buf())

@@ -1024,7 +1024,8 @@ public final class Store {
                     chat, messageID: message.id, text: message.text, mode: message.mode, draft: message.draft)
                 switch sent {
                 case .session(let session, let point): return .message(session, point)
-                case .trustNeeded: return .message(message.session, nil)
+                // Nobody has it: it waits, failed, for Retry.
+                case .trustNeeded(let needed): throw Connection.RequestError.refused(needed.refusal)
                 }
             }
         case .text(let draft):
@@ -1720,8 +1721,8 @@ public final class Store {
         try await read { try await $0.searchTracker(project: project, query: query) }
     }
 
-    /// Records the user's answer to the trust question, for the grants it showed. Throws when it failed (for example,
-    /// the grants changed since, so the question must be asked again).
+    /// Records the user's answer to the trust question `needed`. Throws when it failed (for example, the repository or its
+    /// grants changed since, so the question must be asked again).
     public func decideTrust(workspace: String, _ needed: TrustNeeded, _ decision: TrustDecision) async throws {
         try await require().decideTrust(workspace: workspace, needed, decision)
     }
@@ -2214,8 +2215,8 @@ public final class Store {
             switch a.name.localizedStandardCompare(b.name) {
             case .orderedAscending: true
             case .orderedDescending: false
-            // Two checkouts of the same name: by path.
-            case .orderedSame: a.path < b.path
+            // Two checkouts of the same name: by path, and two projects that had one path: the later one first.
+            case .orderedSame: a.path == b.path ? a.id > b.id : a.path < b.path
             }
         }
     }
@@ -2357,11 +2358,13 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
     public var sessionCount: Int { threads.count + sessions.count + drafts.count }
 
     /// The project's chat with the threads `shown` keeps under it, as the list's rows: the chat's row heads them with
-    /// the groups' rails, as a parent's chat heads its Tasks. Its row alone, with no rail, when none is shown; nothing
-    /// without a chat.
+    /// the groups' rails, as a parent's chat heads its Tasks. Its row alone, with no rail, when none is shown. Without a
+    /// chat, the threads alone, each a row of its own: another project can have the path by now, and the chat with it.
     public func chatLines(_ shown: (SessionEntry) -> Bool) -> [GroupLine] {
-        guard let chat else { return [] }
         let kept = threads.filter(shown)
+        guard let chat else {
+            return kept.map { GroupLine(item: .session($0), rails: [], opensGroup: false, covers: nil) }
+        }
         var lines = [GroupLine(item: .projectChat(chat), rails: [], opensGroup: !kept.isEmpty, covers: nil)]
         for (index, thread) in kept.enumerated() {
             let rail: GroupLine.Rail = index == kept.count - 1 ? .turn : .through

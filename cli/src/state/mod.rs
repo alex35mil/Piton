@@ -10,6 +10,7 @@
 //!   tracker items.
 //! - [`blockers`]: what blocks started workflow entities.
 //! - [`projects`]: projects and their folders (sources, workers' clones), with the machine and scope they're in.
+//! - [`trust`]: the user's decisions about repositories' grants, and whose local files are.
 //! - [`items`]: the user's work: items, their comments, labels, order, and the states they had.
 //! - [`attempts`]: the attempts at items: their stages, branches, deliveries, pull requests, and merges.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
@@ -27,8 +28,8 @@
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
-//! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
-//! each repository's grants, `crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
+//! Tables are added by the work that needs them: `host` (this host's identity), `trust`, `folder_trust`, `fnox_trust`,
+//! `local_file_sightings`, and `local_file_claims` (`crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`, `state_changes`, `session_tracker_items`,
 //! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `remote_items` (`crate::work`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
@@ -70,6 +71,7 @@ mod relations;
 mod sessions;
 mod trackers;
 mod transfer;
+mod trust;
 mod unread;
 mod worker_deletions;
 
@@ -86,14 +88,16 @@ pub use self::trackers::copies::{Choice, Finishing, OpenQuestion, QuestionId, Se
 pub use self::{
     blockers::WaitedFor,
     chats::Hit,
-    db::{Decision, FILE, State, TrustKey, TrustRecord},
+    db::{FILE, State},
     devices::NotifiedDevice,
     preview_comments::Added,
     project_apps::KeptProjectApp,
+    projects::FoundSource,
     relations::StatusPublication,
     sessions::check_draft,
     trackers::Declined,
-    transfer::{check, export, import, read_trust, read_workers},
+    transfer::{check, export, import, read_local_file, read_trust, read_workers},
+    trust::{Decision, TrustAnswer, TrustKey, TrustRecord, TrustRow},
 };
 
 #[derive(Debug, thiserror::Error)]

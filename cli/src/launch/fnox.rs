@@ -25,13 +25,15 @@
 use std::{
     path::{Path, PathBuf},
     process::Output,
+    sync::Arc,
     time::Duration,
 };
 
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 use super::{
-    Env,
+    Env, LaunchError,
+    basis::Basis,
     fnox_daemon::{Attempt, FnoxDaemon, Reading, Stall},
     fnox_files::{Fnox, FnoxFiles, Folder, Place},
     sandbox::{Access, Policy, Provenance, Source},
@@ -67,6 +69,30 @@ pub struct Proxy {
     pub secrets: Vec<SecretDefinition>,
     /// Whether fnox's daemon answers: shared by every launch.
     pub daemon: FnoxDaemon,
+    /// What `folder` was decided from.
+    pub decided: Decided,
+}
+
+/// What the folder fnox runs in was decided from, for deciding it again before each run: one can wait long for the one before
+/// it, and a file of the user's own can lead into a repository by then, as a repository's can change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decided {
+    pub workspace: PathBuf,
+    pub checkout: PathBuf,
+    pub home: PathBuf,
+    pub approval: Approval,
+}
+
+#[cfg(test)]
+impl Decided {
+    pub fn for_tests(workspace: &Path) -> Self {
+        Self {
+            workspace: workspace.into(),
+            checkout: workspace.into(),
+            home: "/h".into(),
+            approval: Approval::Own,
+        }
+    }
 }
 
 /// Where one fnox secret is defined, without its value: its name, how it's stored (`fnox list`'s type: `provider (op)`,
@@ -309,9 +335,43 @@ impl Proxy {
 
     /// The value of `secret`, as fnox resolves it for this launch with the environment its checks ran with:
     /// `fnox --non-interactive get <secret>`. An unresolved secret is an error with fnox's message, never an empty
-    /// value.
-    pub async fn get(&self, secret: &str) -> Result<String, FnoxError> {
-        let out = self.daemon.read(|reading| self.try_get(secret, reading)).await?;
+    /// value. `basis`, with this proxy, says what it's for: each try looks again.
+    pub async fn get(&self, secret: &str, basis: &Arc<Basis>) -> Result<String, LaunchError> {
+        let attempt = async |reading| {
+            let mut command = self.get_command(secret, reading);
+            let fresh = basis.look().await?;
+            let child = fresh.start(own_session(&mut command), &self.folder)?;
+            Ok::<_, LaunchError>(self.read_secret(secret, reading, child).await?)
+        };
+        Ok(Self::secret_value(secret, self.daemon.read(attempt).await?)?)
+    }
+
+    /// The value of `secret` from the user's own setup alone, which [`prepare`] found for their home folder: for a server they
+    /// agreed to (`tracker/credential.rs`). It's for no checkout, so there's no [`Basis`]: each try decides again that only
+    /// their own files count.
+    pub async fn get_own(&self, secret: &str) -> Result<String, FnoxError> {
+        let (workspace, home) = (&self.decided.workspace, &self.decided.home);
+        match &self.decided.approval {
+            Approval::Own if workspace == home => {}
+            Approval::Own | Approval::Approved { .. } => {
+                return Err(FnoxError::Changed {
+                    workspace: workspace.clone(),
+                });
+            }
+        }
+        let attempt = async |reading| {
+            self.check_files().await?;
+            let mut command = self.get_command(secret, reading);
+            let child = own_session(&mut command)
+                .current_dir(&self.folder)
+                .spawn()
+                .map_err(FnoxError::Spawn)?;
+            self.read_secret(secret, reading, child).await
+        };
+        Self::secret_value(secret, self.daemon.read(attempt).await?)
+    }
+
+    fn secret_value(secret: &str, out: Output) -> Result<String, FnoxError> {
         let value = String::from_utf8_lossy(&out.stdout)
             .trim_end_matches(['\r', '\n'])
             .to_string();
@@ -324,22 +384,54 @@ impl Proxy {
         }
     }
 
-    /// One run of `fnox get`, read as `reading` says: what it printed.
-    async fn try_get(&self, secret: &str, reading: Reading) -> Result<Attempt<Output>, FnoxError> {
+    /// Refuses when fnox would run elsewhere by now: a repository's files aren't the approved ones any more, or the user's
+    /// own don't stand alone.
+    pub async fn check_files(&self) -> Result<(), FnoxError> {
+        let (program, env) = (self.program.clone(), self.env.clone());
+        let (folder, decided) = (self.folder.clone(), self.decided.clone());
+        let checked = tokio::task::spawn_blocking(move || {
+            let fnox = Fnox {
+                program: &program,
+                env: &env,
+            };
+            let place = Place {
+                workspace: &decided.workspace,
+                checkout: &decided.checkout,
+                home: &decided.home,
+            };
+            let found = FnoxFiles::find(fnox, place)?;
+            let contents = found.contents(place)?;
+            match found.folder(fnox, place, &decided.approval, contents.as_ref())?.folder == folder {
+                true => Ok(()),
+                false => Err(FnoxError::Changed {
+                    workspace: decided.workspace.clone(),
+                }),
+            }
+        });
+        checked
+            .await
+            .unwrap_or_else(|e| Err(FnoxError::Spawn(std::io::Error::other(e))))
+    }
+
+    /// One run of `fnox get`, which reads as `reading` says.
+    fn get_command(&self, secret: &str, reading: Reading) -> Command {
         let mut command = Command::from(command(&self.program.program));
         command
             .args(&self.program.args)
             .arg("--non-interactive")
             .args(reading.args())
             .args(["--if-missing", "error", "get", secret])
-            .current_dir(&self.folder)
             .env_clear()
             .envs(&self.env)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let child = own_session(&mut command).spawn().map_err(FnoxError::Spawn)?;
+        command
+    }
+
+    /// What `child`, started from [`Proxy::get_command`], printed.
+    async fn read_secret(&self, secret: &str, reading: Reading, child: Child) -> Result<Attempt<Output>, FnoxError> {
         // The secret store's program goes with a read that's given up.
         let _processes = child.id().map(|pid| StopOnDrop::new(pid as i32, Leader::Fnox));
         match tokio::time::timeout(reading.wait(), child.wait_with_output()).await {
@@ -616,6 +708,12 @@ fn prepare_now(
             daemon,
             program,
             env,
+            decided: Decided {
+                workspace: place.workspace.to_path_buf(),
+                checkout: place.checkout.to_path_buf(),
+                home: place.home.to_path_buf(),
+                approval: approval.clone(),
+            },
         }),
         closed,
     })
@@ -893,6 +991,7 @@ mod tests {
                 program: "/bin/fnox".into(),
                 args: vec!["-P".into(), "agent".into()],
             },
+            decided: Decided::for_tests(Path::new("/w")),
             folder: PathBuf::new(),
             env: Env::new(),
             rules: vec![],
@@ -922,31 +1021,145 @@ mod tests {
         );
     }
 
-    /// `fnox get` waiting for a daemon that's stuck is given up with what it started, and read without the daemon. Takes
-    /// as long as the wait does.
-    #[tokio::test]
-    async fn a_get_goes_around_a_stuck_daemon() {
-        let dir = tempfile::tempdir().unwrap();
-        let script =
-            "case \"$*\" in *--no-daemon*) echo value ;; *clear*) ;; *) sleep 300 & echo $! > waiting; wait ;; esac";
+    /// A `fnox get` with the user's own file, above the project `app`, whose daemon is stuck; `meanwhile` happens while the
+    /// first try waits. What it came to, and the process that waited.
+    async fn stalled_get(
+        meanwhile: impl FnOnce(&crate::project::place::tests::Disk),
+    ) -> (Result<String, LaunchError>, nix::unistd::Pid) {
+        let disk = crate::project::place::tests::Disk::new();
+        let app = disk.repository("app");
+        let own = disk.root.join("own");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::write(own.join("fnox.toml"), "").unwrap();
+        let script = "case \"$*\" in config-files) [ \"$PWD\" = / ] || echo \"$OWN\" ;; *--no-daemon*) echo value ;; \
+                      *clear*) ;; *) sleep 300 & echo $! > waiting; wait ;; esac";
+        let env = [
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+            ("OWN".to_string(), own.join("fnox.toml").to_string_lossy().into_owned()),
+        ];
         let proxy = Proxy {
             program: Program {
                 program: "/bin/sh".into(),
                 args: vec!["-c".into(), script.into(), "fnox".into()],
             },
-            folder: dir.path().to_path_buf(),
-            env: [("PATH".to_string(), "/usr/bin:/bin".to_string())].into(),
+            folder: disk.root.clone(),
+            env: env.into(),
             rules: vec![],
             secrets: vec![],
             daemon: Default::default(),
+            decided: Decided {
+                home: disk.root.clone(),
+                ..Decided::for_tests(&app)
+            },
         };
-        assert_eq!(proxy.get("TOKEN").await.unwrap(), "value");
-        let waiting = std::fs::read_to_string(dir.path().join("waiting")).unwrap();
-        let waiting = nix::unistd::Pid::from_raw(waiting.trim().parse().unwrap());
-        assert!(
-            nix::sys::signal::kill(waiting, None).is_err(),
-            "what the first try started is gone"
+        let basis = crate::launch::basis::tests::basis(&app, Some(proxy.clone()));
+        let waiting = || {
+            std::fs::read_to_string(disk.root.join("waiting"))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        let replaced = async {
+            while waiting().is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            meanwhile(&disk);
+        };
+        let (got, ()) = tokio::join!(proxy.get("TOKEN", &basis), replaced);
+        (got, nix::unistd::Pid::from_raw(waiting().unwrap()))
+    }
+
+    /// The user's own secret, for no checkout: each try decides again that only their own files count.
+    #[tokio::test]
+    async fn an_own_get_reads_only_the_users_own_files_each_time() {
+        let get = async |meanwhile: fn(&Path)| {
+            let dir = tempfile::tempdir().unwrap();
+            let home = std::fs::canonicalize(dir.path()).unwrap();
+            let own = home.join("own");
+            std::fs::create_dir(&own).unwrap();
+            std::fs::write(own.join("fnox.toml"), "").unwrap();
+            let script = "case \"$*\" in config-files) [ \"$PWD\" = / ] || echo \"$OWN\" ;; *--no-daemon*) echo value ;; \
+                          *clear*) ;; *) touch waiting; exec sleep 300 ;; esac";
+            let env = [
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("OWN".to_string(), own.join("fnox.toml").to_string_lossy().into_owned()),
+            ];
+            let proxy = Proxy {
+                program: Program {
+                    program: "/bin/sh".into(),
+                    args: vec!["-c".into(), script.into(), "fnox".into()],
+                },
+                folder: home.clone(),
+                env: env.into(),
+                rules: vec![],
+                secrets: vec![],
+                daemon: Default::default(),
+                decided: Decided {
+                    home: home.clone(),
+                    ..Decided::for_tests(&home)
+                },
+            };
+            let changed = async {
+                while !home.join("waiting").exists() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                meanwhile(&own);
+            };
+            tokio::join!(proxy.get_own("TOKEN"), changed).0
+        };
+        let (same, theirs) = tokio::join!(
+            get(|_| {}),
+            get(|own| crate::project::place::tests::Disk::git(own, &["init", "-q"]))
         );
+        assert_eq!(same.unwrap(), "value");
+        assert!(matches!(theirs, Err(FnoxError::NotAlone { .. })), "{theirs:?}");
+        // One that was found for a checkout isn't for this.
+        let checkout = Proxy {
+            program: Program {
+                program: "/usr/bin/true".into(),
+                args: vec![],
+            },
+            folder: "/h/app".into(),
+            env: Env::new(),
+            rules: vec![],
+            secrets: vec![],
+            daemon: Default::default(),
+            decided: Decided::for_tests(Path::new("/h/app")),
+        };
+        assert!(matches!(
+            checkout.get_own("TOKEN").await,
+            Err(FnoxError::Changed { .. })
+        ));
+    }
+
+    /// `fnox get` waiting for a daemon that's stuck is given up with what it started, and read without the daemon, unless
+    /// what it's for, or whose files it reads, is another by then. Takes as long as the wait does.
+    #[tokio::test]
+    async fn a_get_goes_around_a_stuck_daemon() {
+        let (same, replaced, theirs) = tokio::join!(
+            stalled_get(|_| {}),
+            stalled_get(|disk| {
+                std::fs::rename(disk.root.join("app"), disk.root.join("away")).unwrap();
+                disk.repository("app");
+            }),
+            stalled_get(|disk| {
+                disk.repository("own");
+            }),
+        );
+        assert_eq!(same.0.unwrap(), "value");
+        assert!(matches!(replaced.0, Err(LaunchError::Place(_))), "{:?}", replaced.0);
+        assert!(
+            matches!(theirs.0, Err(LaunchError::Fnox(FnoxError::NotAlone { .. }))),
+            "{:?}",
+            theirs.0
+        );
+        for waiting in [same.1, replaced.1, theirs.1] {
+            assert!(
+                nix::sys::signal::kill(waiting, None).is_err(),
+                "what the first try started is gone"
+            );
+        }
     }
 
     /// `fnox list --sources` as fnox 1.50 prints it (captured, paths shortened): each secret's name, type, and file.
@@ -1027,6 +1240,7 @@ mod tests {
             rules,
             secrets: vec![],
             daemon: Default::default(),
+            decided: Decided::for_tests(Path::new("/w")),
         };
         assert_eq!(
             proxy.variables().collect::<Vec<_>>(),
@@ -1107,6 +1321,7 @@ mod tests {
             rules: vec![],
             secrets: vec![],
             daemon: Default::default(),
+            decided: Decided::for_tests(Path::new("/w")),
         };
         let home = Path::new("/h");
         // Reads are open by default; deny the keychain as the built-in policy does.

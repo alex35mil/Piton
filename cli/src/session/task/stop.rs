@@ -14,11 +14,11 @@ impl SessionTask {
         self.stop_waiters.extend(done);
         if let Some(stopping) = &mut self.stopping {
             match (stopping.reason, reason) {
-                (StopReason::Stalled, StopReason::Requested | StopReason::DaemonShutdown) => {
+                (StopReason::GivenUp, StopReason::Requested | StopReason::DaemonShutdown) => {
                     stopping.reason = reason;
                     self.sync_shared();
                 }
-                (StopReason::Stalled, StopReason::Restart | StopReason::Stalled)
+                (StopReason::GivenUp, StopReason::Restart | StopReason::GivenUp)
                 | (StopReason::Requested | StopReason::DaemonShutdown | StopReason::Restart, _) => {}
             }
             return;
@@ -28,7 +28,7 @@ impl SessionTask {
             StopReason::Requested | StopReason::DaemonShutdown | StopReason::Restart => {
                 (StopPhase::Closing, self.config.stop.terminate_after.get())
             }
-            StopReason::Stalled => {
+            StopReason::GivenUp => {
                 self.signal(Signal::SIGTERM);
                 (StopPhase::Terminating, STALLED_KILL_AFTER)
             }
@@ -84,7 +84,7 @@ impl SessionTask {
     pub(super) fn restarting(&self) -> bool {
         match self.stopping.as_ref().map(|s| s.reason) {
             Some(StopReason::Restart) => true,
-            Some(StopReason::Requested | StopReason::DaemonShutdown | StopReason::Stalled) | None => false,
+            Some(StopReason::Requested | StopReason::DaemonShutdown | StopReason::GivenUp) | None => false,
         }
     }
 

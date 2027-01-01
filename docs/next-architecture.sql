@@ -46,6 +46,9 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
   base TEXT,                                             -- a clone's base branch
   item INTEGER,                                          -- the work a clone is for, also before it starts; until #1133 a tracker item's ID
   attempt INTEGER,                                       -- with #1133, since it's named together with its item
+  repository TEXT,                                       -- which one it is: a source's once Piton looked, a clone's Piton made
+  mark TEXT,                                             -- a source's newest HEAD log entry at the last look, hashed
+  first_commits TEXT,                                    -- a source's: tells an unrelated repository from another clone
   state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
   created_at INTEGER NOT NULL,
   deleted_at INTEGER,
@@ -65,12 +68,42 @@ CREATE UNIQUE INDEX one_source ON project_folders (project, machine) WHERE kind 
 CREATE TRIGGER folder_kind_fixed BEFORE UPDATE OF kind, project, machine ON project_folders WHEN NEW.kind <> OLD.kind OR NEW.project IS NOT OLD.project OR NEW.machine <> OLD.machine
 BEGIN SELECT RAISE (ABORT, 'a folder keeps its kind, project, and machine'); END;
 
-CREATE TABLE trust (               -- the user's answer for a repository's committed grants
-  project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+CREATE TABLE trust (               -- the user's answer for a repository's committed grants, one per project
+  folder INTEGER PRIMARY KEY REFERENCES project_folders (id), -- the repository it was given for
+  project INTEGER UNIQUE REFERENCES projects (id) ON DELETE CASCADE, -- none: the Assistant's own folder
   decision TEXT NOT NULL CHECK (decision IN ('trusted', 'declined')),
   grants TEXT NOT NULL,
-  decided_at INTEGER NOT NULL
+  decided_at INTEGER NOT NULL,
+  FOREIGN KEY (folder, project) REFERENCES project_folders (id, project)
 ) STRICT;
+CREATE TABLE folder_trust (        -- the same for the settings of folders above projects, per place they come from
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL,
+  settings TEXT NOT NULL,
+  decision TEXT CHECK (decision IN ('trusted', 'declined')), -- none: asked, not answered
+  grants TEXT,
+  decided_at INTEGER,
+  CHECK ((decision IS NULL) = (grants IS NULL)),
+  CHECK ((decision IS NULL) = (decided_at IS NULL))
+) STRICT;
+CREATE INDEX folder_trust_path ON folder_trust (path);
+CREATE TABLE fnox_trust (          -- the same for fnox files in a repository: for the project's repository and their contents
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  folder INTEGER NOT NULL REFERENCES project_folders (id) ON DELETE CASCADE,
+  contents TEXT NOT NULL,
+  decision TEXT CHECK (decision IN ('trusted', 'declined')), -- none: asked, not answered
+  grants TEXT,
+  decided_at INTEGER,
+  UNIQUE (folder, contents),
+  CHECK ((decision IS NULL) = (grants IS NULL)),
+  CHECK ((decision IS NULL) = (decided_at IS NULL))
+) STRICT;
+CREATE TABLE local_file_sightings (path TEXT PRIMARY KEY, seen_at INTEGER NOT NULL) STRICT, WITHOUT ROWID; -- local files seen in Git
+CREATE TABLE local_file_claims (   -- the user's exception, for one repository
+  path TEXT PRIMARY KEY,
+  repository TEXT NOT NULL,
+  claimed_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
 
 -- ───────────── Work ─────────────
 CREATE TABLE items (

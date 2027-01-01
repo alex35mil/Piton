@@ -15,7 +15,7 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    process::{Output, Stdio},
+    process::Output,
 };
 
 use sha2::{Digest, Sha256};
@@ -28,7 +28,7 @@ use super::{
 use crate::{
     config::{Approval, GrantEntry, Grants, in_repository, outermost_repository},
     integrations::Program,
-    processes::command,
+    processes::{command, output::output},
 };
 
 /// The most files of a plugin's folder that are read: a larger one can't be told to be unchanged.
@@ -82,15 +82,16 @@ pub struct Fnox<'a> {
 
 impl Fnox<'_> {
     pub(super) fn run(&self, folder: &Path, args: &[&str]) -> Result<Output, FnoxError> {
-        command(&self.program.program)
-            .args(&self.program.args)
-            .args(args)
-            .current_dir(folder)
-            .env_clear()
-            .envs(self.env)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(FnoxError::Spawn)
+        // Another fnox that hangs may be started at the same moment.
+        output(
+            command(&self.program.program)
+                .args(&self.program.args)
+                .args(args)
+                .current_dir(folder)
+                .env_clear()
+                .envs(self.env),
+        )
+        .map_err(FnoxError::Spawn)
     }
 
     /// The profile it runs with, whose own files it loads too: the one its command names, else its environment's.

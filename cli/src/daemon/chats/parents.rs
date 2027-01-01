@@ -8,6 +8,7 @@ use std::{path::Path, sync::Arc};
 use super::super::{Daemon, RouteError, pi_files::Deleting};
 use crate::{
     chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
+    project::place::CheckoutPlace,
     relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId, WorkflowEntityKind, WorkflowEntityStart},
     session::{
         self, Lifecycle, Owner, Placement, Record, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock,
@@ -135,11 +136,11 @@ impl Daemon {
         ItemStart::of_found(self.recorded_kind(source, &found.id), &found.kind)
     }
 
-    /// What `item` starts in `source`: the relations' recorded kind, else the tracker's, read where the item itself is
-    /// (`tracker::look_up`). Refused when the tracker, or what's recorded, can't be read.
+    /// What `item` starts in the project at `place`: the relations' recorded kind, else the tracker's, read where the item
+    /// itself is (`tracker::look_up`). Refused when the tracker, or what's recorded, can't be read.
     pub(in crate::daemon) async fn item_start(
         &self,
-        source: &Path,
+        place: &CheckoutPlace,
         item: &TrackerItem,
     ) -> Result<ItemStart, RouteError> {
         let name = item.reference.clone().unwrap_or_else(|| item.title.clone());
@@ -148,7 +149,7 @@ impl Daemon {
             message,
         };
         // One that can't be read isn't one there's no record of: no server is asked.
-        let recorded = lock(&self.state).workflow_entity_kind(source, &item.id);
+        let recorded = lock(&self.state).workflow_entity_kind(place.source(), &item.id);
         if let Some(kind) = recorded.map_err(|e| unreadable(format!("what Piton recorded of it can't be read: {e}")))? {
             return Ok(ItemStart::of_recorded(kind));
         }
@@ -161,7 +162,7 @@ impl Daemon {
             );
             return Ok(ItemStart::Session);
         }
-        match self.tracker_item(&self.project_source(source)?, item).await {
+        match self.tracker_item(place, item).await {
             Ok(Listing::Ready { items, .. }) => items
                 .iter()
                 .find(|found| found.id == item.id)
@@ -175,16 +176,20 @@ impl Daemon {
 
     /// Starts an Epic's or a parent Task's item in its chat: opens the chat (the scope is checked as `chat.open` checks
     /// it), keeping its kind, and sends `text` as its message, which creates its session the first time, with `first`'s
-    /// models when given (an agent's start). `by` is who starts it. The chat's id.
+    /// models when given (an agent's start). `by` is who starts it. Refused when `source` isn't what `asked` was found as,
+    /// before a wait. The chat's id.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::daemon) async fn start_in_parent_chat(
         self: &Arc<Self>,
         source: &Path,
+        asked: &CheckoutPlace,
         parent: ParentItem,
         text: session::message_text::MessageText,
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
     ) -> Result<crate::chat::ChatId, RouteError> {
+        self.project_source(source)?.still(asked.source_repository()?)?;
         let ParentItem { item, kind } = parent;
         let scope = ChatScope::Parent {
             project: source.to_path_buf(),
@@ -204,9 +209,18 @@ impl Daemon {
         .map_err(chat_error)?;
         let message = format!("start-{}", session::now_ms());
         // Boxed: the chat's first message creates its session through the same route (as the chat's, never rerouted).
-        Box::pin(self.chat_send_first(opened, message, text, session::SendMode::Prompt, draft, first, by))
-            .await
-            .map_err(chat_error)?;
+        Box::pin(self.chat_send_first(
+            opened,
+            message,
+            text,
+            session::SendMode::Prompt,
+            draft,
+            first,
+            by,
+            Some(asked),
+        ))
+        .await
+        .map_err(chat_error)?;
         crate::log!("chat {opened}: started with its item's first prompt");
         Ok(opened)
     }

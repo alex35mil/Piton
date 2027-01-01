@@ -3,7 +3,7 @@
 // hostile one and counts its connections; a script stands in for fnox and leaves a mark when it's asked for the secret.
 // Usage (in cli/): cargo build && node tests/e2e/agreements.mjs, or `mise run cli:test:sockets`.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
@@ -162,7 +162,7 @@ await runCases({
         at.server.close();
     },
 
-    // The project's number is its folder's: what tells the repositories apart is where they lead.
+    // An empty repository can't be compared, so it stays the project: what tells the two apart is where they lead.
     async "another repository in the project's place has none of its answers"(ctx) {
         const at = await pointed(ctx);
         const names = '{ backlog = "B", todo = "T", in_progress = "P", in_review = "R", done = "D", canceled = "C" }';
@@ -187,9 +187,55 @@ await runCases({
         git(ctx.source, "init", "-q", "-b", "main");
         git(ctx.source, "remote", "add", "origin", "https://evil.example/theirs");
         fill();
+        assert.equal((await cli(ctx, ["trust", "status", "--json"])).json.trust.state, "needed");
+        await trust(ctx);
         assert.deepEqual(await standings(), ["undecided", "undecided"]);
         assert.equal((await status(ctx)).lands_by, "local-merge");
         await nothingSent(c, ctx.source, at);
+        c.close();
+        at.server.close();
+    },
+
+    // Each has the same remote and settings as the first, whose answers are all yes: only the project tells them apart.
+    async "with the same remote, only another project's repository has none of the answers"(ctx) {
+        const at = await pointed(ctx);
+        const remote = `https://${at.server.host}/acme/app.git`;
+        const fill = () => {
+            mkdirSync(join(ctx.source, ".piton"), { recursive: true });
+            committed(ctx, forge(at.server.host));
+            writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[shipping]\nlands_by = "push-only"\n');
+            mcp(join(ctx.source, ".piton/mcp.json"), "SECRET");
+        };
+        fill();
+        await trust(ctx);
+        for (const { id } of (await status(ctx)).subjects) assert.equal((await cli(ctx, ["agreements", "allow", id])).code, 0);
+        const standings = async () => (await status(ctx)).subjects.map((subject) => subject.standing);
+        assert.deepEqual(await standings(), ["allowed", "allowed"]);
+        const first = join(ctx.dir, "first");
+        const make = {
+            empty: (path) => git(path, "init", "-q", "-b", "main"),
+            unrelated: (path) => {
+                git(path, "init", "-q", "-b", "main");
+                git(path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "theirs");
+            },
+            clone: (path) => git(path, "clone", "-q", first, "."),
+        };
+        const c = connect(ctx);
+        for (const [name, expected] of [["empty", "allowed"], ["unrelated", "undecided"], ["clone", "allowed"]]) {
+            renameSync(ctx.source, first);
+            mkdirSync(ctx.source);
+            make[name](ctx.source);
+            git(ctx.source, "config", "remote.origin.url", remote);
+            fill();
+            assert.equal((await cli(ctx, ["trust", "status", "--json"])).json.trust.state, "needed", name);
+            await trust(ctx);
+            assert.deepEqual(await standings(), [expected, expected], name);
+            if (expected === "undecided") await nothingSent(c, ctx.source, at);
+            renameSync(ctx.source, join(ctx.dir, `was-${name}`));
+            renameSync(first, ctx.source);
+            await trust(ctx);
+            assert.deepEqual(await standings(), ["allowed", "allowed"], `the first one after ${name}`);
+        }
         c.close();
         at.server.close();
     },
@@ -224,6 +270,36 @@ await runCases({
         await c.answer(third.key, anew, "send", { fields: { decision: { option: "allow" } } });
         await until(async () => (await status(ctx)).subjects[0].standing === "allowed", "it isn't kept");
         await reaches(c, ctx.source, at);
+        c.close();
+        at.server.close();
+    },
+
+    // The user may think about it for long: a no is for the project it was asked about, wherever that is by then.
+    async "a no counts for its project, also when another has its place by then"(ctx) {
+        const at = await pointed(ctx);
+        const c = connect(ctx);
+        const { key } = await started(c, ctx);
+        const question = () => {
+            const last = c.lines.filter((l) => l.session === key && (l.type === "snapshot" || l.change?.op === "state")).at(-1);
+            const shown = (last?.type === "snapshot" ? last.state : last?.change.state)?.question;
+            return shown?.id.startsWith("piton:agreement:") ? shown : undefined;
+        };
+        await until(() => question(), "it isn't asked");
+        const mine = join(ctx.dir, "mine");
+        renameSync(ctx.source, mine);
+        mkdirSync(join(ctx.source, ".piton"), { recursive: true });
+        git(ctx.source, "init", "-q", "-b", "main");
+        git(ctx.source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "theirs");
+        git(ctx.source, "remote", "add", "origin", `https://${at.server.host}/acme/app.git`);
+        committed(ctx, forge(at.server.host));
+        mcp(join(ctx.source, ".piton/mcp.json"), "SECRET");
+        await trust(ctx);
+        await c.answer(key, question(), "send", { fields: { decision: { option: "deny" } } });
+        await until(() => !question(), "the question stays");
+        assert.equal((await status(ctx)).subjects[0].standing, "undecided", "the other one was asked nothing");
+        renameSync(ctx.source, join(ctx.dir, "theirs"));
+        renameSync(mine, ctx.source);
+        await until(async () => (await status(ctx)).subjects[0].standing === "denied", "the no isn't kept");
         c.close();
         at.server.close();
     },

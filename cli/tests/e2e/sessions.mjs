@@ -7,8 +7,8 @@ import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { liveSession, plainOf, projectID } from "./config.mjs";
-import { agentRequest, cli, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
+import { configHome, liveSession, newSession, plainOf, projectID } from "./config.mjs";
+import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const connect = (ctx) => viewClient(join(ctx.dir, "state/piton.sock"));
 /// The rows `query` gives, each its columns joined with `|`.
@@ -26,7 +26,7 @@ const until = async (check, what) => {
 };
 const trust = async (ctx) => {
     const status = await cli(ctx, ["trust", "status", "--json"]);
-    await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants)]);
+    await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(status.json.trust.grants), "--repository", String(status.json.repository)]);
 };
 const create = async (ctx, name) => {
     const made = await cli(ctx, ["worker", "create", name, "--json"]);
@@ -62,6 +62,23 @@ const resume = async (c, key) => {
     await settled(c, key);
 };
 const piFile = async (c, key) => (await entry(c, key)).pi_file;
+/// What session `key`'s start came to, with the daemon's real limits: up to two minutes.
+const startsWithin = async (c, key) => {
+    for (let i = 0; i < 600; i++) {
+        const now = await entry(c, key);
+        if (now.state !== "creating") return now;
+        await sleep(200);
+    }
+    assert.fail("it's still starting");
+};
+/// The project's own extension, which does what `body` says as pi loads it.
+const loads = (ctx, body) => {
+    mkdirSync(join(ctx.source, ".pi/extensions"), { recursive: true });
+    writeFileSync(join(ctx.source, ".pi/extensions/loads.ts"), body);
+};
+/// Code that waits as many seconds as `file` says, if it's there.
+const waitsFor = (file) =>
+    `if (existsSync(${JSON.stringify(file)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * Number(readFileSync(${JSON.stringify(file)}, "utf8")));\n`;
 let sent = 0;
 /// Has session `key`'s pi switch to `file` from inside. A rename then has the daemon read pi's state, as anything a client
 /// does would sooner or later.
@@ -75,6 +92,56 @@ const switchInside = async (c, key, file) => {
 };
 
 await runCases({
+    // The launch step's limit is 60 s. These two take about a minute, beside the others.
+    async "a resume with a slow environment still gives pi its time to load"(ctx) {
+        const slow = join(ctx.dir, "slow");
+        loads(ctx, `import { existsSync, readFileSync } from "node:fs";\n${waitsFor(slow)}export default () => {};\n`);
+        await trust(ctx);
+        // A stand-in for mise that takes 50 s.
+        const tool = join(ctx.dir, "mise");
+        writeFileSync(tool, `#!/bin/sh\n[ -e ${slow} ] && sleep 50\necho '{}'\n`, { mode: 0o755 });
+        const file = join(configHome(ctx.dir), "config.host.toml");
+        await ctx.restart(() => {
+            const text = readFileSync(file, "utf8");
+            const on = text.replace(/(\[integrations\.mise\]\n)enabled = false/, `$1enabled = true\ncommand = ${JSON.stringify([tool])}`);
+            assert.notEqual(on, text);
+            writeFileSync(file, on);
+        });
+        const c = connect(ctx);
+        const key = await idle(ctx, c, "Slow");
+        await stop(c, key);
+        writeFileSync(slow, "15");
+        const since = Date.now();
+        await c.req("session.resume", { session: key });
+        const resumed = await startsWithin(c, key);
+        assert.equal(resumed.state, "live", JSON.stringify(resumed));
+        assert.ok(Date.now() - since > 62_000, "it wasn't slow");
+        c.close();
+    },
+
+    async "a first run tried again on the file its pi saved may load as long as its prompt may take"(ctx) {
+        const [dies, slow] = ["dies", "slow"].map((name) => join(ctx.dir, name));
+        loads(
+            ctx,
+            `import { existsSync, readFileSync } from "node:fs";\n${waitsFor(slow)}export default (pi) => pi.on("input", () => { if (existsSync(${JSON.stringify(dies)})) process.exit(1); });\n`,
+        );
+        await trust(ctx);
+        writeFileSync(dies, "");
+        const c = connect(ctx);
+        const { key } = (await c.req("session.create", { target: newSession(ctx.source), text: "hi", title: "Again" })).session;
+        const failed = await startsWithin(c, key);
+        assert.equal(failed.state, "failed", JSON.stringify(failed));
+        assert.equal(rows(ctx, `SELECT path FROM conversations WHERE session = ${key}`).length, 1, "its pi had named a file");
+        rmSync(dies);
+        writeFileSync(slow, "25");
+        const since = Date.now();
+        await c.req("session.retry", { session: key });
+        const again = await startsWithin(c, key);
+        assert.equal(again.state, "live", JSON.stringify(again));
+        assert.ok(Date.now() - since > 24_000, "it wasn't slow");
+        c.close();
+    },
+
     async "a file a session left is History's: resumed as a session of its own, or deleted"(ctx) {
         await trust(ctx);
         let c = connect(ctx);

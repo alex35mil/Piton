@@ -260,8 +260,8 @@ pub enum ViewRequest {
     /// a text search.
     #[serde(rename = "tracker.search")]
     TrackerSearch { project: ProjectId, query: String },
-    /// The user's answer to a start refused with `trust_needed`: `trusted` or `declined`, for the grants they were shown
-    /// (refused when the repository's grants changed since). Replies with the repository's trust state.
+    /// The user's answer to a start refused with `trust_needed`: `trusted` or `declined`, for the repository and the grants
+    /// they were shown (refused when either changed since). Replies with the repository's trust state.
     #[serde(rename = "trust.decide")]
     TrustDecide {
         workspace: PathBuf,
@@ -269,6 +269,7 @@ pub enum ViewRequest {
         about: crate::config::TrustSubject,
         source: PathBuf,
         decision: TrustDecisionWire,
+        repository: u64,
         grants: crate::config::Grants,
     },
     #[serde(rename = "session.stop")]

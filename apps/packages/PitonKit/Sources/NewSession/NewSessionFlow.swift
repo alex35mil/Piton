@@ -26,7 +26,7 @@ public struct ChosenPrompt: Equatable, Sendable {
     }
 }
 
-/// Where the new-session flow ends: a prompt it chose, or a project's chat (a project Piton has never worked in, chosen
+/// Where the new-session flow ends: a prompt it chose, or a project's chat (one that's `OpenedProject.firstOpen`, chosen
 /// for a new session: its chat is its first stop).
 public enum FlowOutcome: Equatable, Sendable {
     case prompt(ChosenPrompt)
@@ -176,7 +176,7 @@ public final class NewSessionFlow {
         case .tracker:
             steps.append(.tracker(opened))
         case .defaults:
-            // A project Piton has never worked in starts at its chat; the daemon says which.
+            // A project Piton has never worked in starts at its chat, if that can start; the daemon says which.
             if opened.firstOpen {
                 guard !closed else { return }
                 opener(.projectChat(project: opened.project))

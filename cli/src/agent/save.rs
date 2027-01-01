@@ -53,14 +53,16 @@ pub struct NewContent {
 }
 
 /// A save, checked: every file is one the session may ask for, with what it held then.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct Save {
     pub title: String,
     asker: Asker,
     files: Vec<File>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 struct File {
     /// The folder it's read and written from, following no symlink below it.
     root: PathBuf,

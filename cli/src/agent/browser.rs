@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use super::{
-    run::{Owner, RunSpec, Runtime, Spawn, Started, start_with_input},
+    run::{Owner, RunPlace, RunSpec, Runtime, Spawn, Started, start_with_input},
     socket::{Lines, Writer, closed, send},
 };
 use crate::{
@@ -172,6 +172,7 @@ async fn open(daemon: &Arc<Daemon>, session: SessionKey, installed: &Installed) 
         runtime: &place.runtime,
         spawn: &spawn,
         cwd: folder.path(),
+        place: RunPlace::Own,
         env: &process::environment(daemon.browser_env(), folder.path()),
         timeout: None,
         call: None,
@@ -293,6 +294,7 @@ mod tests {
             runtime: &runtime,
             spawn: &spawn,
             cwd: std::path::Path::new("/"),
+            place: RunPlace::Own,
             env: &[("PATH".to_string(), "/usr/bin:/bin".to_string())].into(),
             timeout: None,
             call: None,

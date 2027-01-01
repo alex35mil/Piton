@@ -1066,7 +1066,8 @@ project that's in no Git repository, and the project's `config.local.toml`. In a
 trust the repository: its committed `config.toml`, a `config.local.toml` that came with it in Git or is a link, and a folder above
 the project that's in a Git repository. `piton config check` and `piton tracker status` name such a file, and `piton config set`
 refuses to write it there. When `config.local.toml` was in Git once and is yours, take it out of Git and run
-`piton trust reset --local-files`.
+`piton trust reset --local-files`. That holds for the repository that's there: when another one comes to its folder, `[sync]` in
+that file is ignored until you say it there too.
 
 **A connection is for exactly what you were shown:** the server, the repository and its board or the team, the token's variable,
 where your clone's `origin` leads, and your answers. When any of these changes, for example by a pull, the connection pauses:
@@ -1386,7 +1387,8 @@ checkout; a parent's, in the parent's worker (made from its item when there's no
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
 conversation. The apps have the Assistant beside New Session, over the sidebar, which lists every favorite project with its chat (even with nothing
 running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
-for New Session that Piton has never worked in opens its chat first.
+for New Session that Piton has never worked in opens its chat first, unless another project's repository was in its folder
+before: then it opens an empty prompt.
 
 `[chats]` sets how each kind runs, per key, nearest file first; the Assistant reads the global `config.toml`, the
 others their project's chain. Settings › Chats edits the global files. The values below are the defaults:
@@ -1691,8 +1693,8 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   This is a question of its own, whatever you said about the project ("Repository trust"). It covers every fnox file in the
   checkout, an untracked `fnox.local.toml` too, those of repositories above it or that a file links to,
   and what one of them imports from anywhere. The answer is
-  for the project and these contents: when one of the files changes, the next start asks again, and a worker with the same
-  files shares the answer. While you haven't said yes, fnox runs in the folder above the outermost repository, where it
+  for the project's repository and these contents: when one of the files changes, or another repository is in the project's
+  folder, the next start asks again, and a worker Piton made with the same files shares the answer. While you haven't said yes, fnox runs in the folder above the outermost repository, where it
   finds your own files only; pi still starts in the workspace. When one of your own files links into a repository or
   imports a file there, your files can't be used without it, and starts are refused until you trust it or take it out.
   The files they name are read-only in the sandbox like fnox's own, whatever you answered, with the links that lead to them. Any
@@ -2428,6 +2430,11 @@ Known limits:
 
 ### Repository trust
 
+**Where to keep projects you trust.** In a folder of your own that no agent may write, such as `~/Projects`. A session may
+write its own project, temporary folders, and the folders you open with `[sandbox.filesystem]`. So don't keep other trusted
+projects in a temporary folder or in a folder you opened for writing. If you have one there, move it out and answer the
+question at its new place.
+
 A repository's committed `.piton/config.toml` is written by whoever commits to it. Its **restrictions always apply**:
 `"deny"` entries, `false` switches, `silence`, and tool-permission `ask`, `deny`, and `default_mode = "ask"`/`"deny"`.
 Its **grants apply only once you trust the repository**: `"read"`, `"write"`, and `"allow"` entries, `true` switches,
@@ -2445,7 +2452,7 @@ presets, `profile`, `[[sandbox.commands]]`, model selections and profiles, and t
   still knows, or they link into a repository. Then they count as the repository's committed files: the project's trust
   question names them, and they can't set the host, `trust.reconfirm`, or your branch username. Piton remembers that it saw
   one in Git, so removing it from Git later changes nothing. If the file is yours after all, take it out of Git and run
-  `piton trust reset --local-files`. Piton doesn't write settings or saved approvals to such a file, and says so.
+  `piton trust reset --local-files`: that holds for the repository that's there. Piton doesn't write settings or saved approvals to such a file, and says so.
 
 A running session keeps what its launch decided. When a pull brings a local file, the session stops following its grants.
 
@@ -2458,8 +2465,51 @@ Piton's sessions.
 question when you start a session, and `piton start` in the terminal
 (or, with no terminal, it fails and names `piton trust allow`). pi.nvim can't ask: a resume it asks for (`:PiResume`)
 fails with the same message. The question lists every grant and what pi would load; the answer is kept for the grants it
-showed, per source checkout, so workers share it. Folders above the project that need an answer are asked about first. Until you answer, nothing launches; if you don't trust it, sessions
+showed, per project, so the workers Piton made share it. Folders above the project that need an answer are asked about first. Until you answer, nothing launches; if you don't trust it, sessions
 start with its restrictions only.
+
+**Which repository an answer is for.** The one you were asked about, not whatever is in its folder later:
+
+- **Work in it** doesn't ask again: commits, branches, a rewritten history, or moving it away and back on the same disk. One
+  exception: after a long time without Piton, Git may have cleaned up the log entry that Piton knows the repository by (by
+  default after 90 days, or 30 when rewritten history left its commit behind). Then it asks once more.
+- **Another repository in its folder** is asked about, and the question says so. That includes a fresh clone, a copy, and one
+  restored from a backup. Put the first one back and your answer for it holds again. Only an answer
+  for another copy of the same project, such as a fresh clone, replaces it.
+- **The repository in another folder** is asked about there.
+- **Files for pi that come to a project that had nothing to ask you about,** while a session starts, end that start, and the
+  next try asks you. If you already said yes or no there, your answer goes on.
+- **An answer counts only for what you saw.** When the repository or its grants changed while the question was open, it isn't
+  recorded, and you're asked again.
+- **A folder above** is asked about again when the repositories its settings are in, or link to, aren't the ones you answered
+  for, all of them together. Only your newest answer about a folder is kept.
+- **A worker Piton didn't make** (a clone in `<repo>.workers` whose Git settings name the project as its source) doesn't
+  share the answer: it gets the restrictions only, and its sessions say so. Make it with Piton to have the rest. `piton trust` takes no answer there: give
+  it in the project's own checkout.
+- **Another checkout in the place of a worker Piton made** (a backup you restored, or a clone you made there again) isn't
+  used: its sessions don't start, and say so. Delete it, and make the worker again with Piton.
+- **A session belongs to its project:** while an unrelated repository is in the project's folder, its sessions don't start
+  there. A fresh clone of the same repository goes on with them once you've answered.
+
+**When you move or replace a project:**
+
+- **Moved to another folder:** it's a new project there. Piton asks you again, and the earlier sessions stay with the old
+  folder. Move it back on the same disk, and the sessions and your answer are there again. From another disk, Piton asks
+  once more.
+- **To go on with its sessions at the new place,** move the folder that has both the project and its `<repo>.workers`, and
+  leave a link to it in the old place. Piton asks you once there. Move only the project, and its workers' sessions don't
+  start. Piton follows the link when it recognizes the repository, which needs at least one commit made or cloned there.
+- **Cloned again, or restored from a backup, in the same folder:** it stays the same project when both have a first commit
+  in common. Piton asks you once, then its sessions go on. When the new clone's `origin` has another address than before,
+  Piton also refuses to fetch from it until you confirm the address: the message names the file to remove.
+- **Another repository in its folder:** Piton asks you about it. It's a project of its own when Piton can compare the two
+  histories and they have nothing in common. When it can't, as with a shallow clone or a repository without commits, it
+  stays the same project, with its sessions. So give a different project a folder of its own. To get the first project's
+  sessions back, put its repository back.
+
+**What Piton doesn't do:** it doesn't check what changed in the files of a project you trust ("What trust lets in", below).
+When you aren't sure about a change, look at it with Git before you start a session, or run `piton trust reset` to be asked
+again.
 
 ```toml
 [trust]                  # your own files only
@@ -2475,8 +2525,8 @@ reconfirm = "never"      # or "on-change"
 piton trust status [<path>] [--json]   # trusted, declined, or not decided; the grants and pi's files
 piton trust allow [<path>]             # trust the grants as they are now
 piton trust deny [<path>]              # restrictions only, and pi loads nothing of the project's
-                                       # --grants '<json list>': for the grants you were shown (status --json);
-                                       # refused, exit 4, when they changed since
+                                       # --grants '<json list>' --repository <number>: for what you were shown
+                                       # (status --json); refused, exit 4, when either changed since
 piton trust reset [<path>]             # forget it, and the project's apps you always allow on the host: the next launch asks
 piton trust reset --local-files [<path>]   # the project's config.local.toml and mcp.local.json are your own, though
                                        # Git had them once; refused while it has them

@@ -132,8 +132,9 @@ pub(super) struct ToConnect {
 }
 
 impl Daemon {
+    /// Only for the repository `place` was found with: a question's answer may come hours later.
     fn tracker_now(&self, place: &CheckoutPlace) -> Result<Now, AgreementError> {
-        let source = CheckoutPlace::kept_source(place.source())?;
+        let source = CheckoutPlace::kept_source(place.source())?.still(place.source_repository()?)?;
         let project = self.agreement_project(&source)?;
         let config = self.config();
         let reads = self.tracker_reads();

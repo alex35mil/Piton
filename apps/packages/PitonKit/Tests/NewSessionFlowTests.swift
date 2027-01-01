@@ -27,7 +27,8 @@ private func trustNeeded(_ path: String, about: String) throws -> ProjectOpen {
     try JSON.object([
         "state": .string("trust_needed"),
         "needed": .object([
-            "about": .string(about), "source": .string(path),
+            "about": .string(about), "source": .string(path), "repository": .integer(1),
+            "asked": .string("first_time"),
             "grants": .array([.string("sandbox.presets \"rust\"")]), "added": .array([]),
             "resources": .object(["pi": .array([]), "mcp_servers": .array([])]),
         ]),

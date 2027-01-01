@@ -3623,6 +3623,7 @@ mod tests {
             rules: vec![],
             secrets: vec![],
             daemon: Default::default(),
+            decided: crate::launch::fnox::Decided::for_tests(Path::new("/w")),
         };
         let f = fixture("", "");
         assert!(proxy.check_sandbox(&policy(&f), &f.home).is_ok());
