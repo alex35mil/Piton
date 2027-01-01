@@ -50,7 +50,12 @@ pub enum ConfigSetOutcome {
     /// text before approving, so the file holds their version, not the one asked for.
     Approved { path: PathBuf, edited_by_user: bool },
     /// Outside a session: the file was written, with no one to approve it (`piton mcp`'s own write).
-    Applied { path: PathBuf },
+    Applied {
+        path: PathBuf,
+        /// A line that was added elsewhere so that Git ignores the user's local settings: tell them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        added: Option<String>,
+    },
     /// The file already holds these values: nothing to ask.
     Unchanged { path: PathBuf },
     /// The user rejected it, with why, or their notes, when they gave some.

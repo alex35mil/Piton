@@ -216,6 +216,51 @@ const tests = {
         await b.close();
     },
 
+    // The project's rules would let Git have its local settings: nothing is saved. The command stays allowed for this
+    // session, as when saving failed before; pi's own process isn't lifted.
+    async "an always answer that can't be saved holds for a command's session, and lifts nothing"(ctx) {
+        writeFileSync(join(ctx.ws, ".gitignore"), "!/.piton/*.local.*\n");
+        const target = `${ctx.outside}-unsaved`;
+        const told = (a) => a.waitNew((r) => r.type === "extension_ui_request" && r.method === "notify" && /Couldn't save/.test(r.message ?? ""), 30000);
+        const saved = () => existsSync(join(ctx.ws, ".piton/config.local.toml"));
+        const a = await attach(ctx);
+        const dialog = a.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
+        const done = a.bash(`rerun x|touch ${target}`);
+        const req = await dialog;
+        const asked = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "input");
+        a.send({ type: "extension_ui_response", id: req.id, value: "Always allow in this project…" });
+        let notice = told(a);
+        a.send({ type: "extension_ui_response", id: (await asked).id, value: `touch ${target}` });
+        assert.match((await notice).message, /brings it back.*allowed for this session/s);
+        await done;
+        assert.ok(existsSync(target) && !saved(), "it ran, and nothing is saved");
+        rmSync(target);
+        const before = a.records.length;
+        await a.bash(`rerun x|touch ${target}`);
+        assert.ok(existsSync(target), "again, for this session");
+        assert.ok(!a.records.slice(before).some((r) => QUESTION.test(r.title ?? "")), "unasked");
+        rmSync(target);
+
+        const path = `${ctx.outside}-unlifted`;
+        const offered = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && (r.title ?? "").includes(path), 30000);
+        const settled = a.waitNew((r) => r.type === "agent_settled", 45000);
+        a.send({ type: "prompt", message: `write ${path}` });
+        notice = told(a);
+        a.send({ type: "extension_ui_response", id: (await offered).id, value: "Always allow in this project" });
+        assert.match((await notice).message, /brings it back/);
+        await settled;
+        assert.ok(!existsSync(path) && !saved(), "still closed");
+        await a.close();
+
+        const b = await attach(ctx);
+        const next = b.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
+        const again = b.bash(`rerun x|touch ${target}`);
+        await b.deny(await next, "no");
+        await again;
+        assert.ok(!existsSync(target), "the next session asks");
+        await b.close();
+    },
+
     async "a blocked process that isn't a bash call is offered live and as a sandbox entry"(ctx) {
         // pi's own process writes outside its grants (an extension's tool): the kernel's record carries the session's
         // tag, never a call's, so it's offered live and as the entry that lifts it.

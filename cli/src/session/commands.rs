@@ -30,6 +30,7 @@ use crate::{
         Env,
         sandbox::grant::{CommandPolicies, EntryRuntime},
     },
+    project::private_files::RuleAdded,
     session::question::Asker,
 };
 
@@ -218,24 +219,26 @@ impl ProcessBlocks {
 }
 
 impl Commands {
-    /// Saves a process block's entry in the chosen file's `[sandbox]`.
+    /// Saves a process block's entry in the chosen file's `[sandbox]`. The file, and what the user is told when Git had to
+    /// be made to ignore it.
     pub fn persist_lift(
         &self,
         scope: PersistScope,
         lift: &crate::launch::sandbox::grant::Lift,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<(PathBuf, Option<RuleAdded>), String> {
         let entry = lift.entry();
         let file = self.file(scope);
         let path = file.path(&self.paths).map_err(|e| e.to_string())?;
-        file.write(
-            &self.paths,
-            &[crate::config::KeyChange {
-                key: crate::config::KeyPath::new(entry.path()),
-                value: Some(entry.value),
-            }],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(path)
+        let added = file
+            .write(
+                &self.paths,
+                &[crate::config::KeyChange {
+                    key: crate::config::KeyPath::new(entry.path()),
+                    value: Some(entry.value),
+                }],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok((path, added))
     }
 
     /// A saved process entry joins the session's command policies (the launch's, the session's, `all`, each narrowed
@@ -1087,7 +1090,7 @@ impl Commands {
 
     /// Saves a per-command entry for `always`'s pattern: `runtime = "host"`, or `runtime = "sandbox"` with `grant =
     /// "all"` (a bash rerun) or the entries a run from pi's process asked for.
-    pub fn persist(&self, always: Always, widen: &Widen) -> Result<PathBuf, String> {
+    pub fn persist(&self, always: Always, widen: &Widen) -> Result<(PathBuf, Option<RuleAdded>), String> {
         let Always { target, scope, pattern } = always;
         let file = self.file(scope);
         let grant = CommandGrant {
@@ -1101,9 +1104,10 @@ impl Commands {
             },
         };
         let path = file.path(&self.paths).map_err(|e| e.to_string())?;
-        file.append_command_grant(&self.paths, &grant)
+        let added = file
+            .append_command_grant(&self.paths, &grant)
             .map_err(|e| e.to_string())?;
-        Ok(path)
+        Ok((path, added))
     }
 
     fn inside(&self, cwd: &Path) -> bool {
@@ -2178,7 +2182,7 @@ mod tests {
     fn persists_to_the_chosen_file() {
         let dir = tempfile::tempdir().unwrap();
         let c = commands(dir.path(), &[]);
-        let global = c
+        let (global, _) = c
             .persist(
                 Always {
                     scope: PersistScope::Global,
@@ -2194,7 +2198,7 @@ mod tests {
             text.contains("runtime = \"sandbox\"") && text.contains("grant = \"all\""),
             "{text}"
         );
-        let project = c
+        let (project, _) = c
             .persist(
                 Always {
                     scope: PersistScope::Project,
@@ -2251,7 +2255,7 @@ mod tests {
         std::fs::write(&file, "[sandbox.filesystem]\n\"~/x\" = \"write\"\n").unwrap();
         for _ in 0..2 {
             for lift in [Lift::TcpListen, Lift::Write("/h/.cache/tool".into())] {
-                let saved = c.persist_lift(PersistScope::Project, &lift).unwrap();
+                let (saved, _) = c.persist_lift(PersistScope::Project, &lift).unwrap();
                 assert_eq!(saved, file);
             }
             let text = std::fs::read_to_string(&file).unwrap();

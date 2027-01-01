@@ -123,15 +123,23 @@ impl SessionTask {
     fn render(&self, ask: Ask) -> Option<(Ask, Rendered)> {
         let mut changes = Changes::None;
         let (ask, question) = match ask {
-            Ask::Protected(change) => {
-                let question = match &change {
+            Ask::Protected(mut change) => {
+                let question = match &mut change {
                     PendingChange::Write(write) => {
                         // The file as it is now, so the diff is against what the write replaces.
-                        let before = std::fs::read_to_string(&write.path).ok();
+                        let before = crate::agent::read_file(&write.root, &write.path).ok().flatten();
                         let review =
                             crate::agent::write_review(&write.path, write.controls, before.as_deref(), &write.content);
                         let question = crate::agent::write_question(&review, write.controls);
-                        changes = Changes::Review(review);
+                        changes = match &write.private {
+                            None => Changes::Review(review),
+                            // Only the daemon writes a private file: pi.nvim's diff view would write it itself.
+                            Some(_) => Changes::Together {
+                                diffs: crate::agent::save::diff(&write.path, before.as_deref(), &write.content),
+                                changes: vec![review.proposed()],
+                            },
+                        };
+                        write.shown = before;
                         question
                     }
                     PendingChange::Delete(delete) => {
@@ -540,10 +548,13 @@ impl SessionTask {
                     .file(&self.config.paths, &self.source)
                     .allow_rules(&self.config.paths, &rules)
                 {
-                    Ok(()) => crate::log!(
-                        "session {key}: approved, and saved {} allow rule(s): {title}",
-                        rules.len()
-                    ),
+                    Ok(added) => {
+                        crate::log!(
+                            "session {key}: approved, and saved {} allow rule(s): {title}",
+                            rules.len()
+                        );
+                        self.tell_rule_added(added);
+                    }
                     Err(e) => {
                         crate::log!("session {key}: couldn't save an allow rule: {e}");
                         self.show_notice(format!("Couldn't save the permission rule: {e}"));

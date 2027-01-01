@@ -709,6 +709,13 @@ impl Daemon {
         lock(&self.sessions).get(&key).cloned()
     }
 
+    /// Shows `text` as a warning in `key`'s conversation, while it runs.
+    pub fn warn_session(&self, key: SessionKey, text: String) {
+        if let Some(handle) = self.session(key) {
+            let _ = handle.tx.send(crate::session::SessionCmd::Notice(text));
+        }
+    }
+
     /// The live session a sandbox tag belongs to: pi's (`<key>-<random>`, set at launch) or one of its calls'
     /// (`<key>-<random>-<n>`).
     fn session_by_tag(&self, tag: &str) -> Option<SessionHandle> {

@@ -96,6 +96,43 @@ update_protected_files = "ask"   # ask, allow, or deny: a new worker's .pi/ diff
 Each key can go in any level's `config.toml` or `config.local.toml`; the nearest that sets it wins. A repository's
 committed `"allow"` counts only once you trust the repository.
 
+**Your local settings stay out of Git.** Before Piton writes a project's `config.local.toml` or another `.piton/*.local.*` file
+(a saved "Always allow", `piton config set --local`, a change you approve), it makes sure that Git ignores it. If no rule does,
+it adds `/.piton/*.local.*` to the repository's `.git/info/exclude`, which no commit has, and tells you. If the file is in
+Git, or a line of the repository's brings it back, nothing is written, and Piton says what to change. New workers get no copy of
+these files; Piton reads the source's.
+
+**Limits with work files and local settings.** Work files are what's in `.piton/.local/`; local settings are `.piton/*.local.*`.
+Piton refuses these cases before it changes anything, and the message names the file:
+
+- **A new worker, while a local settings file is a link to a file inside your checkout.** No worker is made. Move that file to the
+  link's place, or out of the checkout, and create the worker again. Links to files outside the checkout, such as your dotfiles,
+  work.
+- **Saving a work file together with the `.gitignore` line it needs.** Nothing is saved. Save the `.gitignore` first, by itself,
+  and then the file. Project setup isn't affected.
+- **Saving a `.gitignore` among the work files.** It isn't saved. Put the line in the checkout's own `.gitignore`, or change the file
+  yourself.
+- **Saving work files or local settings together with other changes to an ignore file.** Only new lines at the end of the
+  checkout's own `.gitignore` that ignore more can come with them. Save any other change first, by itself.
+- **A new file, while Git still has a file from the same folder that you deleted,** and one of the two names has letters that aren't
+  English. It isn't saved. Commit the deletion, or restore the deleted file, and try again.
+- **A broken or unusual Git folder in the project's folder or in one above it,** such as your home folder. Nothing is saved in the
+  projects below it. The message names that folder: repair it, or move it elsewhere. If it belongs to another user of your Mac, Git
+  doesn't let Piton read it: move your project out of that folder, or ask them to move theirs.
+- **A worktree kept in or beside its bare repository, when it's named like a folder in the repository,** such as the worktree `docs`
+  when your files have a folder `docs/`. Nothing is saved there. Add the line from the message to the bare repository's
+  `info/exclude` (`/docs/.piton/*.local.*` for local settings, `/docs/.piton/.local` for work files), or give the worktree another name.
+- **A sparse checkout, in two cases.** Nothing is saved when it leaves out a `.gitignore` with a line that brings these files back (one
+  that starts with `!`), or when it leaves out a file from the same folder and one of the two names has letters that aren't English.
+  Run `git sparse-checkout disable`. In the first case, also add the line from the message to that `.gitignore`.
+  The same goes for a file you told Git to skip (`git update-index --skip-worktree`): the message says how to bring back that one.
+- **Work files, when your `.gitignore` ignores everything but some kinds of files** (`*`, `!*/`, `!*.rs`). They aren't saved, since a work
+  file of an allowed kind would get into Git. Add the line from the message, which ignores the whole folder.
+
+**If you keep a Git repository somewhere else that covers the folder your project is in,** such as your dotfiles with
+`git --git-dir=… --work-tree=…`, add `**/.piton/.local` and `**/.piton/*.local.*` to that repository's own exclude file (`info/exclude`
+in its Git folder). Piton doesn't look for such a repository.
+
 **Time limit for the agent's commands.** A bash command of the agent's that runs for 10 minutes is stopped with everything it
 started, so one that never ends can't hold its session. Set another limit for every project in the global `config.toml` (or in
 Settings › Pi › Bash Tool), or for one project in its `.piton/config.toml`; the nearest wins:

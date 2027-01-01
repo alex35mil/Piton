@@ -221,9 +221,17 @@ impl SessionTask {
                 Some(commands) => {
                     let target = always.target;
                     let shown = always.pattern.pattern().to_string();
-                    let note = match commands.persist(always, &pending.widen) {
-                        Ok(path) => format!(" (saved `bash({shown})` in {}; new sessions use it)", path.display()),
-                        Err(e) => format!(" (couldn't save the entry for `{shown}`: {e})"),
+                    let (note, told) = match commands.persist(always, &pending.widen) {
+                        Ok((path, added)) => (
+                            format!(" (saved `bash({shown})` in {}; new sessions use it)", path.display()),
+                            added.map(|added| added.to_string()),
+                        ),
+                        Err(e) => (
+                            format!(" (couldn't save the entry for `{shown}`: {e})"),
+                            Some(format!(
+                                "Couldn't save the entry for `{shown}`: {e}; allowed for this session"
+                            )),
+                        ),
                     };
                     // The session read its saved entries at launch: the exact command stays approved until it ends.
                     commands.allow_for_session(&pending.question.command, &pending.widen, target);
@@ -231,12 +239,11 @@ impl SessionTask {
                         "session {key}: the user approved running a command {}{note}",
                         where_(target)
                     );
-                    RunDecision::Run(Box::new(commands.approved_rerun(
-                        &pending.request,
-                        &pending.tag,
-                        target,
-                        &pending.widen,
-                    )))
+                    let run = commands.approved_rerun(&pending.request, &pending.tag, target, &pending.widen);
+                    if let Some(told) = told {
+                        self.show_notice(told);
+                    }
+                    RunDecision::Run(Box::new(run))
                 }
                 None => return,
             },

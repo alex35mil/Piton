@@ -34,7 +34,7 @@ use super::{
         rpc::{Next, Steps},
     },
 };
-use crate::{agent, launch::sandbox::grant::LiveLift};
+use crate::{agent, launch::sandbox::grant::LiveLift, project::private_files::PrivateFile};
 
 /// Something the user is asked, of one of the kinds a session asks.
 pub enum Ask {
@@ -106,6 +106,8 @@ pub struct PendingRename {
     pub to_root: PathBuf,
     pub to: PathBuf,
     pub to_controls: agent::Controls,
+    /// Set when Git must never pick up what's renamed to it.
+    pub to_private: Option<PrivateFile>,
     pub reply: oneshot::Sender<agent::ChangeOutcome>,
 }
 
@@ -155,6 +157,10 @@ pub struct PendingWrite {
     pub root: PathBuf,
     pub path: PathBuf,
     pub controls: agent::Controls,
+    /// Set for a file Git must never pick up: only the daemon writes it, never a client's diff view.
+    pub private: Option<PrivateFile>,
+    /// What the file held when the question showed its diff; none for a new one.
+    pub shown: Option<String>,
     pub content: String,
     pub reply: oneshot::Sender<agent::WriteOutcome>,
 }
@@ -1046,6 +1052,8 @@ mod tests {
             root: "/w".into(),
             path: "/w/.piton/config.toml".into(),
             controls: agent::Controls::Sandbox,
+            private: None,
+            shown: None,
             content: String::new(),
             reply,
         }));

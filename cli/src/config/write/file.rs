@@ -9,19 +9,22 @@ use super::{
     edit::{Change, EditError, append_table, edited, item_from_json, write_changes},
     entries::{EntryChange, EntryError, EntryShape, change_entry, entries},
 };
-use crate::config::{
-    ConfigError,
-    model::{
-        client::ClientFile,
-        grants::Owner,
-        host::HostFile,
-        level::LevelKind,
-        paths::{FilePair, PITON_DIR, Paths, Scope, Sharing},
+use crate::{
+    config::{
+        ConfigError,
+        model::{
+            client::ClientFile,
+            grants::Owner,
+            host::HostFile,
+            level::LevelKind,
+            paths::{FilePair, PITON_DIR, Paths, Scope, Sharing},
+        },
+        read::{
+            ownership::LocalOrigin,
+            parse::{ConfigDoc, parse_global},
+        },
     },
-    read::{
-        ownership::LocalOrigin,
-        parse::{ConfigDoc, parse_global},
-    },
+    project::private_files::RuleAdded,
 };
 
 /// The files a write goes to: a project's (the global tier's `config.toml`, or a repository's source checkout's
@@ -249,7 +252,11 @@ impl ConfigFile {
     }
 
     /// Appends a `[[sandbox.commands]]` entry: what "Allow and persist" saves.
-    pub fn append_command_grant(&self, paths: &Paths, grant: &crate::config::CommandGrant) -> Result<(), EditError> {
+    pub fn append_command_grant(
+        &self,
+        paths: &Paths,
+        grant: &crate::config::CommandGrant,
+    ) -> Result<Option<RuleAdded>, EditError> {
         let path = self.path(paths)?;
         let value = toml::Value::try_from(grant).map_err(|e| EditError::Value {
             path: path.clone(),
@@ -270,10 +277,15 @@ impl ConfigFile {
     }
 
     /// Adds `rules` to `[tools.permissions] allow`, keeping the ones there: what a permission prompt's "always" saves.
-    pub fn allow_rules(&self, paths: &Paths, rules: &[crate::config::PermissionRule]) -> Result<(), EntryError> {
+    pub fn allow_rules(
+        &self,
+        paths: &Paths,
+        rules: &[crate::config::PermissionRule],
+    ) -> Result<Option<RuleAdded>, EntryError> {
         let files = self.level.files(paths);
+        let mut added = None;
         for rule in rules {
-            change_entry(
+            let now = change_entry(
                 &files,
                 &["tools", "permissions", "allow"],
                 EntryShape::List,
@@ -281,13 +293,18 @@ impl ConfigFile {
                 self.sharing,
                 &EntryChange::Set(rule.text().into()),
                 &|text, path, sharing| self.level.validate(text, path, sharing),
-            )?;
+            );
+            match now {
+                Ok(now) => added = added.or(now),
+                Err(EntryError::Edit(e)) => return Err(EntryError::Edit(e.after(added))),
+                Err(e @ (EntryError::Missing { .. } | EntryError::Taken { .. })) => return Err(e),
+            }
         }
-        Ok(())
+        Ok(added)
     }
 
     /// Writes `changes`, keeping comments and layout.
-    pub fn write(&self, paths: &Paths, changes: &[KeyChange]) -> Result<(), EditError> {
+    pub fn write(&self, paths: &Paths, changes: &[KeyChange]) -> Result<Option<RuleAdded>, EditError> {
         let path = self.path(paths)?;
         let items = Items::new(changes, &path, self.level.inline_tables())?;
         let sharing = self.sharing;
@@ -323,9 +340,11 @@ pub fn set_global_entry(
     let level = WriteLevel::global(scope);
     let files = level.files(paths);
     let parts: Vec<&str> = key.parts().iter().map(String::as_str).collect();
+    // The global files are no project's, so no rule is ever added for them.
     change_entry(&files, &parts, shape, entry, sharing, change, &|text, path, sharing| {
         level.validate(text, path, sharing)
     })
+    .map(drop)
 }
 
 /// The entries of `key` in each file of a global pair, shared first, each in its file's order. A file that can't be
