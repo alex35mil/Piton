@@ -37,14 +37,23 @@ enum ModelSource: Equatable {
 
 /// What the model dialog picked.
 enum ModelPick: Equatable {
-    /// One agent's setting changed: the whole choice with it.
-    case models(ModelChoice)
+    /// One agent's setting changed: the whole choice with it. `over` is the default its other parts are from, for a chat
+    /// that follows it.
+    case models(ModelChoice, over: ModelChoice? = nil)
     /// A profile, with what it sets.
     case profile(name: String, choice: ModelChoice)
 
     var choice: ModelChoice {
         switch self {
-        case .models(let choice), .profile(_, let choice): choice
+        case .models(let choice, _), .profile(_, let choice): choice
+        }
+    }
+
+    /// The followed default it changes a part of; a profile brings all of its parts.
+    var over: ModelChoice? {
+        switch self {
+        case .models(_, let over): over
+        case .profile: nil
         }
     }
 }
@@ -379,6 +388,11 @@ struct ModelMenu: Equatable {
         /// Why it can't be chosen now (a profile naming a model the session's pi doesn't have).
         var unavailable: String?
         let choice: ModelChoice
+        /// The default a chat follows that `choice` changes a part of.
+        var over: ModelChoice?
+
+        /// Picking it from its setting's list.
+        var pick: ModelPick { .models(choice, over: over) }
     }
 
     /// The agents this edits: a prompt's Titles only for a first run whose title failed (its retry uses it).
@@ -707,7 +721,7 @@ struct ModelMenu: Equatable {
         change(&next)
         return Option(
             id: subtitle.map { "\(title)\n\($0)" } ?? title, title: title, subtitle: subtitle, chosen: chosen,
-            choice: next)
+            choice: next, over: chat?.models.followed)
     }
 
     private func pattern(_ model: ModelOption) -> String { "\(model.provider)/\(model.id)" }

@@ -758,6 +758,15 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   a save or image creates the draft. A text edit follows the host's target unless a local choice is pending.
   The box won't submit with an unconfirmed change. New-session drafts are in the session list's `drafts`; a session's in its entry's `draft`.
   A message sent from a session's box ends its draft; a session's draft goes with it.
+- **The order of drafts' changes** is the host's: it counts them (`drafts::Kept`, from zero at each start), so no device's
+  clock decides which of two copies is newer. Every request that changes a draft answers what became of it, `{draft, revision}` (as the list has it, a new
+  session's with its `project`) or
+  `{gone: {draft?, session?}, revision}` (`gone.session` when that session's box has no draft at all now), and the session list
+  has `draft_revision`, the changes it has at least. A list that began to build before a save can reach the app after the
+  save's answer. So the store (`DraftAnswers`) shows each answer at once and puts it over every list with a lower count: a box,
+  its images, and a new session's choices never go back, and still follow whatever changed since, on any device. A new
+  connection starts with none. Images of a message still on its way stay in the host's draft until it's sent; its box
+  doesn't show them.
 - **References** (`session/message_text.rs`): a message as the user composes it is `MessageText`, a list of parts, each
   `{text}` or `{reference}`, so a reference is always saved, synced, and sent with the text around it. A reference is a sum type by
   `kind`: `{kind: "file", path}`, a file by its path from the checkout's top folder; `{kind: "agent", agent, name}`, another agent
@@ -999,14 +1008,16 @@ The `view` protocol's requests:
   Task is refused (`not_a_parent`).
 - `chat.send {chat, message_id, text, mode?, draft?}`: the first message creates the session (`{session}`, or
   `{trust_needed}`); later ones resume a stopped session, rotate after the gap (only before a prompt to an idle
-  session), and send with `mode` as in `session.send` (`{session, sent}`, `sent` that send's reply, with its point). The apps send every message of a chat's
+  session), and send with `mode` as in `session.send` (`{session, sent}`, `sent` that send's reply, with its point, and what became of the box's draft, as `draft.save`). The apps send every message of a chat's
   session this way (their outbox records the route), so the gap rotation applies whichever device sends.
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
-- `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
+- `chat.set_gates {chat, gates}` → the chat's view: `gates` has the ones the user changed (`{plan?, submit?, ship?}`), put over
+  the parent's chat's gates as they are now, not as an app's list showed them ("Gates"); kept until the user
   changes them; its sessions read them. A parent's chat's entry and `chat.open` carry its gates (its own, else the
   configured defaults with `ship` waiting). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
   their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
-- `chat.choose {chat, models}` → the chat's view. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
+- `chat.choose {chat, models, over?}` → the chat's view. `over` is the default the app showed when the user changed a part of
+  it: refused (`default_changed`) when the default is another now, or the chat has its own models, so no other part is kept as the user's own unseen. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
   its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
   `{kind: "default"}`: the chat follows `[sessions.defaults] models` of its scope's configuration (the global file for
   the Assistant), which every chat does until the user chooses. A chat's entry and `chat.open` carry `models: {chosen,
@@ -1777,7 +1788,14 @@ question it was told of closed; see "Notifications").
 
 **The session list** (`apps/pushed.rs`): a connection gets the newest list and daemon state, never a queue of old ones.
 They're built off the connection's loop, one at a time, and sent when they differ from the last; whatever changes
-meanwhile makes one more after it. Built for every change inside the loop, as they once were, a deletion of 8 workers
+meanwhile makes one more after it. A list can so be older than a reply sent before it; for drafts, `draft_revision` says so
+("Drafts"). Building one starts no program, since every session's every change builds one for each connected app: a debug build
+fails where one is started (`open_files::without_programs`), a release build logs it. What takes Git or fnox is worked out
+in the background and kept for showing: the default models and gates of each chat's scope (`chats/shown_defaults.rs`) and
+which projects the favorites are (`chats/list.rs`). A list shows the last ones, checks by the file system alone whether
+the settings' and fnox's files, Git's index, `HEAD`, or last fetch, or a trust record changed since, and if so has them
+worked out again; the list is sent again when they're others. They're at most five minutes old, and one that couldn't be read
+is tried again after 30 seconds. A trust answer sends the list. Nothing that starts or allows something uses them. Built for every change inside the loop, as they once were, a deletion of 8 workers
 held every line back for 18 s. A notification goes after a list built since it happened. A build over 250 ms is logged,
 and the apps log each list they receive and apply, with how many sessions are deleting.
 
@@ -1798,12 +1816,12 @@ arrive out of request order.
 | `tracker.issues {project, list: "priority" \| "recent"}` | `{state: "workflows_off", path}`, `{state: "no_tracker", reason: "absent" \| "disabled", path?}`, or `{state: "ready", provider?, items, problems?}`, items (`id`, `reference?`, `title`, `url`, `kind` (`epic`, `task`, `pull_request`, `unclassified`), `status` (`{state: "set", name, lifecycle?}` or `{state: "unset"}`), `priority?`, `created_at`, `prompt`); see "Tracker issues" and "Projects". `project` is the project's number; its source is checked against the roots |
 | `tracker.search {project, query}` | The same reply: the item a reference (`#12`, `ENG-12`) or a link names (a GitHub issue or pull request, a GitHub Project item's pane: by `issue=owner|repo|n`, or by `itemId=`, which the daemon reads through GitHub's REST API, as the board's own links carry only the item, a Linear issue or Project), each with `worker` when the project has one for it; or a text search, which leaves those out. A link to another repository or team is refused, naming it |
 | `projects.list`, `project.favorite {project, favorite}`, `project.open {project}`, `project.workers {project}`, `project.sessions {project, before?, limit?}` | See "Projects" |
-| `draft.save {draft, target, text, at}` | `{draft?}`: the draft as kept (this one, or a newer one), absent once emptied (no text, no images). See "Sessions" |
-| `draft.attach {draft, target, mime_type, data, at}` | `{draft}`: an image (base64) added to the draft, created for `target` when needed. Refused with the reason: a type pi doesn't take, over 20 MB, over 10 images. See "Images" |
-| `draft.detach {draft, image}` | `{draft?}`: absent when the draft is gone (no text, no images left) |
+| `draft.save {draft, target, text, at}` | `{draft, revision}`: the draft as kept (this one, or a newer one), or `{gone: {draft?, session?}, revision}` once emptied (no text, no images). See "Drafts" under "Sessions" |
+| `draft.attach {draft, target, mime_type, data, at}` | As `draft.save`: an image (base64) added to the draft, created for `target` when needed. Refused with the reason: a type pi doesn't take, over 20 MB, over 10 images. See "Images" |
+| `draft.detach {draft, image}` | As `draft.save`: `gone` when nothing is left (no text, no images) |
 | `draft.image {draft, image}` | `{mime_type, data}`: one image's base64 data |
-| `draft.retarget {draft, target}` | `{draft}`; a new session's draft only |
-| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {about, source, grants, added, resources: {pi, mcp_servers}}}` when the repository, or a folder above it (`about`: `repository` or `folder`), needs the user's trust first (nothing created). `expected` is the displayed target for a saved draft. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
+| `draft.retarget {draft, target}` | As `draft.save`; a new session's draft only |
+| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {about, source, grants, added, resources: {pi, mcp_servers}}}` when the repository, or a folder above it (`about`: `repository` or `folder`), needs the user's trust first (nothing created). `expected` is the displayed target for a saved draft; its creation also answers what became of the draft, as `draft.save`. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
 | `session.retry {session, approve?}` | `{}`; runs a failed session again from its failed step; `approve` is the commit a new worker's protected-files refusal named |
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
@@ -1852,10 +1870,10 @@ arrive out of request order.
 | `session.changes {session}` | `{root, unstaged, staged, truncated}`: the checkout's uncommitted changes, each `{path, status}`: `added`, `modified`, `deleted`, `untracked`, or `conflicted` (listed once, unstaged). A rename is a deletion and an addition. At most 50,000 in all |
 | `session.change_diff {session, path, scope, preview?}` | `{path, content}`, as `session.file`, `shown` a diff (as `session.file_review`'s `files`). `scope` is `unstaged` (the index against the working tree; a conflicted file, `HEAD`), `staged` (`HEAD` against the index), or `uncommitted` (`HEAD` against the working tree). Without `preview` it has every unchanged line, for the client to fold; with it, those within 3 lines of a change. A file without such changes has no `changed` block |
 | `code.highlight {language?, code}` | `{language?, text, runs?}`: `code` highlighted; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
-| `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"), and what it becomes carries it (see "Sent messages"). The reply adds `view` and `seq`: the view's point whose state shows the message. `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited", draft}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had (`draft`) |
+| `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"), and what it becomes carries it (see "Sent messages"). The reply adds `view` and `seq`: the view's point whose state shows the message. `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited"}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had. The reply says what the box's draft is now, as `draft.save` |
 | `session.abort {session}` | `{}` |
 | `queue.remove {session, message}`, `queue.switch {session, message}`, `queue.send {session, message}` | `{}`, or `{refused: {code}, message}` when it can't (`already_sent`, `sending`, `being_edited`). Switch moves it to the other lane's end; send sends it now, only while the agent is idle (a run of its own, which releases what an abort kept); while it works it's refused (`agent_working`), since the message goes at its boundary anyway. See "The queue" |
-| `queue.edit {session, message, draft}`, `queue.cancel_edit {session, draft}` | `{draft}`: the session's prompt box (its draft, under `draft`) with the message's text and images, or, on cancel, what the box had (and, while idle, what's next goes); `null` when empty. `{refused: {code}, message}` as above, or `other_editing` |
+| `queue.edit {session, message, draft}`, `queue.cancel_edit {session, draft}` | As `draft.save`: the session's prompt box (its draft, under `draft`) with the message's text and images, or, on cancel, what the box had (and, while idle, what's next goes). `{refused: {code}, message}` as above, or `other_editing` |
 | `session.answer {session, question, answer}` | `{}`; `answer` is `{answer, fields?, reason?}`: one of the answers the question offers, the value of every field that shows, and why, for a denial that takes a reason. Refused, with why, when it doesn't fit (the question stays), or when the question was answered or ended. See "A question on the wire" |
 | `session.approve {session, question}` | `{}`: a plain yes from a notification, the question's first answer with what its fields open with. Refused when the question needs more than a yes, or was answered or ended. See "Notifications" |
 | `credentials.list` | `{state: "fnox_off"}`, or `{state: "ready", secrets: [{secret, sessions}], sessions: [{session, title?, status}]}`: the secrets the live sessions' fnox proxies use. See "Credential proxy" |

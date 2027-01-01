@@ -206,5 +206,6 @@ func until(
 
 /// An empty session list, as the daemon pushes after `sessions.subscribe`.
 let emptySessions: JSON = .object([
-    "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]), "groups": .array([]),
+    "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]), "draft_revision": .integer(0),
+    "groups": .array([]),
 ])

@@ -162,10 +162,12 @@ public enum Request: Sendable, Hashable {
     case chatStop(ChatID)
     /// Clear Context: the Assistant's or a project's chat starts a new session now.
     case chatClear(ChatID)
-    /// Which workflow gates wait for the user in a chat, kept until changed.
-    case chatSetGates(ChatID, Gates)
-    /// A chat's models, its own or the followed default; a live session takes them from its next turn.
-    case chatChoose(ChatID, ChatModels)
+    /// Which workflow gates wait for the user in a chat, kept until changed: the changed ones, the others staying as the
+    /// host has them.
+    case chatSetGates(ChatID, [Gates.Gate: Bool])
+    /// A chat's models, its own or the followed default; a live session takes them from its next turn. `over` is the
+    /// default an own choice changes a part of: refused when the host's is another by now.
+    case chatChoose(ChatID, ChatModels, over: ModelChoice?)
     /// A chat's essential memory.
     case chatMemory(ChatID)
     /// Changes one memory entry, as the user.
@@ -578,11 +580,12 @@ public enum Request: Sendable, Hashable {
         case .chatSetGates(let chat, let gates):
             fields["type"] = .string("chat.set_gates")
             fields["chat"] = .integer(Int64(chat))
-            fields["gates"] = gates.json
-        case .chatChoose(let chat, let models):
+            fields["gates"] = .object(Dictionary(uniqueKeysWithValues: gates.map { ($0.rawValue, .bool($1)) }))
+        case .chatChoose(let chat, let models, let over):
             fields["type"] = .string("chat.choose")
             fields["chat"] = .integer(Int64(chat))
             fields["models"] = models.json
+            if let over { fields["over"] = over.json }
         case .chatRestore(let chat):
             fields["type"] = .string("chat.restore")
             fields["chat"] = .integer(Int64(chat))

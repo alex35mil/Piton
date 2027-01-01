@@ -448,7 +448,7 @@ impl Daemon {
         // Images whose draft is gone (removed above, or while the daemon was down) go too.
         let kept: Vec<_> = drafts.iter().map(|d| (d.key.clone(), d.images.clone())).collect();
         self.attachments.keep_only(&kept);
-        self.drafts.replace(drafts);
+        self.drafts.load(drafts);
         if let Some(max) = state.max_session_key()? {
             self.next_key.fetch_max(max + 1, std::sync::atomic::Ordering::Relaxed);
         }

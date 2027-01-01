@@ -69,10 +69,10 @@ struct GatesControl: View {
     }
 }
 
-/// Which gates wait for the user, and where a change goes.
+/// Which gates wait for the user, and where a change goes: the gates with the user's flip, and the one they flipped.
 struct GatesSetting {
     let gates: Gates
-    let change: (Gates) -> Void
+    let change: (Gates, Gates.Gate) -> Void
 }
 
 /// Opens the gates dialog above `content`, which draws what opens it from whether it's open and how to open it.
@@ -121,10 +121,10 @@ final class GatesDialog: OverlayKeys {
     private(set) var focus: Gates.Gate = .plan
     /// The window menu showing it: the control compares it with the window's to know it's still open.
     @ObservationIgnored var menuID: UUID?
-    @ObservationIgnored private let change: (Gates) -> Void
+    @ObservationIgnored private let change: (Gates, Gates.Gate) -> Void
     @ObservationIgnored private let close: () -> Void
 
-    init(gates: Gates, change: @escaping (Gates) -> Void, close: @escaping () -> Void) {
+    init(gates: Gates, change: @escaping (Gates, Gates.Gate) -> Void, close: @escaping () -> Void) {
         self.gates = gates
         self.change = change
         self.close = close
@@ -134,7 +134,7 @@ final class GatesDialog: OverlayKeys {
     func flip(_ gate: Gates.Gate) {
         focus = gate
         gates[gate].toggle()
-        change(gates)
+        change(gates, gate)
     }
 
     func highlight(_ gate: Gates.Gate) { focus = gate }

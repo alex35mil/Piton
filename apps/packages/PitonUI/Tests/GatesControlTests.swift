@@ -35,7 +35,13 @@ import Testing
 @MainActor @Test func theDialogsKeysMoveAndFlip() {
     var changes: [Gates] = []
     var closed = false
-    let dialog = GatesDialog(gates: .defaults, change: { changes.append($0) }, close: { closed = true })
+    var flipped: [Gates.Gate] = []
+    let dialog = GatesDialog(
+        gates: .defaults,
+        change: {
+            changes.append($0)
+            flipped.append($1)
+        }, close: { closed = true })
     #expect(dialog.focus == .plan)
     #expect(dialog.press(KeyChord(.up)) && dialog.focus == .plan, "stays at the top")
     #expect(dialog.press(KeyChord(.space)))
@@ -44,6 +50,10 @@ import Testing
     #expect(dialog.focus == .ship, "stays at the bottom")
     #expect(dialog.press(KeyChord(.return)))
     #expect(changes.last == Gates(plan: true, submit: true, ship: false))
+    // Turned back while the dialog is open, after the host's answer: it goes out as a change of its own.
+    dialog.gates = Gates(plan: true, submit: true, ship: false)
+    #expect(dialog.press(KeyChord(.return)))
+    #expect(changes.last?.ship == true && flipped == [.plan, .ship, .ship])
     #expect(!dialog.press(KeyChord(.left)), "not its key")
     #expect(dialog.press(KeyChord(.escape)) && closed)
 }

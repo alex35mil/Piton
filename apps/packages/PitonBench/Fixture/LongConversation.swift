@@ -126,7 +126,8 @@ public struct LongConversation: Sendable {
     /// The `sessions` line with `entries` (`entry`), all in the same project.
     public static func sessions(_ entries: [JSON]) -> JSON {
         .object([
-            "type": .string("sessions"), "drafts": .array([]), "groups": .array([]), "sessions": .array(entries),
+            "type": .string("sessions"), "drafts": .array([]), "draft_revision": .integer(0), "groups": .array([]),
+            "sessions": .array(entries),
         ])
     }
 

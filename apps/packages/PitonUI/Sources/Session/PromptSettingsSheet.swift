@@ -70,7 +70,7 @@ struct PromptSettingsSheet: View {
                         GateSwitch(gate: gate, asks: setting.gates[gate]) {
                             var gates = setting.gates
                             gates[gate].toggle()
-                            setting.change(gates)
+                            setting.change(gates, gate)
                         }))
             }
         }
@@ -134,7 +134,7 @@ private struct ModelPages: View {
                 sections: [
                     .init(
                         choices: menu.options(spot).map { option in
-                            choice(option) { setting.choose(.models(option.choice)) }
+                            choice(option) { setting.choose(option.pick) }
                         })
                 ])
         }

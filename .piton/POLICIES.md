@@ -34,6 +34,10 @@ Applies to planning, implementing, and reviewing every Task of these Epics, and 
 - **A Task's plan:** a difference that's missing or wrong, a reason nobody looked for, or no way given to prove an improvement, a kept behavior, or a closed attack. The proof itself can't exist yet.
 - **The final result:** anything of that unproven, or proven by something weaker than the plan said, and for security, any open gap the user hasn't decided about.
 
+## Repeated work (planning, implementing, and reviewing every Task)
+
+Some work Piton does again and again: building the session list, handling a watched file's change, or anything done for every message or key. A Task that adds to such work measures it before and after the change, in the same way and on the same data, and its result has both numbers. A final review without both numbers blocks.
+
 ## Labels (intake and label corrections)
 
 Adds Area and Provider selection rules to the label step of Epic, Task, Gig, Backlog, and Todo intake.

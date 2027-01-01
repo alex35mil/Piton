@@ -833,10 +833,17 @@ const tests = {
         const chatPi = await piChannel(c, chat, scope);
         const gatesNow = async () => (await agentRequest(chatPi.relay, chatPi.token, { type: "facts" })).gates;
         assert.deepEqual(await gatesNow(), { plan: false, submit: true, ship: true });
+        // Two flipped at once over the defaults: both hold.
+        await Promise.all([{ plan: true }, { submit: false }].map((change) => c.req("chat.set_gates", { chat, gates: change })));
+        assert.deepEqual(await gatesNow(), { plan: true, submit: false, ship: true });
         const gates = { plan: true, submit: false, ship: false };
         assert.deepEqual((await c.req("chat.set_gates", { chat, gates })).gates, gates);
         assert.deepEqual(await gatesNow(), gates);
         assert.deepEqual((await c.req("chat.open", { scope })).gates, gates, "kept until changed");
+        // One changed alone leaves the others as they are, not as an app's list showed them.
+        const one = { ...gates, plan: false };
+        assert.deepEqual((await c.req("chat.set_gates", { chat, gates: { plan: false } })).gates, one);
+        assert.deepEqual(await gatesNow(), one);
         await assert.rejects(c.req("session.set_gates", { session: live.session.key, gates }), /follows its chat's gates/);
         // It shows a mockup, and the user comments on it: both go on with the chat below.
         const page = { kind: "page", html: "<p>first" };

@@ -4,8 +4,10 @@
 //! program with room for 256 (launchd and a terminal alike), so the daemon raises its own limit ([`raise`]). A limit is inherited,
 //! and some programs behave differently with a high one (they close or scan every possible file), so what the daemon starts
 //! gets back the limit the daemon was given: it's started with [`command`].
+//!
+//! Since every start begins there, that's also where work that must start nothing is held to it ([`without_programs`]).
 
-use std::{ffi::OsStr, io, os::unix::process::CommandExt, process::Command, sync::OnceLock};
+use std::{cell::Cell, ffi::OsStr, io, os::unix::process::CommandExt, process::Command, sync::OnceLock};
 
 use nix::{
     errno::Errno,
@@ -84,8 +86,36 @@ fn room(soft: rlim_t, hard: rlim_t) -> Room {
     }
 }
 
+thread_local! {
+    /// What this thread is doing that must start no program.
+    static STARTS_NOTHING: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Does `work`, named `what`, which is done so often that it must start no program: one that begins on this thread
+/// meanwhile is a bug. A debug build, so every test, panics there; a release build logs it and goes on.
+pub fn without_programs<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
+    struct Before(Option<&'static str>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            STARTS_NOTHING.set(self.0);
+        }
+    }
+    let _before = Before(STARTS_NOTHING.replace(Some(what)));
+    work()
+}
+
 /// `program`, to be started with the limit this process was given. Everything the daemon starts begins here.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
+    if let Some(what) = STARTS_NOTHING.get() {
+        let bug = format!(
+            "{what} must start no program, and starts {}",
+            program.as_ref().display()
+        );
+        match cfg!(debug_assertions) {
+            true => panic!("{bug}"),
+            false => crate::log!("{bug}"),
+        }
+    }
     let mut command = Command::new(program);
     if let Some(given) = GIVEN.get() {
         give(&mut command, *given);
@@ -179,6 +209,22 @@ mod tests {
         give(&mut child, 32);
         assert_eq!(limits(&mut child), ["32".to_string(), own[1].clone()]);
         drop(files);
+    }
+
+    #[test]
+    fn work_that_must_start_no_program_cant() {
+        let start = || drop(command("git"));
+        without_programs("the outer", || {
+            assert_eq!(without_programs("the inner", || 7), 7);
+            let refused = std::panic::catch_unwind(start).unwrap_err();
+            let said = refused.downcast_ref::<String>().unwrap();
+            assert_eq!(said, "the outer must start no program, and starts git");
+            // Another thread's work isn't this one's.
+            std::thread::spawn(start).join().unwrap();
+        });
+        start();
+        assert!(std::panic::catch_unwind(|| without_programs("one that fails", || panic!())).is_err());
+        start();
     }
 
     #[test]
