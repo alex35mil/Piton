@@ -4,7 +4,8 @@
 //!   `project_folders`. It holds only while that repository is the one at its path (`projects.rs` finds the row), so another
 //!   repository there has no answer, and neither has the same one anywhere else. When the old one is back, its answer is too,
 //!   unless the user answered meanwhile for another one of the same project, such as a fresh clone. An unrelated repository
-//!   is another project, whose answer replaces nothing.
+//!   is another project, whose answer replaces nothing. What the user always allows the project's apps on the host
+//!   (`project_apps.rs`) ends with it: when it's reset, a no, or given for another of the project's repositories.
 //! - **The user's answer about a folder above projects** (`folder_trust`), in the same way: for the repositories its settings
 //!   come from. A row is made when the question is asked, so an answer can name what it was about.
 //! - **The user's answer about fnox files in a repository** (`fnox_trust`): for the project's repository and the files'
@@ -19,6 +20,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{
     StateError,
     db::State,
+    project_apps::{end_host_answers, end_other_host_answers},
     projects::{FoundSource, matching, source_rows},
     sqlite,
 };
@@ -171,6 +173,11 @@ impl State {
         let (decision, at) = (record.decision.name(), record.decided_at as i64);
         self.together(|conn| {
             forget(conn, row)?;
+            match (row, record.decision) {
+                (TrustRow::Source(source), Decision::Trusted) => end_other_host_answers(conn, source)?,
+                (TrustRow::Source(source), Decision::Declined) => end_host_answers(conn, source)?,
+                (TrustRow::Folder(_) | TrustRow::Fnox(_), Decision::Trusted | Decision::Declined) => 0,
+            };
             match row {
                 TrustRow::Source(source) => conn.execute(
                     "INSERT INTO trust (folder, project, decision, grants, decided_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -197,9 +204,16 @@ impl State {
         Ok(())
     }
 
-    /// Forgets the decision for `row`'s project or folder, whichever repository it was given for. Whether there was one.
+    /// Forgets the decision for `row`'s project or folder, whichever repository it was given for, a project's with what the
+    /// user always allows its apps on the host. Whether there was anything.
     pub fn reset_trust(&self, row: TrustRow) -> Result<bool, StateError> {
-        let forgotten = self.sql(forget(self.conn(), row))?;
+        let forgotten = self.together(|conn| {
+            let answers = match row {
+                TrustRow::Source(source) => end_host_answers(conn, source)?,
+                TrustRow::Folder(_) | TrustRow::Fnox(_) => 0,
+            };
+            Ok(forget(conn, row)? + answers)
+        })?;
         self.trust_changed();
         Ok(forgotten > 0)
     }
@@ -636,8 +650,12 @@ mod tests {
             item_id: None,
             base: crate::project::Base::Recorded { branch: "main".into() },
         };
+        let folder = state.clone_folder(&app, &fix).unwrap();
+        assert_eq!(state.made_repository(folder).unwrap(), None, "one Piton only saw");
         state.worker_made(project, &info, &look(&fix), 1).unwrap();
         assert!(vouched(&state));
+        let folder = state.clone_folder(&app, &fix).unwrap();
+        assert_eq!(state.made_repository(folder).unwrap(), Some(look(&fix).id()));
         std::fs::remove_dir_all(&fix).unwrap();
         disk.worker(&app, "fix");
         assert!(!vouched(&state), "another in its place");

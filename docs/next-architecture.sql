@@ -735,7 +735,15 @@ CREATE TABLE failed_starts (session INTEGER PRIMARY KEY REFERENCES sessions (id)
 CREATE TABLE clone_deletions (folder INTEGER PRIMARY KEY REFERENCES project_folders (id), aside TEXT NOT NULL UNIQUE, deletion TEXT NOT NULL) STRICT;
 CREATE TABLE surviving_processes (machine INTEGER NOT NULL REFERENCES machines (id), pid INTEGER NOT NULL, started INTEGER NOT NULL, session INTEGER NOT NULL, name TEXT NOT NULL, command TEXT, PRIMARY KEY (machine, pid, started)) STRICT;
 CREATE TABLE project_apps (id TEXT PRIMARY KEY, folder INTEGER NOT NULL REFERENCES project_folders (id), spec TEXT NOT NULL, processes TEXT NOT NULL) STRICT;
-CREATE TABLE project_app_host_answers (project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE, name TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY (project, name)) STRICT;
+CREATE TABLE project_app_host_answers ( -- as with trust: one per project and app, for the repository it was given for
+  folder INTEGER NOT NULL REFERENCES project_folders (id),
+  project INTEGER REFERENCES projects (id) ON DELETE CASCADE, -- NULL: the Assistant's own folder
+  name TEXT NOT NULL,
+  definition TEXT NOT NULL,
+  PRIMARY KEY (folder, name),
+  UNIQUE (project, name),
+  FOREIGN KEY (folder, project) REFERENCES project_folders (id, project)
+) STRICT;
 
 -- Added by #1089 (scopes and accounts), as a migration over the first schema.
 CREATE TABLE accounts (            -- how a configured login is doing on one machine; the configuration says where it comes from, and the secret is never here

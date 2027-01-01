@@ -644,12 +644,16 @@ CREATE TABLE project_apps (
 ) STRICT;
 
 -- The project apps the user always allows on the host, each with exactly the definition they saw (JSON `ProjectAppDefinition`).
+-- As with `trust`, one per project and app, which ends with the project's trust.
 CREATE TABLE project_app_host_answers (
-    source TEXT NOT NULL,
+    folder INTEGER NOT NULL REFERENCES project_folders (id), -- the repository it was given for: it holds for no other
+    project INTEGER REFERENCES projects (id) ON DELETE CASCADE, -- NULL: the Assistant's own folder
     name TEXT NOT NULL,
     definition TEXT NOT NULL,
-    PRIMARY KEY (source, name)
-);
+    PRIMARY KEY (folder, name),
+    UNIQUE (project, name),
+    FOREIGN KEY (folder, project) REFERENCES project_folders (id, project)
+) STRICT;
 
 -- For each branch agents ship into, who's in line, in order (`merge_queue.rs`): JSON `merge_queue::Queue`.
 CREATE TABLE merge_queues (

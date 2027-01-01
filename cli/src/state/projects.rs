@@ -695,6 +695,16 @@ impl State {
         Ok(self.sql(present.optional())?.unwrap_or(false))
     }
 
+    /// Which repository the clone `folder` is, when Piton made it, whatever became of it.
+    pub fn made_repository(&self, folder: FolderId) -> Result<Option<RepositoryId>, StateError> {
+        let made = self.conn().query_row(
+            "SELECT repository FROM project_folders WHERE id = ?1 AND kind = 'clone'",
+            [folder.0 as i64],
+            |row| row.get::<_, Option<String>>(0),
+        );
+        Ok(self.sql(made.optional())?.flatten().map(RepositoryId))
+    }
+
     /// Where `folder` is, or was before it was deleted.
     pub fn folder_checkout(&self, folder: FolderId) -> Result<FolderCheckout, StateError> {
         let (kind, project, path) = self.sql(self.conn().query_row(

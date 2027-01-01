@@ -5694,7 +5694,9 @@ daemon owns it (`cli/src/project_apps/`, `daemon/project_apps.rs`). A project ap
 - **After a crash:** `project_apps` in the state database has each live run's `Spec` and its processes (each by its pid and when
   it started), never its environment. Its folder is a number, that of the checkout the start looked at, and the paths are
   read from that folder's row; a start whose folder can't be recorded is refused. The next start ends them, then runs
-  `stop` with the same folder and variables, its environment and sandbox resolved again, before any session resumes. A sandboxed run's `stop` never runs on the host: when
+  `stop` with the same folder and variables, its environment and sandbox resolved again, before any session resumes. That
+  needs the very repository it ran in, by its number, or the place that one was moved to. A worker Piton didn't make goes by
+  its path: its row names no repository. A sandboxed run's `stop` never runs on the host: when
   its sandbox can't be resolved, it doesn't run.
 - **Its output** is the last 256 KB, in memory, for its own session's agent: every sandbox can read the daemon's `logs/`.
 - **Shown** in the session's `context` line (`project_apps`), so in the Apps widget and, for the keyboard, in the session
@@ -5709,9 +5711,16 @@ are there only when the project describes a run.
 One set of rules for what an agent has the daemon launch outside every sandbox: project apps now, and deploying (below) once
 it's built.
 
-1. **The user allowed it,** for one project and exactly what they were shown. No repository, configuration file, or agent
-   can. A kept answer is in the state database (`project_app_host_answers`), beside the trust decisions, and `piton trust
-   reset` forgets both.
+1. **The user allowed it,** for one repository and exactly what they were shown. No repository, configuration file, or agent
+   can. A kept answer is in the state database (`project_app_host_answers`), beside the trust decision and for the same
+   `project_folders` row. It ends with that decision, in the same transaction: a reset, a no, or a yes for another of the
+   project's repositories. It counts, and is offered, only where pi loads the project's own files (`WorkspaceTrust::pi_trusts`).
+   Saving it is refused when trust changed since it was checked.
+   - *What runs by it ends with the trust* (`Permission::Always`, `Daemon::end_always_allowed`), not when a newer "Always allow"
+     for the same app takes its place. Each command but `stop` starts under
+     the run's `Starts`, which closes first, so nothing of it starts once the answer ended.
+   - *A start looks again after its last wait* (`Daemon::confirm_start`): the definition, the answer, and the repositories it
+     was planned for. Its run is claimed before, so an answer that ends at that moment finds it.
 2. **It's trust in the project's agents.** What runs is code from a checkout the agent writes, whatever the command says.
    The question says so.
 3. **A request names something** configured or built in, never a command, a path to run, or arguments.

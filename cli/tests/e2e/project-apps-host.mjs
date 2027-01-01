@@ -4,9 +4,10 @@
 //
 // Sandboxes don't nest: inside a sandbox (`piton sandbox inside`) nothing here can apply one, so this fails at once
 // there, naming the group.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { piton, requireHost } from "./config.mjs";
@@ -34,9 +35,17 @@ async function prepare(ctx, config) {
     return viewClient(join(ctx.dir, "state/piton.sock"));
 }
 
-const start = (session, more = {}) =>
-    agentRequest(session.relay, session.token, { type: "project_app", op: { kind: "start", name: "web", ...more } });
-const stop = (session) => agentRequest(session.relay, session.token, { type: "project_app", op: { kind: "stop", name: "web" } });
+const ask = (session, op) => agentRequest(session.relay, session.token, { type: "project_app", op: { name: "web", ...op } });
+const start = (session, more = {}) => ask(session, { kind: "start", ...more });
+const stop = (session) => ask(session, { kind: "stop" });
+const offered = (question) => question.answers.map((answer) => answer.answer);
+/// Where `session`'s app is now.
+const state = async (session, name = "web") =>
+    (await ask(session, { kind: "list", name: undefined })).runs.find((run) => run.name === name).state;
+async function ended(session) {
+    for (let i = 0; i < 200 && (await state(session)).kind !== "stopped"; i++) await sleep(50);
+    assert.equal((await state(session)).kind, "stopped");
+}
 const ran = (ctx, name) => readFileSync(join(ctx.source, name), "utf8").trim().split("\n");
 
 process.on("exit", () => rmSync(outside, { recursive: true, force: true }));
@@ -104,6 +113,72 @@ await runTests({
         const again = await start(here, { on_host: true });
         assert.deepEqual([again.run?.state.kind, again.run?.host], ["ready", true], "not asked: " + JSON.stringify(again));
         await stop(here);
+        c.close();
+    },
+
+    async "an always allowed app ends with the project's trust, and one allowed once goes on"(ctx) {
+        const two = runs("reload = 'echo reload >> reloads'") + runs().replace("[apps.web]", "[apps.other]");
+        const c = await prepare(ctx, two);
+        const session = await piSession(c, ctx.source, "source", "sandbox");
+        for (const [name, answer] of [["web", "always"], ["other", "once"]]) {
+            const started = start(session, { name, on_host: true });
+            await c.answer(session.key, await c.question("piton:project_app:"), answer);
+            assert.equal((await started).run.state.kind, "ready");
+        }
+        // Another yes changes nothing for the apps that run.
+        assert.equal((await cli(ctx, ["trust", "allow"])).code, 0);
+        assert.equal((await ask(session, { kind: "reload" })).run?.state.kind, "ready");
+        assert.equal((await cli(ctx, ["trust", "deny"])).code, 0);
+        await ended(session);
+        assert.deepEqual(ran(ctx, "stop"), ["out"], "by its own command, once");
+        assert.match((await ask(session, { kind: "logs" })).text, /isn't always allowed on the host any more/);
+        assert.equal((await ask(session, { kind: "reload" })).run?.state.kind, "stopped");
+        assert.deepEqual(ran(ctx, "reloads"), ["reload"]);
+        assert.equal((await state(session, "other")).kind, "ready");
+        // Where the user doesn't trust the repository, they can only allow a start once.
+        const asked = start(session, { on_host: true });
+        const question = await c.question("piton:project_app:");
+        assert.deepEqual(offered(question), ["once", "deny"]);
+        await c.answer(session.key, question, "once");
+        assert.equal((await asked).run?.state.kind, "ready");
+        c.close();
+    },
+
+    async "a worker Piton made shares its project's answer, and its app ends with the project's trust"(ctx) {
+        const c = await prepare(ctx, runs("reload = 'echo reload >> reloads'"));
+        const source = await piSession(c, ctx.source, "source", "sandbox");
+        const allowed = start(source, { on_host: true });
+        await c.answer(source.key, await c.question("piton:project_app:"), "always");
+        assert.equal((await allowed).run.host, true);
+        await stop(source);
+        const created = await cli(ctx, ["worker", "create", "Fix X", "--json"]);
+        assert.equal(created.code, 0, created.err);
+        const fix = created.json.worker.path;
+        const [worker, host] = [
+            await piSession(c, ctx.source, { worker: basename(fix) }, "sandbox"),
+            await piSession(c, ctx.source, "source", "host"),
+        ];
+        const shared = await start(worker, { on_host: true });
+        assert.deepEqual([shared.run?.state.kind, shared.run?.host], ["ready", true], "not asked: " + JSON.stringify(shared));
+        const own = await start(host);
+        assert.equal(own.run?.state.kind, "ready", JSON.stringify(own));
+        assert.equal((await cli(ctx, ["trust", "reset"])).code, 0);
+        await ended(worker);
+        assert.deepEqual(readFileSync(join(fix, "stop"), "utf8").trim(), "out");
+        assert.equal((await ask(worker, { kind: "reload" })).run?.state.kind, "stopped");
+        assert.ok(!existsSync(join(fix, "reloads")), "nothing of it starts any more");
+        assert.equal((await state(host)).kind, "ready", "a session on the host needs no answer");
+
+        // Allowed again, and then the user trusts a fresh clone in the project's folder.
+        assert.equal((await cli(ctx, ["trust", "allow"])).code, 0);
+        const again = start(worker, { on_host: true });
+        await c.answer(worker.key, await c.question("piton:project_app:"), "always");
+        assert.equal((await again).run?.state.kind, "ready");
+        renameSync(ctx.source, join(ctx.dir, "away"));
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "away"), ctx.source]);
+        assert.equal((await state(worker)).kind, "ready");
+        assert.equal((await cli(ctx, ["trust", "allow"])).code, 0);
+        await ended(worker);
         c.close();
     },
 

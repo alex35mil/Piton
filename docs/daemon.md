@@ -1623,10 +1623,17 @@ where the app is. One that failed shows why.
 **The sandbox and the host.** An app runs in its session's sandbox. A dev server listens on TCP, which the `standard` profile
 allows (`allow_tcp_listening`). One that needs the host, or that the agent asks to run there, asks you first:
 
-- **Allow once**, **Always allow**, or **Deny**. Always is kept for this project, this app, and exactly the settings you
-  were shown: when one changes, you're asked again. `piton trust reset` forgets it. No configuration file can allow it.
+- **Allow once**, **Always allow**, or **Deny**. Always is kept for this repository, this app, and exactly the settings you
+  were shown: when one changes, you're asked again. No configuration file can allow it.
+- **It goes with your trust in the repository.** What counts as the same repository is the same as
+  [for trust](#repository-trust): work in it doesn't ask again, and a fresh clone in its folder does. `piton trust reset` and
+  `piton trust deny` end it, and so does trusting another copy of the project in its folder. An app that runs by it is stopped
+  then. One you allowed once goes on.
+- **Only once:** in a repository you don't trust, and in a worker Piton didn't make, you can allow an app once at a time. To
+  always allow it, trust the repository, or make the worker with Piton.
 - **It's trust in the project's agents.** The app's commands are protected, but what they call (your scripts, the app
-  itself) is code in the agent's checkout, which it can change. Always allow lets it run that on the host without asking.
+  itself) is code in the agent's checkout, which it can change. Always allow lets it run that on the host without asking. So
+  use it for projects whose agents you'd let run commands on the host, and Allow once for the others.
 - In a session on the host, its apps run on the host too, and `[tools.permissions]` rules decide whether the agent may
   start one (`start_app`), as for any tool.
 
@@ -1634,7 +1641,9 @@ allows (`allow_tcp_listening`). One that needs the host, or that the agent asks 
 An agent whose start finds it taken is told who holds it, and taking another session's place asks you.
 
 **When they end.** With their session, before its worker is deleted, and when Piton quits or restarts: `stop` gets up to
-20 seconds, then the processes end. After a crash, Piton ends what was left as it starts again.
+20 seconds, then the processes end. After a crash, Piton ends what was left as it starts again, and runs `stop` when the
+project's folder, or the worker Piton made, still has the same repository. Otherwise only the processes end: close an app
+that `start` opened yourself. A worker you made by hand goes by its place alone.
 
 An app's output stays in memory, for its session's agent only.
 
@@ -2566,10 +2575,12 @@ reconfirm = "never"      # or "on-change"
 ```sh
 piton trust status [<path>] [--json]   # trusted, declined, or not decided; the grants and pi's files
 piton trust allow [<path>]             # trust the grants as they are now
-piton trust deny [<path>]              # restrictions only, and pi loads nothing of the project's
+piton trust deny [<path>]              # restrictions only, pi loads nothing of the project's, and no app is always
+                                       # allowed on the host any more
                                        # --grants '<json list>' --repository <number>: for what you were shown
                                        # (status --json); refused, exit 4, when either changed since
-piton trust reset [<path>]             # forget it, and the project's apps you always allow on the host: the next launch asks
+piton trust reset [<path>]             # forget it, and the project's apps you always allow on the host, which stop: the
+                                       # next launch asks
 piton trust reset --local-files [<path>]   # the project's config.local.toml and mcp.local.json are your own, though
                                        # Git had them once; refused while it has them
 piton trust status|allow|deny|reset --folder [<folder>]   # the settings of that folder, for the projects below it

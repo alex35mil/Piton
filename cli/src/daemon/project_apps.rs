@@ -16,9 +16,12 @@ use crate::{
     config::tables::project_apps::ProjectAppDefinition,
     launch::{self, SessionRuntime, basis::Basis},
     project::place::{CheckoutPlace, PlaceRefusal},
-    project_apps::{self, Driven, Job, Logs, Opens, Phase, Place, ProjectApp, Refused, ShownProjectApp, Spec},
+    project_apps::{
+        self, Driven, Job, Logs, Opens, Permission, Phase, Place, ProjectApp, Refused, ShownProjectApp, Spec, Starts,
+    },
     session::{Holds, SessionCmd, SessionKey, lock},
-    state::KeptProjectApp,
+    state::{Decision, FoundSource, KeptProjectApp, State, TrustRow},
+    trust::{NotCovered, TrustState},
 };
 
 /// What a start is asked with.
@@ -109,10 +112,37 @@ fn failed(e: impl std::fmt::Display) -> ProjectAppRefusal {
     ProjectAppRefusal::Failed { message: e.to_string() }
 }
 
+/// Keeps that the user always allows `spec` on the host in the repository `found`, unless trust changed after `since`, and
+/// says what the run goes by.
+fn keep_always(state: &State, spec: &Spec, found: FoundSource, since: u64) -> Result<Permission, ProjectAppRefusal> {
+    let Spec { name, definition, .. } = spec;
+    match state.allow_project_app_host(found, name, definition, since) {
+        Ok(true) => {
+            crate::log!(
+                "project app {name}: always allowed on the host for {}",
+                spec.source.display()
+            );
+            Ok(Permission::Always(found))
+        }
+        Ok(false) => Err(ProjectAppRefusal::Refused {
+            message: format!("the user's answer about trust changed meanwhile: start {name} again"),
+        }),
+        // The answer holds for this start whether or not it's kept.
+        Err(e) => {
+            crate::log!("project app {name}: couldn't keep the user's answer: {e}");
+            Ok(Permission::Once)
+        }
+    }
+}
+
 /// A start that can be made, and what the user decides first.
 #[derive(Debug, Clone)]
 pub struct ProjectAppPlan {
     pub spec: Spec,
+    /// The checkout it was planned for, with the repositories there.
+    pub place: CheckoutPlace,
+    /// What lets it run where it runs, once the user said yes to what's asked.
+    pub permission: Permission,
     /// The live run it replaces.
     pub replaces: Option<Holder>,
     pub asks: Option<Asks>,
@@ -122,10 +152,29 @@ pub struct ProjectAppPlan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asks {
     /// It would run on the host.
-    Host,
+    Host(AlwaysOffer),
     /// It would stop another session's run.
     Replace,
-    HostAndReplace,
+    HostAndReplace(AlwaysOffer),
+}
+
+/// Whether the user can always allow an app on the host: only where its project's own files count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlwaysOffer {
+    Offered,
+    /// They don't trust the repository, or weren't asked yet about what's in it now.
+    NotTrusted,
+    /// Piton didn't make the worker, so it shares no answer of its project's.
+    UnknownClone,
+}
+
+/// What a start on the host goes by, in a sandboxed session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostAnswer {
+    /// The user always allows it, and that counts here.
+    Always,
+    /// They're asked.
+    Ask(AlwaysOffer),
 }
 
 impl Daemon {
@@ -163,23 +212,71 @@ impl Daemon {
         self.project_app_definitions(place.source())
     }
 
-    /// That `spec`, planned before a wait, is still what its session's project describes, in the repository the session is
-    /// in: what the user saw, or allowed earlier, was that.
-    pub fn confirm_project_app(&self, spec: &Spec) -> Result<(), ProjectAppRefusal> {
-        let (place, _) = self.project_app_workspace(spec.session)?;
+    /// That what was planned before a wait is still what its session's project describes, in the very repositories it was
+    /// planned for: what the user saw, or allowed earlier, was that.
+    fn confirm_project_app(&self, plan: &ProjectAppPlan) -> Result<SessionRuntime, ProjectAppRefusal> {
+        let ProjectAppPlan { spec, place: then, .. } = plan;
+        let (place, runtime) = self.project_app_workspace(spec.session)?;
         if self.project_app_definitions(place.source())?.get(&spec.name) != Some(&spec.definition) {
             return Err(ProjectAppRefusal::Refused {
                 message: format!("{}'s definition changed meanwhile: start it again", spec.name),
             });
         }
-        let found = self.project_of(&place).map_err(failed)?;
-        let folder = lock(&self.state).checkout_folder(&place, found).map_err(failed)?;
-        match folder == spec.folder {
-            true => Ok(()),
-            false => Err(failed(PlaceRefusal::Replaced {
+        if place.checkout() != then.checkout() {
+            return Err(failed(PlaceRefusal::Replaced {
                 path: spec.checkout.clone(),
-            })),
+            }));
         }
+        // Last: what was read above was read by these paths.
+        then.confirm().map_err(failed)?;
+        Ok(runtime)
+    }
+
+    /// Whether what the user always allows counts in `place`, as its project's own files do.
+    fn always_offer(&self, place: &CheckoutPlace) -> Result<AlwaysOffer, ProjectAppRefusal> {
+        let trust = self.place_files_trust(place).map_err(failed)?;
+        Ok(match (trust.pi_trusts(), &trust.repository.state) {
+            (true, _) => AlwaysOffer::Offered,
+            (
+                false,
+                TrustState::NotCovered {
+                    why: NotCovered::UnknownClone,
+                    ..
+                },
+            ) => AlwaysOffer::UnknownClone,
+            (
+                false,
+                TrustState::NotCovered {
+                    why: NotCovered::UnclearSettings { .. },
+                    ..
+                }
+                | TrustState::NothingToTrust
+                | TrustState::Trusted { .. }
+                | TrustState::Declined { .. }
+                | TrustState::Needed { .. },
+            ) => AlwaysOffer::NotTrusted,
+        })
+    }
+
+    /// What lets a sandboxed session run `definition` as the app `name` on the host, for the repository `found` at `place`'s
+    /// source.
+    fn host_answer(
+        &self,
+        place: &CheckoutPlace,
+        found: FoundSource,
+        name: &str,
+        definition: &ProjectAppDefinition,
+    ) -> Result<HostAnswer, ProjectAppRefusal> {
+        let offer = self.always_offer(place)?;
+        let kept = lock(&self.state)
+            .project_app_host_allowed(found, name, definition)
+            .map_err(failed)?;
+        Ok(match (kept, offer) {
+            (true, AlwaysOffer::Offered) => HostAnswer::Always,
+            (false, AlwaysOffer::Offered) | (_, AlwaysOffer::NotTrusted | AlwaysOffer::UnknownClone) => {
+                HostAnswer::Ask(offer)
+            }
+        })
     }
 
     /// Resolves and checks a start. Nothing is started, and no place is taken. A folder that can't be recorded is refused: a
@@ -204,17 +301,17 @@ impl Daemon {
             .map(|seed| project_apps::seed_file(seed, place.checkout(), &source))
             .transpose()
             .map_err(|e| ProjectAppRefusal::Seed { message: e.to_string() })?;
-        let (host, asks_host) = match runtime {
-            SessionRuntime::Host => (true, false),
-            SessionRuntime::Sandbox if definition.needs_host || start.on_host => {
-                let allowed = lock(&self.state)
-                    .project_app_host_allowed(&source, &start.name, &definition)
-                    .map_err(failed)?;
-                (true, !allowed)
-            }
-            SessionRuntime::Sandbox => (false, false),
-        };
         let found = self.project_of(&place).map_err(failed)?;
+        let (host, permission, asks_host) = match runtime {
+            SessionRuntime::Host => (true, Permission::NotNeeded, None),
+            SessionRuntime::Sandbox if definition.needs_host || start.on_host => {
+                match self.host_answer(&place, found, &start.name, &definition)? {
+                    HostAnswer::Always => (true, Permission::Always(found), None),
+                    HostAnswer::Ask(offer) => (true, Permission::Once, Some(offer)),
+                }
+            }
+            SessionRuntime::Sandbox => (false, Permission::NotNeeded, None),
+        };
         let folder = lock(&self.state).checkout_folder(&place, found).map_err(failed)?;
         let spec = Spec {
             id: project_apps::new_id(&start.name),
@@ -243,12 +340,13 @@ impl Daemon {
                     holder: holder.clone(),
                 });
             }
-            (Some(_), true, false) if asks_host => Some(Asks::HostAndReplace),
-            (Some(_), true, false) => Some(Asks::Replace),
-            (Some(_), true, true) | (None, _, _) => asks_host.then_some(Asks::Host),
+            (Some(_), true, false) => Some(asks_host.map_or(Asks::Replace, Asks::HostAndReplace)),
+            (Some(_), true, true) | (None, _, _) => asks_host.map(Asks::Host),
         };
         Ok(ProjectAppPlan {
             spec,
+            place,
+            permission,
             replaces: holder,
             asks,
         })
@@ -263,61 +361,102 @@ impl Daemon {
         }
     }
 
-    /// Always allows this run on the host, for exactly this definition.
-    pub fn always_allow_project_app_host(&self, spec: &Spec) {
-        let kept = lock(&self.state).allow_project_app_host(&spec.source, &spec.name, &spec.definition);
-        match kept {
-            Ok(()) => crate::log!(
-                "project app {}: always allowed on the host for {}",
-                spec.name,
-                spec.source.display()
-            ),
-            // The answer holds for this start whether or not it's kept.
-            Err(e) => crate::log!("project app {}: couldn't keep the user's answer: {e}", spec.name),
+    /// The user always allows this run on the host, for exactly this definition in this repository: keeps that, and says
+    /// what the run goes by now.
+    pub fn always_allow_project_app(&self, plan: &ProjectAppPlan) -> Result<Permission, ProjectAppRefusal> {
+        let ProjectAppPlan { spec, place, .. } = plan;
+        // An answer about trust that comes from here on is newer than this one.
+        let since = lock(&self.state).trust_changes();
+        let found = self.project_of(place).map_err(failed)?;
+        match self.always_offer(place)? {
+            AlwaysOffer::Offered => {}
+            AlwaysOffer::NotTrusted | AlwaysOffer::UnknownClone => {
+                return Err(ProjectAppRefusal::Refused {
+                    message: format!("the project isn't trusted any more: start {} again", spec.name),
+                });
+            }
         }
+        self.confirm_project_app(plan)?;
+        keep_always(&lock(&self.state), spec, found, since)
     }
 
-    /// That `spec` may still run on the host when nobody was asked now, since the user always allows it.
-    fn confirm_host(&self, spec: &Spec, asks: Option<Asks>) -> Result<(), ProjectAppRefusal> {
-        let (_, runtime) = self.project_app_workspace(spec.session)?;
-        let by_answer = match (runtime, asks) {
-            (SessionRuntime::Host, _) | (SessionRuntime::Sandbox, Some(Asks::Host | Asks::HostAndReplace)) => false,
-            (SessionRuntime::Sandbox, Some(Asks::Replace) | None) => spec.host,
+    /// That `plan` still holds, and may still run where it's to run.
+    fn confirm_start(&self, plan: &ProjectAppPlan) -> Result<(), ProjectAppRefusal> {
+        let runtime = self.confirm_project_app(plan)?;
+        let ProjectAppPlan {
+            spec,
+            place,
+            permission,
+            ..
+        } = plan;
+        let allowed = match (permission, runtime) {
+            (Permission::NotNeeded, SessionRuntime::Host) | (Permission::Once, _) => true,
+            (Permission::NotNeeded, SessionRuntime::Sandbox) => !spec.host,
+            (Permission::Always(found), _) => match self.host_answer(place, *found, &spec.name, &spec.definition)? {
+                HostAnswer::Always => true,
+                HostAnswer::Ask(_) => false,
+            },
         };
-        let allowed = || lock(&self.state).project_app_host_allowed(&spec.source, &spec.name, &spec.definition);
-        match !by_answer || allowed().map_err(failed)? {
-            true => Ok(()),
+        match allowed {
+            // Again: the answer was read by these paths.
+            true => place.confirm().map_err(failed),
             false => Err(ProjectAppRefusal::Refused {
                 message: format!("{} isn't allowed on the host any more: start it again", spec.name),
             }),
         }
     }
 
-    /// Starts a planned run, stopping the one it replaces. Returns as it begins.
+    /// Ends the runs the user always allowed on the host, where that ended with the trust that `row` keeps: with a reset
+    /// (no `decision`) and a no the project's, with a yes those of its other repositories (`State::set_trust`). To be
+    /// called once that's recorded: a run that's about to begin is among them, since it's claimed before its answer is read.
+    pub(super) fn end_always_allowed(&self, row: TrustRow, decision: Option<Decision>) {
+        let changed = match row {
+            TrustRow::Source(changed) => changed,
+            TrustRow::Folder(_) | TrustRow::Fnox(_) => return,
+        };
+        for (run, source) in self.project_apps.always_allowed() {
+            let same = source.folder == changed.folder;
+            let ends = match decision {
+                None | Some(Decision::Declined) => same || source.project == changed.project,
+                Some(Decision::Trusted) => !same && source.project == changed.project,
+            };
+            if ends {
+                crate::log!(
+                    "project app {}: not allowed on the host any more, so it ends",
+                    run.spec.name
+                );
+                run.no_longer_allowed();
+            }
+        }
+    }
+
+    /// Starts a planned run the user said yes to, when they were asked, stopping the one it replaces. Returns as it begins.
     pub async fn begin_project_app(
         self: &Arc<Self>,
         plan: ProjectAppPlan,
     ) -> Result<Arc<ProjectApp>, ProjectAppRefusal> {
-        let ProjectAppPlan { spec, replaces, asks } = plan;
+        let spec = &plan.spec;
         // Only the run the user was told of: another that took the place meanwhile is refused below.
-        if let Some(replaced) = &replaces
-            && let Some(holder) = self.project_apps.holder(&spec)
+        if let Some(replaced) = &plan.replaces
+            && let Some(holder) = self.project_apps.holder(spec)
             && holder.spec.id == replaced.id
         {
             holder.stop().await;
         }
-        self.confirm_project_app(&spec)?;
-        self.confirm_host(&spec, asks)?;
+        self.confirm_start(&plan)?;
         let (session, name) = (spec.session, spec.name.clone());
         // The place first, then where it runs: a session that ends in between ends this run too, or answers neither.
         let (run, driven) = self
             .project_apps
-            .claim(spec)
+            .claim(spec.clone(), plan.permission)
             .map_err(|holder| ProjectAppRefusal::Held {
                 name,
                 holder: self.holder_of(&holder),
             })?;
-        let job = match self.project_app_job(&run).await {
+        // After the last wait: what was planned still holds, and so does what lets it run there.
+        let job = self.project_app_job(&run).await;
+        let job = job.and_then(|job| self.confirm_start(&plan).map(|()| job));
+        let job = match job {
             Ok(job) => job,
             Err(refusal) => {
                 self.project_apps.withdraw(&run.spec.id);
@@ -364,7 +503,8 @@ impl Daemon {
         };
         handle.tx.send(asked).map_err(|_| ProjectAppRefusal::Ended)?;
         let place = place.await.map_err(|_| ProjectAppRefusal::Ended)?;
-        self.job_in(run.spec.clone(), place, handle.basis.clone(), run.logs.clone())
+        let (logs, starts) = (run.logs.clone(), run.starts.clone());
+        self.job_in(run.spec.clone(), place, handle.basis.clone(), logs, starts)
             .map_err(failed)
     }
 
@@ -374,6 +514,7 @@ impl Daemon {
         place: Place,
         basis: Arc<Basis>,
         logs: Arc<Logs>,
+        starts: Arc<Starts>,
     ) -> Result<Job, launch::LaunchError> {
         let daemon = Arc::downgrade(self);
         Ok(Job {
@@ -382,6 +523,7 @@ impl Daemon {
             definition: spec.definition.clone(),
             checkout: spec.checkout.clone(),
             basis,
+            starts,
             place,
             variables: spec.variables(),
             address: spec.address(),
@@ -533,7 +675,7 @@ impl Daemon {
             true => SessionRuntime::Host,
             false => SessionRuntime::Sandbox,
         };
-        let checkout = self.left_run_place(&spec.source, &spec.checkout)?;
+        let checkout = self.left_run_place(spec.folder, &spec.source, &spec.checkout)?;
         let launch = self.prepare_session(&checkout, runtime).await?;
         let basis = Basis::before_fnox(&checkout, &launch.trust, &launch.config.paths.home)?;
         basis.stands()?;
@@ -547,6 +689,38 @@ impl Daemon {
             env: host_env(&env),
             holds: Holds::default(),
         };
-        self.job_in(spec, place, basis, logs)
+        self.job_in(spec, place, basis, logs, Arc::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{project::place::tests::Disk, project_apps::tests::spec};
+
+    /// Kept, the run goes by it. Not kept since trust changed, nothing starts. One that can't be written is for this start.
+    #[test]
+    fn what_a_run_goes_by_once_the_user_always_allows_it() {
+        let disk = Disk::new();
+        let path = disk.root.join("piton.db");
+        let state = State::open(&path).unwrap();
+        let app = CheckoutPlace::at(&disk.repository("app")).unwrap();
+        let found = state.source_found(app.repository()).unwrap();
+        let spec = spec(1, "/w/a", "");
+        let kept = |state: &State| state.project_app_host_allowed(found, "web", &spec.definition).unwrap();
+        let since = state.trust_changes();
+        assert_eq!(keep_always(&state, &spec, found, since), Ok(Permission::Always(found)));
+        assert!(kept(&state));
+        state.reset_trust(TrustRow::Source(found)).unwrap();
+        let refused = keep_always(&state, &spec, found, since);
+        assert!(matches!(refused, Err(ProjectAppRefusal::Refused { .. })), "{refused:?}");
+        assert!(!kept(&state));
+        // Another program holds the database.
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let since = state.trust_changes();
+        assert_eq!(keep_always(&state, &spec, found, since), Ok(Permission::Once));
+        drop(other);
+        assert!(!kept(&state), "the next start asks");
     }
 }

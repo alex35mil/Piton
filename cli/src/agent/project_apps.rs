@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 use super::answer::{UNANSWERED, denied};
 use crate::{
     config::tables::project_apps::ProjectAppDefinition,
-    daemon::{Asks, Daemon, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
+    daemon::{AlwaysOffer, Asks, Daemon, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
     project_apps::{Phase, ProjectApp, Refused, ShownProjectApp},
     session::{
         SessionCmd, SessionKey,
@@ -144,25 +144,33 @@ impl Asked {
         let name = &spec.name;
         let mut notes = Vec::new();
         let host = match self.asks {
-            Asks::Host | Asks::HostAndReplace => true,
-            Asks::Replace => false,
+            Asks::Host(offer) | Asks::HostAndReplace(offer) => Some(offer),
+            Asks::Replace => None,
         };
-        if host {
+        if host.is_some() {
             notes.push(Note::warning(
                 "It runs outside the sandbox, with your access. Its commands run code from this checkout, which the \
                  agent can change.",
             ));
         }
-        if let (Asks::Replace | Asks::HostAndReplace, Some(holder)) = (self.asks, &self.plan.replaces) {
+        if let (Asks::Replace | Asks::HostAndReplace(_), Some(holder)) = (self.asks, &self.plan.replaces) {
             notes.push(Note::warning(format!(
                 "It stops the one that runs now, started by {holder}."
             )));
         }
-        if host {
-            notes.push(Note::plain(
+        match host {
+            Some(AlwaysOffer::Offered) => notes.push(Note::plain(
                 "Always allow covers every later start, reset, and reload of this app by any session of this project, \
-                 until one of its settings changes.",
-            ));
+                 until one of its settings changes or you take back your trust in the repository.",
+            )),
+            Some(AlwaysOffer::NotTrusted) => notes.push(Note::plain(
+                "You can only allow it once: you don't trust this repository, or haven't answered yet for what's in it now.",
+            )),
+            Some(AlwaysOffer::UnknownClone) => notes.push(Note::plain(
+                "You can only allow it once: Piton didn't make this worker, so your answers for the project don't count \
+                 in it.",
+            )),
+            None => {}
         }
         let commands = spec
             .definition
@@ -171,16 +179,17 @@ impl Asked {
             .map(|(key, command)| format!("{key}: {command}"))
             .collect();
         let mut answers = vec![Offer::Once { loses_work: false }.labeled("Allow once")];
-        if host {
-            answers.push(Offer::Always { fields: Vec::new() }.labeled("Always allow"));
+        match host {
+            Some(AlwaysOffer::Offered) => answers.push(Offer::Always { fields: Vec::new() }.labeled("Always allow")),
+            Some(AlwaysOffer::NotTrusted | AlwaysOffer::UnknownClone) | None => {}
         }
         answers.push(Offer::Deny { reason: true }.labeled("Deny"));
         Question {
             class: Class::Approval,
             title: match self.asks {
-                Asks::Host => format!("Run `{name}` on the host?"),
+                Asks::Host(_) => format!("Run `{name}` on the host?"),
                 Asks::Replace => format!("Replace the running `{name}`?"),
-                Asks::HostAndReplace => format!("Replace the running `{name}`, on the host?"),
+                Asks::HostAndReplace(_) => format!("Replace the running `{name}`, on the host?"),
             },
             asker: Asker::Agent { reason: None },
             subject: Some(Subject::Text {
@@ -247,18 +256,14 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: ProjectAppOp) -> R
                 on_host,
                 replace,
             };
-            let plan = blocking(&daemon, move |daemon| daemon.plan_project_app(session, &start)).await?;
+            let mut plan = blocking(&daemon, move |daemon| daemon.plan_project_app(session, &start)).await?;
             if let Some(asks) = plan.asks {
                 match ask(&daemon, session, plan.clone(), asks).await? {
                     ProjectAppAnswer::Once => {}
                     ProjectAppAnswer::Always => {
-                        let spec = plan.spec.clone();
-                        blocking(&daemon, move |daemon| {
-                            daemon.confirm_project_app(&spec)?;
-                            daemon.always_allow_project_app_host(&spec);
-                            Ok(())
-                        })
-                        .await?;
+                        let allowed = plan.clone();
+                        plan.permission =
+                            blocking(&daemon, move |daemon| daemon.always_allow_project_app(&allowed)).await?;
                     }
                     ProjectAppAnswer::Deny(reason) => {
                         return Err(not_done(denied(
@@ -371,7 +376,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{daemon::Holder, project_apps::tests::spec};
+    use crate::{
+        daemon::Holder,
+        project::place::{CheckoutPlace, tests::Disk},
+        project_apps::{Permission, tests::spec},
+    };
 
     fn asked(asks: Asks) -> Asked {
         let holder = Holder {
@@ -383,9 +392,11 @@ mod tests {
         Asked {
             plan: ProjectAppPlan {
                 spec: spec(1, "/w/a", "prepare = 'pnpm install'\n"),
+                place: CheckoutPlace::at(&Disk::new().repository("app")).unwrap(),
+                permission: Permission::Once,
                 replaces: match asks {
-                    Asks::Host => None,
-                    Asks::Replace | Asks::HostAndReplace => Some(holder),
+                    Asks::Host(_) => None,
+                    Asks::Replace | Asks::HostAndReplace(_) => Some(holder),
                 },
                 asks: Some(asks),
             },
@@ -400,17 +411,23 @@ mod tests {
         Some(read_answer(&checked).unwrap())
     }
 
-    /// "Always" is only for the host, never for stopping another session's run.
+    /// "Always" is only for the host, never for stopping another session's run, and only where such an answer counts.
     #[test]
     fn answers() {
-        assert_eq!(
-            read(Asks::Host, json!({"answer": "once"})),
-            Some(ProjectAppAnswer::Once)
-        );
-        assert_eq!(
-            read(Asks::Host, json!({"answer": "always"})),
-            Some(ProjectAppAnswer::Always)
-        );
+        let host = Asks::Host(AlwaysOffer::Offered);
+        assert_eq!(read(host, json!({"answer": "once"})), Some(ProjectAppAnswer::Once));
+        assert_eq!(read(host, json!({"answer": "always"})), Some(ProjectAppAnswer::Always));
+        for (offer, why) in [
+            (AlwaysOffer::NotTrusted, "don't trust this repository"),
+            (AlwaysOffer::UnknownClone, "didn't make this worker"),
+        ] {
+            for asks in [Asks::Host(offer), Asks::HostAndReplace(offer)] {
+                assert_eq!(read(asks, json!({"answer": "always"})), None);
+                assert_eq!(read(asks, json!({"answer": "once"})), Some(ProjectAppAnswer::Once));
+                let notes = asked(asks).question().notes;
+                assert!(notes.iter().any(|note| note.text.contains(why)), "{notes:?}");
+            }
+        }
         assert_eq!(read(Asks::Replace, json!({"answer": "always"})), None);
         assert_eq!(
             read(Asks::Replace, json!({"answer": "deny", "reason": "in use"})),
@@ -421,7 +438,7 @@ mod tests {
     /// The user sees every command a yes runs, whose code it is, and which session's run it stops.
     #[test]
     fn the_question_says_what_a_yes_does() {
-        let question = asked(Asks::HostAndReplace).question();
+        let question = asked(Asks::HostAndReplace(AlwaysOffer::Offered)).question();
         assert_eq!(
             question.details[0].lines,
             ["prepare: pnpm install", "start: x", "stop: y"]

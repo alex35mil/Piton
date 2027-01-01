@@ -19,7 +19,7 @@ mod xcode;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use serde::Serialize;
@@ -38,6 +38,7 @@ use crate::{
     launch::Env,
     project::identity::FolderId,
     session::{SessionKey, lock},
+    state::FoundSource,
 };
 
 /// How many of the last lines a failed run shows the user.
@@ -112,9 +113,49 @@ pub enum Opens {
     Running,
 }
 
+/// What lets a run start where its `Spec::host` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    /// It's in its session's sandbox, or its session is on the host itself.
+    NotNeeded,
+    /// The user's yes to this run.
+    Once,
+    /// What they always allow on the host in this repository. The run ends with that answer.
+    Always(FoundSource),
+}
+
+/// Whether a run may start another of its commands.
+#[derive(Debug, Default)]
+pub struct Starts(Mutex<Starting>);
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Starting {
+    #[default]
+    Allowed,
+    /// Only its `stop`, which ends it.
+    Ended,
+}
+
+impl Starts {
+    /// None once it's ended. Held while a command starts: what ends it waits for that, so nothing starts afterwards.
+    pub fn allowed(&self) -> Option<MutexGuard<'_, Starting>> {
+        let starting = lock(&self.0);
+        match *starting {
+            Starting::Allowed => Some(starting),
+            Starting::Ended => None,
+        }
+    }
+
+    fn end(&self) {
+        *lock(&self.0) = Starting::Ended;
+    }
+}
+
 /// One run, live or over.
 pub struct ProjectApp {
     pub spec: Spec,
+    pub permission: Permission,
+    pub starts: Arc<Starts>,
     pub logs: Arc<Logs>,
     now: watch::Receiver<Now>,
     asks: mpsc::UnboundedSender<Ask>,
@@ -163,6 +204,13 @@ impl ProjectApp {
     pub async fn stop(&self) {
         let _ = self.asks.send(Ask::Stop);
         self.over().await;
+    }
+
+    /// The user took back what lets it run on the host: none of its commands but `stop` starts from now on, and it ends.
+    pub fn no_longer_allowed(&self) {
+        self.starts.end();
+        self.logs.note("stopping: it isn't always allowed on the host any more");
+        let _ = self.asks.send(Ask::Stop);
     }
 
     /// Puts it back to its seed: returns as it begins.
@@ -250,7 +298,7 @@ impl ProjectApps {
     }
 
     /// Takes `spec`'s place, unless a live run holds it. The run is preparing from now on.
-    pub fn claim(&self, spec: Spec) -> Result<(Arc<ProjectApp>, Driven), Arc<ProjectApp>> {
+    pub fn claim(&self, spec: Spec, permission: Permission) -> Result<(Arc<ProjectApp>, Driven), Arc<ProjectApp>> {
         let mut runs = lock(&self.0);
         if let Some(holder) = holder(&runs, &spec) {
             return Err(holder);
@@ -260,6 +308,8 @@ impl ProjectApps {
         let (asks, asked) = mpsc::unbounded_channel();
         let run = Arc::new(ProjectApp {
             spec,
+            permission,
+            starts: Arc::default(),
             logs: Arc::default(),
             now,
             asks,
@@ -271,6 +321,18 @@ impl ProjectApps {
     /// Forgets a run that never began.
     pub fn withdraw(&self, id: &str) {
         lock(&self.0).retain(|run| run.spec.id != id);
+    }
+
+    /// The live runs the user always allows on the host, each with the repository that's for.
+    pub fn always_allowed(&self) -> Vec<(Arc<ProjectApp>, FoundSource)> {
+        let runs = lock(&self.0);
+        runs.iter()
+            .filter(|run| live(run))
+            .filter_map(|run| match run.permission {
+                Permission::Always(source) => Some((run.clone(), source)),
+                Permission::NotNeeded | Permission::Once => None,
+            })
+            .collect()
     }
 
     pub fn of_session(&self, session: SessionKey) -> Vec<Arc<ProjectApp>> {
@@ -382,9 +444,10 @@ pub mod tests {
     #[test]
     fn a_place_is_held_by_one_run() {
         let runs = ProjectApps::default();
-        let (first, driven) = runs.claim(spec(1, "/w/a", "")).unwrap_or_else(|_| panic!("free"));
-        assert!(runs.claim(spec(2, "/w/b", "")).is_ok(), "another checkout");
-        let held = runs.claim(spec(3, "/w/a", "")).err().unwrap();
+        let claim = |spec| runs.claim(spec, Permission::NotNeeded);
+        let (first, driven) = claim(spec(1, "/w/a", "")).unwrap_or_else(|_| panic!("free"));
+        assert!(claim(spec(2, "/w/b", "")).is_ok(), "another checkout");
+        let held = claim(spec(3, "/w/a", "")).err().unwrap();
         assert_eq!(held.spec.id, first.spec.id);
         assert!(runs.holder(&spec(3, "/w/c", "once_per = 'mac'\n")).is_some());
         let other = Spec {
@@ -393,9 +456,9 @@ pub mod tests {
         };
         assert!(runs.holder(&other).is_none());
         driven.now.send_replace(Now::new(State::Stopped));
-        assert!(runs.claim(spec(3, "/w/a", "")).is_ok(), "it's over");
+        assert!(claim(spec(3, "/w/a", "")).is_ok(), "it's over");
         assert_eq!(runs.of_session(1).len(), 1, "still shown to its session");
-        assert!(runs.claim(spec(1, "/w/d", "")).is_ok());
+        assert!(claim(spec(1, "/w/d", "")).is_ok());
         assert_eq!(runs.of_session(1).len(), 1, "the new one replaces the old");
     }
 
