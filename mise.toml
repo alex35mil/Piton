@@ -104,26 +104,46 @@ done
 '''
 
 [tasks."cli:test:sockets"]
-description = "CLI e2e suites that talk to the debug daemon over its socket (pi in host mode)"
+description = "CLI e2e suites that talk to the debug daemon over its socket (pi in host mode); `--suite <name>` for one of them"
 dir = "cli"
 depends = ["cli:build"]
+usage = '''
+flag "--suite <name>" help="Only this suite, by its name in the list below"
+'''
 run = '''
 set -eu
+suites="attach worker trust open-files projects places sessions project-apps browser seed project-setup view notifications merge-queue blockers websocket logging fnox"
+if [ -n "${usage_suite+given}" ]; then
+  only=
+  for suite in $suites; do [ "$suite" != "$usage_suite" ] || only=$suite; done
+  [ -n "$only" ] || { echo "error: cli:test:sockets has no suite '$usage_suite'; it has: $suites" >&2; exit 2; }
+  suites=$only
+fi
 node ../scripts/tests.mjs need cli:test:sockets
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in attach worker trust open-files projects places sessions project-apps browser seed project-setup view notifications merge-queue blockers websocket logging fnox; do
+for suite in $suites; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''
 
 [tasks."cli:test:host"]
-description = "CLI e2e suites that run pi in the real sandbox, on a signed copy of the build (host only: sandboxes don't nest)"
+description = "CLI e2e suites that run pi in the real sandbox, on a signed copy of the build (host only: sandboxes don't nest); `--suite <name>` for one of them"
 dir = "cli"
 depends = ["cli:build"]
+usage = '''
+flag "--suite <name>" help="Only this suite, by its name in the list below"
+'''
 run = '''
 set -eu
+suites="environment-host worker-host trust-host open-files-host project-apps-host browser-host blocks network sandbox work-files fnox-sandbox fnox-files chats messages dev"
+if [ -n "${usage_suite+given}" ]; then
+  only=
+  for suite in $suites; do [ "$suite" != "$usage_suite" ] || only=$suite; done
+  [ -n "$only" ] || { echo "error: cli:test:host has no suite '$usage_suite'; it has: $suites" >&2; exit 2; }
+  suites=$only
+fi
 node ../scripts/tests.mjs need cli:test:host
 PITON_TEST_BINARY=$(bash ../scripts/signed-copy.sh)
 trap 'rm -rf "$(dirname "$PITON_TEST_BINARY")"' EXIT
@@ -131,7 +151,7 @@ export PITON_TEST_BINARY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs" "$(dirname "$PITON_TEST_BINARY")"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in environment-host worker-host trust-host open-files-host project-apps-host browser-host blocks network sandbox work-files fnox-sandbox fnox-files chats messages dev; do
+for suite in $suites; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''

@@ -108,6 +108,8 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   the script sees that the process's run never finished, and prints the tests that were running.
 - For some of the Swift tests, `mise run apps:test:unit --filter <pattern>` (and `apps:test:e2e --filter <pattern>`), never
   a bare `swift test`: it has no limit, and shows nothing of a hung run when its output is piped.
+- For one of the e2e suites, such as the one that failed, `mise run cli:test:sockets --suite <name>` and
+  `mise run cli:test:host --suite <name>`. The name must be in the task's own list in `mise.toml`.
 - The aggregates (`test`, `cli:test`, `apps:test`, `pi:test`) run every group whose need is met, skip the rest, and
   end with a summary: the groups that failed, and each skipped group with its command. Skipping alone isn't a failure.
 - In a sandboxed worker, Unix-socket connections are refused unless a grant opens them, so only the groups that need
@@ -126,7 +128,9 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   (`mise run test 2>&1 | rg fail`, the list in `docs/daemon.md`). Chaining (`git stash && mise run …`,
   `cargo test; mise run …`), a wrapper (`time mise run …`), a pipe into anything else (`mise run test | sh`), or a
   redirect (`mise run test > log`) matches no entry. The session reads its entries when it starts: after an edit, restart it
-  (stop it, then resume it, which keeps the conversation).
+  (stop it, then resume it, which keeps the conversation). A run of one suite needs an entry too, such as
+  `bash(mise run cli:test:sockets --suite view)`. Name the suite instead of writing `*`: mise takes more tasks after
+  `:::`, and a `*` would match those as well.
 - `cli:test:host` runs only on the host, and gets no entry: a `runtime = "host"` entry would run, unsandboxed and
   without a question, whatever an agent wrote into the suites or the task. When a change needs it (the sandbox,
   launching, workers, chats, the block, rerun, and network questions, or the host suites themselves), the agent asks you to
