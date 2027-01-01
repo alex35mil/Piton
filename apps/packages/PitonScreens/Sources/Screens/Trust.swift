@@ -75,7 +75,7 @@ private struct LoneAssistant: View {
     let store: Store
 
     var body: some View {
-        if let chat = store.chats.first(where: { $0.scope == .app }) {
+        if let chat = store.chats.first(where: { $0.subject == .app }) {
             ChatContent(store: store, chat: chat)
         }
     }

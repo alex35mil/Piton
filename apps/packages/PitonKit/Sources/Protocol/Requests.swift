@@ -153,8 +153,8 @@ public enum Request: Sendable, Hashable {
     case credentialsRefresh(CredentialSecrets, wait: Bool)
     /// Cancels the refresh that waits.
     case credentialsCancel
-    /// Opens the chat of a scope: finds or saves it; no pi starts.
-    case chatOpen(ChatScope)
+    /// Opens the chat of a subject: finds or saves it; no pi starts.
+    case chatOpen(ChatSubject)
     /// Sends a message to a chat: its session starts on the first one.
     case chatSend(ChatID, messageID: String, text: MessageText, mode: SendMode, draft: String?)
     /// Stops a chat's session; the next message resumes it.
@@ -322,9 +322,9 @@ public enum Request: Sendable, Hashable {
         case .projectOpen(let project):
             fields["type"] = .string("project.open")
             fields["project"] = .string(project)
-        case .chatOpen(let scope):
+        case .chatOpen(let subject):
             fields["type"] = .string("chat.open")
-            fields["scope"] = scope.json
+            fields["subject"] = subject.json
         case .chatSend(let chat, let messageID, let text, let mode, let draft):
             fields["type"] = .string("chat.send")
             fields["chat"] = .integer(Int64(chat))

@@ -442,7 +442,9 @@ enum Fixtures {
                 epics.enumerated().map { n, epic in
                     let chat: [String: JSON] = [
                         "chat": .integer(Int64(10 + n)), "name": .string(epic.0), "parent": "epic", "favorite": false,
-                        "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": .object(item(n))],
+                        "subject": [
+                            "kind": "parent", "project": ProjectRef.at(project).json, "item": .object(item(n)),
+                        ],
                         "gates": ["plan": false, "submit": false, "ship": true],
                         "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
                     ]
@@ -489,7 +491,7 @@ enum Fixtures {
         func chat(_ id: Int64, _ item: JSON, _ kind: JSON, _ title: String) -> JSON {
             [
                 "chat": .integer(id), "name": .string(title), "parent": kind, "favorite": false,
-                "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": item],
+                "subject": ["kind": "parent", "project": ProjectRef.at(project).json, "item": item],
                 "gates": ["plan": false, "submit": false, "ship": true],
                 "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
                 "message_at": ago(minutes: 2),
@@ -551,7 +553,7 @@ enum Fixtures {
             "chats": [
                 [
                     "chat": 2, "name": "app's agent", "favorite": false, "message_at": ago(minutes: 5),
-                    "scope": [
+                    "subject": [
                         "kind": "project", "project": ["id": 2, "name": "app", "path": .string(project)],
                     ],
                     "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
@@ -655,18 +657,18 @@ enum Fixtures {
             ],
             "chats": [
                 [
-                    "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false, "models": models,
+                    "chat": 1, "subject": ["kind": "app"], "name": "Assistant", "favorite": false, "models": models,
                     "message_at": ago(minutes: 7),
                     "session": inNoProject(
                         session(39, "Assistant", minutes: 7, live(.needsInput, ["unread": true]))),
                 ],
                 [
-                    "chat": 2, "scope": ["kind": "project", "project": ProjectRef.at(project).json],
+                    "chat": 2, "subject": ["kind": "project", "project": ProjectRef.at(project).json],
                     "name": "app's agent",
                     "favorite": true, "message_at": ago(minutes: 90), "models": models,
                 ],
                 [
-                    "chat": 10, "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": epic],
+                    "chat": 10, "subject": ["kind": "parent", "project": ProjectRef.at(project).json, "item": epic],
                     "name": "Notifications", "parent": "epic", "favorite": false, "message_at": ago(minutes: 240),
                     "gates": ["plan": false, "submit": false, "ship": true], "models": models,
                     "session": session(38, "Notifications", minutes: 240, live(.idle, ["stage": "implementing"])),
@@ -693,7 +695,7 @@ enum Fixtures {
             "type": "sessions", "sessions": [], "drafts": [], "draft_revision": 0, "groups": [],
             "chats": [
                 [
-                    "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,
+                    "chat": 1, "subject": ["kind": "app"], "name": "Assistant", "favorite": false,
                     "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
                     "session": inNoProject(session(39, "Assistant", minutes: 0, fields)),
                 ]
@@ -830,11 +832,12 @@ enum Fixtures {
         "drafts": [], "draft_revision": 0, "groups": [],
         "chats": [
             [
-                "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,
+                "chat": 1, "subject": ["kind": "app"], "name": "Assistant", "favorite": false,
                 "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
             ],
             [
-                "chat": 2, "scope": ["kind": "project", "project": ProjectRef.at(project).json], "name": "app's agent",
+                "chat": 2, "subject": ["kind": "project", "project": ProjectRef.at(project).json],
+                "name": "app's agent",
                 "favorite": true, "message_at": ago(minutes: 90),
                 "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
             ],

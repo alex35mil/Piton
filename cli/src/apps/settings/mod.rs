@@ -2737,12 +2737,12 @@ mod tests {
         let list = Snapshot::new(&paths(dir.path()), &no_tools()).info(Device::Mac);
         let value = |key: &str| info(&list, Scope::Project, key).value.clone();
         let table = ChatsTable::default();
-        let source = dir.path().to_path_buf();
-        for (scope, name) in [
-            (chat::ChatScope::App, "assistant"),
-            (chat::ChatScope::Project { project: source }, "project"),
+        let project = chat::tests::project(1, "/p/app");
+        for (subject, name) in [
+            (chat::ChatSubject::App, "assistant"),
+            (chat::ChatSubject::Project { project }, "project"),
         ] {
-            let chat::Settings::Rotating(runs) = scope.settings(&table) else {
+            let chat::Settings::Rotating(runs) = subject.settings(&table) else {
                 panic!("{name} rotates")
             };
             let value = |key: &str| value(&format!("chats.{name}.{key}"));
@@ -2770,7 +2770,7 @@ mod tests {
             assert_eq!(value("memory.write_mode"), json!(runs.memory.write_mode));
         }
         // Every kind of chat has the same memory defaults.
-        let thread = chat::ChatScope::thread_settings(&table);
+        let thread = chat::ChatSubject::thread_settings(&table);
         let parent = thread.memory();
         assert_eq!(value("chats.workstream.timestamps"), json!(true));
         assert_eq!(value("chats.workstream.memory.budget"), json!(parent.budget));

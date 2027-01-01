@@ -286,7 +286,7 @@ enum SessionMenu {
 
     /// The Assistant's or a project's: a parent's chat keeps one session.
     private static func clear(_ chat: ChatEntry, _ actions: ActionHandler) -> [MenuEntry] {
-        guard chat.scope.rotates else { return [] }
+        guard chat.subject.rotates else { return [] }
         return [
             MenuEntry(id: "clear", title: "Clear Context\u{2026}", systemImage: "eraser") { actions.confirmClear(chat) }
         ]

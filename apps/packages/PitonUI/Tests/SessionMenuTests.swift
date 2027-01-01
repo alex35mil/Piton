@@ -16,8 +16,8 @@ private func failed(_ run: String) throws -> SessionEntry {
     ])
 }
 
-private let project = ChatScope.project(.at("/p/app"))
-private let epic = ChatScope.parent(
+private let project = ChatSubject.project(.at("/p/app"))
+private let epic = ChatSubject.parent(
     .at("/p/app"), item: SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic"))
 
 @MainActor
@@ -28,9 +28,9 @@ private func ids(_ session: SessionEntry) -> [String] {
 }
 
 @MainActor
-private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
+private func ids(_ subject: ChatSubject, _ session: SessionEntry?) -> [String] {
     let actions = handler()
-    actions.store.chats = [ChatEntry(chat: 2, scope: scope, name: "chat", session: session)]
+    actions.store.chats = [ChatEntry(chat: 2, subject: subject, name: "chat", session: session)]
     return SessionMenu.entries(for: .chat(2), actions: actions).map(\.id)
 }
 
@@ -150,7 +150,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
 @MainActor
 @Test func anEpicsMenuOffersMarkAsUnreadOnceItsRead() throws {
     let actions = handler()
-    let chat = { (session: SessionEntry) in ChatEntry(chat: 3, scope: epic, name: "Epic", session: session) }
+    let chat = { (session: SessionEntry) in ChatEntry(chat: 3, subject: epic, name: "Epic", session: session) }
     actions.store.chats = [chat(try stoppedSession(["unread": .bool(true)]))]
     let heading = HeadingContent(project: "app", title: "Epic", target: .chat(3))
     let offers = { SessionMenu.entries(for: heading.target, actions: actions).contains { $0.id == "unread" } }
@@ -165,7 +165,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     let actions = handler()
     let session = try stoppedSession()
     actions.store.sessions = [session]
-    actions.store.chats = [ChatEntry(chat: 2, scope: project, name: "app")]
+    actions.store.chats = [ChatEntry(chat: 2, subject: project, name: "app")]
     let screens: [(SessionMenuTarget, SessionScreen)] = [
         (.chat(2), .chat(2)), (.session(session.key), .session(session.key)),
     ]
@@ -259,7 +259,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(page.sections.map(\.title) == [nil, "Worker fix"])
     #expect(page.sections.map(\.items.count) == [8, 2])
 
-    actions.store.chats = [ChatEntry(chat: 2, scope: project, name: "app", session: session)]
+    actions.store.chats = [ChatEntry(chat: 2, subject: project, name: "app", session: session)]
     actions.selected = .chat(2)
     #expect(
         groups(.chat(2)) == [
@@ -272,7 +272,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
 @MainActor
 @Test func aChatsWorkerEntriesRun() throws {
     let actions = handler()
-    actions.store.chats = [ChatEntry(chat: 3, scope: epic, name: "Epic", session: try stoppedSession())]
+    actions.store.chats = [ChatEntry(chat: 3, subject: epic, name: "Epic", session: try stoppedSession())]
     actions.float(.chat(3))
     let entries = SessionMenu.entries(for: .chat(3), actions: actions)
     #expect(MenuSection.sections(entries).map(\.title) == [nil, nil, "Worker fix"])

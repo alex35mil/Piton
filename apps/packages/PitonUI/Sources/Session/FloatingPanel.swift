@@ -95,7 +95,7 @@ struct FloatingPanel: View {
                 actions.perform(.switchSession)
             } label: {
                 HStack(spacing: theme.space.s) {
-                    if let scope = title.scope { ChatSymbol(scope: scope) }
+                    if let subject = title.subject { ChatSymbol(subject: subject) }
                     VStack(alignment: .leading, spacing: 1) {
                         if let project = title.project {
                             Text(project)
@@ -133,7 +133,7 @@ struct FloatingPanel: View {
         var project: String?
         let text: String
         /// A chat's, for its symbol.
-        var scope: ChatScope?
+        var subject: ChatSubject?
         /// What its menu is for; none for a session not created yet.
         var target: SessionMenuTarget?
     }
@@ -148,7 +148,7 @@ struct FloatingPanel: View {
         case .chat(let id):
             let chat = store.chat(id)
             return Title(
-                project: chat.flatMap(SessionHeading.project(of:)), text: chat?.name ?? "Chat", scope: chat?.scope,
+                project: chat.flatMap(SessionHeading.project(of:)), text: chat?.name ?? "Chat", subject: chat?.subject,
                 target: .chat(id))
         case .newSession(let prompt):
             return Title(project: store.projectName(prompt.session.project), text: "New Session")

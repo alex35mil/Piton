@@ -1,13 +1,13 @@
 import Foundation
 
-// The chats' wire types: each chat in the session list (`chats`), its scope, and the `chat.*` requests' replies.
+// The chats' wire types: each chat in the session list (`chats`), its subject, and the `chat.*` requests' replies.
 // Mirrored from the daemon: see `Protocol.swift` and "Chats" in docs/design.md.
 
 /// A chat's identity.
 public typealias ChatID = UInt64
 
 /// What a chat is for: Piton itself, a project, or an Epic or parent Task of a project.
-public enum ChatScope: Decodable, Sendable, Hashable {
+public enum ChatSubject: Decodable, Sendable, Hashable {
     case app
     case project(ProjectRef)
     /// An Epic or parent Task, by its project and its item.
@@ -23,7 +23,7 @@ public enum ChatScope: Decodable, Sendable, Hashable {
         case "parent":
             self = .parent(
                 try c.decode(ProjectRef.self, forKey: .project), item: try c.decode(SessionItem.self, forKey: .item))
-        case let kind: throw UnknownVariant(kind: "chat scope", value: kind)
+        case let kind: throw UnknownVariant(kind: "chat subject", value: kind)
         }
     }
 
@@ -133,11 +133,11 @@ public struct ChatModelsView: Codable, Sendable, Hashable {
     }
 }
 
-/// A chat as the session list carries it: its scope, the name to show, its session while it has one, and when its
+/// A chat as the session list carries it: its subject, the name to show, its session while it has one, and when its
 /// conversation last moved.
 public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public let chat: ChatID
-    public let scope: ChatScope
+    public let subject: ChatSubject
     /// What the apps call it, as the daemon names it ("Assistant", "kiddo's agent", a parent's title).
     public let name: String
     /// A parent's chat's kind (Epic or parent Task); nil for the others, and for a parent nothing has said the kind of.
@@ -157,18 +157,18 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public var id: ChatID { chat }
 
     enum CodingKeys: String, CodingKey {
-        case chat, scope, name, session, favorite, gates, models
+        case chat, subject, name, session, favorite, gates, models
         case parentKind = "parent"
         case messageAt = "message_at"
     }
 
     public init(
-        chat: ChatID, scope: ChatScope, name: String, parentKind: SessionGroup.Kind? = nil,
+        chat: ChatID, subject: ChatSubject, name: String, parentKind: SessionGroup.Kind? = nil,
         session: SessionEntry? = nil, messageAt: UInt64? = nil, favorite: Bool = false, gates: Gates? = nil,
         models: ChatModelsView = .piDefault
     ) {
         self.chat = chat
-        self.scope = scope
+        self.subject = subject
         self.name = name
         self.parentKind = parentKind
         self.session = session

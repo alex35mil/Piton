@@ -28,14 +28,17 @@ use super::{
 };
 use crate::{
     chat::{
-        ChainChange, Chat, ChatError, ChatId, ChatScope, Place, Rotation, Settings,
+        ChainChange, Chat, ChatError, ChatId, ChatSubject, Place, Rotation, Settings,
         archive::{self, Turn},
         memory::{self, Memory, MemoryView},
         models::{ChatModels, ChatModelsView},
         rotation::{self, Decision, Moment},
     },
     pi::models::{MainModel, ModelChoice},
-    project::{identity::ProjectRef, place::CheckoutPlace},
+    project::{
+        identity::ProjectId,
+        place::{CheckoutPlace, PlaceRefusal},
+    },
     relations::ParentKind,
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
@@ -45,11 +48,11 @@ use crate::{
     },
 };
 
-/// A chat as `chat.open` shows it: its scope, its session's entry once it has one, its settings, and its memory's size.
+/// A chat as `chat.open` shows it: its subject, its session's entry once it has one, its settings, and its memory's size.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatView {
     pub chat: ChatId,
-    pub scope: ChatScope<ProjectRef>,
+    pub subject: ChatSubject,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionEntry>,
     pub settings: Settings,
@@ -60,6 +63,14 @@ pub struct ChatView {
     pub gates: Option<Gates>,
     /// The models its sessions run with: its own or the configured default, and what that default is now.
     pub models: ChatModelsView,
+}
+
+/// What became of a message to a chat.
+pub(in crate::daemon) enum ChatSent {
+    /// It's the first prompt of a session created for it: what the route answered.
+    Started(Value),
+    /// The chat's session has it, and answered `sent`.
+    Running { session: SessionKey, sent: Value },
 }
 
 /// What a chat's session takes when it starts a new conversation or resumes. A conversation going on never changes.
@@ -74,18 +85,31 @@ pub(in crate::daemon) enum NextModels {
 
 /// A parent's chat's gates: its own, else what a parent takes from the configured `default`. The other chats have none.
 pub(in crate::daemon) fn gates_over(chat: &Chat, default: impl FnOnce() -> Gates) -> Option<Gates> {
-    match chat.scope {
-        ChatScope::Parent { .. } => Some(chat.gates.unwrap_or_else(|| default().for_parent())),
-        ChatScope::App | ChatScope::Project { .. } => None,
+    match chat.subject {
+        ChatSubject::Parent { .. } => Some(chat.gates.unwrap_or_else(|| default().for_parent())),
+        ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
     }
 }
 
-fn configured_gates(config: &crate::config::Resolved) -> Gates {
-    config
-        .sessions
-        .as_ref()
-        .map(|sessions| sessions.defaults.gates.resolve())
-        .unwrap_or_default()
+/// Why a chat's configuration can't be had.
+#[derive(Debug, thiserror::Error)]
+enum NoConfig {
+    /// Its project's repository isn't where it was: what's there now has no say about the chat.
+    #[error(transparent)]
+    NotThere(PlaceRefusal),
+    #[error(transparent)]
+    Unreadable(#[from] crate::config::ConfigError),
+    /// The rest of it can be read.
+    #[error("{message}")]
+    Sessions { message: String },
+}
+
+/// `[sessions.defaults] gates`, which a part that can't be used doesn't say.
+fn configured_gates(config: &crate::config::Resolved) -> std::result::Result<Gates, NoConfig> {
+    match &config.sessions {
+        Ok(sessions) => Ok(sessions.defaults.gates.resolve()),
+        Err(e) => Err(NoConfig::Sessions { message: e.to_string() }),
+    }
 }
 
 fn configured_models(config: &crate::config::Resolved) -> std::result::Result<ModelChoice, String> {
@@ -102,12 +126,12 @@ pub struct MemorySize {
     pub warning: Option<String>,
 }
 
-/// What a chat session's extension asks: its chat, scope, settings, the session before its current one, and the child
+/// What a chat session's extension asks: its chat, subject, settings, the session before its current one, and the child
 /// events it subscribed to beyond the ones always sent.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatState {
     pub chat: ChatId,
-    pub scope: ChatScope,
+    pub subject: ChatSubject<PathBuf>,
     pub settings: Settings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<Previous>,
@@ -146,51 +170,51 @@ const SOURCE_CHARS: usize = 2_000;
 const ROTATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Daemon {
-    /// Opens the chat of `scope`: checks its project (the apps' roots) and a parent's item (what starting it would
-    /// start, `item_start`: the relations' kind, else the tracker's, so an Epic not recorded yet opens too), finds or
-    /// saves the chat, with a parent's kind. No pi starts.
-    pub async fn open_chat(self: &Arc<Self>, scope: ChatScope, caller: Caller) -> Result<ChatView> {
-        let (scope, parent_kind) = match scope {
-            ChatScope::App => (ChatScope::App, None),
-            ChatScope::Project { project: source } => {
-                let source = self.chosen_source(&source, caller)?.source().to_path_buf();
-                (ChatScope::Project { project: source }, None)
+    /// Opens the chat about `subject` for the apps: checks that its project's own repository is in its folder (under the apps'
+    /// roots) and a parent's item (what starting it would start, `item_start`: the relations' kind, else the tracker's, so an
+    /// Epic not recorded yet opens too), finds or saves the chat, with a parent's kind. No pi starts.
+    pub async fn open_chat(self: &Arc<Self>, subject: ChatSubject<ProjectId>) -> Result<ChatView> {
+        let parent_kind = match &subject {
+            ChatSubject::App => None,
+            ChatSubject::Scope { .. } => return Err(ChatError::NoScopeChat.into()),
+            ChatSubject::Project { project } => {
+                self.project_place(*project)?;
+                None
             }
-            ChatScope::Parent { project: source, item } => {
-                let place = self.chosen_source(&source, caller)?;
-                let start = self.item_start(&place, &item).await;
+            ChatSubject::Parent { project, item } => {
+                let place = self.project_place(*project)?;
+                let start = self.item_start(&place, item).await;
+                // The repository the item was looked up for is still there, so it's still the project's.
                 place.confirm().map_err(RouteError::from)?;
-                let source = place.source().to_path_buf();
-                let kind = match start? {
-                    ItemStart::ParentChat { kind } => kind,
+                match start? {
+                    ItemStart::ParentChat { kind } => Some(kind),
                     ItemStart::Session => {
                         return Err(ChatError::NotAParent {
                             reference: item.reference.clone().unwrap_or_else(|| item.title.clone()),
                         }
                         .into());
                     }
-                };
-                (ChatScope::Parent { project: source, item }, Some(kind))
+                }
             }
         };
         let daemon = self.clone();
         tokio::task::spawn_blocking(move || {
-            let chat = daemon.save_chat(&scope, parent_kind)?;
+            let chat = daemon.save_chat(&subject, parent_kind)?;
             daemon.chat_view(&chat)
         })
         .await
         .map_err(|e| self.chat_failed(&e.to_string()))?
     }
 
-    /// The chat of `scope` to use now: saved when it's new, and listed again when it was in History (opening or starting
+    /// The chat about `subject` to use now: saved when it's new, and listed again when it was in History (opening or starting
     /// a parent whose worker was deleted is working on it again, as Restore would). A parent's chat keeps `parent_kind`,
     /// what its item was just found to be, before any list has the chat: it's how the list shows a parent the relations
     /// don't record yet. The list is sent again for each.
-    fn save_chat(&self, scope: &ChatScope, parent_kind: Option<ParentKind>) -> Result<Chat> {
+    fn save_chat(&self, subject: &ChatSubject<ProjectId>, parent_kind: Option<ParentKind>) -> Result<Chat> {
         let (chat, changed) = {
             let state = lock(&self.state);
-            let known = state.chat_known(scope)?;
-            let mut chat = state.chat_for(scope, session::now_ms())?;
+            let known = state.chat_about(subject)?.is_some();
+            let mut chat = state.chat_for(subject, session::now_ms())?;
             let learned = parent_kind.filter(|kind| chat.parent_kind != Some(*kind));
             if let Some(kind) = learned {
                 state.set_chat_parent_kind(chat.id, kind)?;
@@ -230,15 +254,11 @@ impl Daemon {
     fn chat_view(&self, chat: &Chat) -> Result<ChatView> {
         let gates = self.chat_gates(chat);
         let models = self.chat_models_view(chat);
-        let settings = self.chat_settings(&chat.scope);
+        let settings = self.chat_settings(&chat.subject);
         let memory = self.load_memory(chat.id)?.view(settings.memory());
-        let scope = chat
-            .scope
-            .shown(|source| self.project_ref(source))
-            .ok_or_else(|| self.chat_failed("its project can't be read"))?;
         Ok(ChatView {
             chat: chat.id,
-            scope,
+            subject: chat.subject.clone(),
             session: chat.session.and_then(|key| self.session_entry(key)),
             settings,
             memory: MemorySize {
@@ -251,43 +271,64 @@ impl Daemon {
         })
     }
 
-    /// The chat's settings from its scope's configuration. A configuration that can't be read leaves the defaults.
-    pub(super) fn chat_settings(&self, scope: &ChatScope) -> Settings {
-        let table = self
-            .chat_config(scope)
-            .ok()
-            .and_then(|r| r.chats.ok())
-            .unwrap_or_default();
-        scope.settings(&table)
+    /// The chat's settings from its subject's configuration. Without one, the defaults.
+    pub(super) fn chat_settings(&self, subject: &ChatSubject) -> Settings {
+        subject.settings(&self.chats_table(subject).unwrap_or_default())
+    }
+
+    /// `[chats]` of the subject's configuration; the defaults when it can't be read. Refused while the project's repository
+    /// isn't there: what its settings forbid an agent can't be told then.
+    fn chats_table(
+        &self,
+        subject: &ChatSubject,
+    ) -> std::result::Result<crate::config::tables::chats::ChatsTable, ChatError> {
+        match self.chat_config(subject) {
+            Ok(config) => Ok(config.chats.unwrap_or_default()),
+            Err(NoConfig::Unreadable(_) | NoConfig::Sessions { .. }) => Ok(Default::default()),
+            Err(NoConfig::NotThere(refusal)) => Err(ChatError::Failed {
+                message: refusal.to_string(),
+            }),
+        }
     }
 
     /// The gates of a parent's own work: the ones the user chose in its chat, else what a parent takes from the defaults
-    /// its scope's configuration gives (`Gates::for_parent`). None for the Assistant's and a project's chat: they drive no work of their own, so they have no
+    /// its project's configuration gives (`Gates::for_parent`). None for the Assistant's and a project's chat: they drive no work of their own, so they have no
     /// gates to choose (their session follows the configured defaults, `chat_session_gates`).
     fn chat_gates(&self, chat: &Chat) -> Option<Gates> {
-        gates_over(chat, || self.default_gates(&chat.scope))
+        gates_over(chat, || self.default_gates(&chat.subject))
     }
 
     /// The gates a chat's session follows: its chat's, else the configured defaults.
     pub(in crate::daemon) fn chat_session_gates(&self, chat: &Chat) -> Gates {
-        self.chat_gates(chat).unwrap_or_else(|| self.default_gates(&chat.scope))
+        self.chat_gates(chat)
+            .unwrap_or_else(|| self.default_gates(&chat.subject))
     }
 
-    /// `[sessions.defaults] gates` for the chat's scope. A configuration that can't be read leaves today's behavior.
-    fn default_gates(&self, scope: &ChatScope) -> Gates {
-        self.chat_config(scope)
-            .map(|config| configured_gates(&config))
-            .unwrap_or_default()
+    /// `[sessions.defaults] gates` for the chat's subject. Without its configuration nobody can say which of them wait, so all do.
+    fn default_gates(&self, subject: &ChatSubject) -> Gates {
+        self.chat_config(subject)
+            .and_then(|config| configured_gates(&config))
+            .unwrap_or(Gates::ALL_WAIT)
     }
 
     /// The user's `changes` to a parent's chat's gates, over the ones it has now, whatever the app showed: kept until they
     /// change it again. Its session reads them at its next gate decision. The Assistant's and a project's chat have none:
-    /// refused.
+    /// refused. So is a change over defaults that can't be read: the other gates would be kept as somebody's guess.
     pub fn chat_set_gates(&self, id: ChatId, changes: GateChanges) -> Result<ChatView> {
         let chat = self.chat(id)?;
-        // Read before the state is locked: it takes Git.
-        let Some(default) = self.chat_gates(&chat) else {
-            return Err(ChatError::NoGates.into());
+        let default = match (&chat.subject, chat.gates) {
+            (ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. }, _) => {
+                return Err(ChatError::NoGates.into());
+            }
+            (ChatSubject::Parent { .. }, Some(own)) => own,
+            // Read before the state is locked: it takes Git.
+            (ChatSubject::Parent { .. }, None) => match self
+                .chat_config(&chat.subject)
+                .and_then(|config| configured_gates(&config))
+            {
+                Ok(gates) => gates.for_parent(),
+                Err(e) => return Err(self.chat_failed(&format!("can't read the gates it follows: {e}"))),
+            },
         };
         let gates = lock(&self.state)
             .change_chat_gates(id, changes, default)?
@@ -301,9 +342,9 @@ impl Daemon {
         })
     }
 
-    /// The default a chat of `scope` follows: `[sessions.defaults] models` of its scope's configuration, now.
-    fn default_models(&self, scope: &ChatScope) -> std::result::Result<ModelChoice, String> {
-        let config = self.chat_config(scope).map_err(|e| e.to_string())?;
+    /// The default a chat about `subject` follows: `[sessions.defaults] models` of its configuration, now.
+    fn default_models(&self, subject: &ChatSubject) -> std::result::Result<ModelChoice, String> {
+        let config = self.chat_config(subject).map_err(|e| e.to_string())?;
         configured_models(&config)
     }
 
@@ -317,7 +358,7 @@ impl Daemon {
             return None;
         };
         let default = match self.chat(chat) {
-            Ok(chat) => self.default_models(&chat.scope),
+            Ok(chat) => self.default_models(&chat.subject),
             Err(e) => Err(e.to_string()),
         };
         let complete = match default {
@@ -337,7 +378,7 @@ impl Daemon {
     fn chat_models_view(&self, chat: &Chat) -> ChatModelsView {
         ChatModelsView {
             chosen: chat.models.clone(),
-            default: self.default_models(&chat.scope).unwrap_or_default(),
+            default: self.default_models(&chat.subject).unwrap_or_default(),
         }
     }
 
@@ -352,7 +393,7 @@ impl Daemon {
     fn next_models(&self, chat: &Chat) -> NextModels {
         match &chat.models {
             ChatModels::Own { choice } => NextModels::Own(choice.clone()),
-            ChatModels::Default => match self.default_models(&chat.scope) {
+            ChatModels::Default => match self.default_models(&chat.subject) {
                 Ok(choice) => NextModels::Default(choice),
                 Err(e) => {
                     crate::log!(
@@ -393,7 +434,7 @@ impl Daemon {
             }
             ChatModels::Default => {
                 let default = self
-                    .default_models(&chat.scope)
+                    .default_models(&chat.subject)
                     .map_err(|message| ChatError::Failed { message })?;
                 if let Some(key) = chat.session.filter(|key| self.records.get(*key).is_some()) {
                     self.take_default(key, &default).await?;
@@ -426,7 +467,7 @@ impl Daemon {
         if let Some(key) = chat.session.filter(|key| self.live_handle(*key).is_some()) {
             return self.session_models(key).await;
         }
-        self.scope_model_list(&chat.scope).await
+        self.subject_model_list(&chat.subject).await
     }
 
     /// Chat `id`, for what its box lists.
@@ -437,16 +478,20 @@ impl Daemon {
         })
     }
 
-    /// Where what a chat of `scope` can use (its models, its commands) is looked up before it runs, and in which runtime.
+    /// Where what a chat about `subject` can use (its models, its commands) is looked up before it runs, and in which runtime.
     pub(super) async fn chat_lookup_workspace(
         self: &Arc<Self>,
-        scope: &ChatScope,
+        subject: &ChatSubject,
     ) -> std::result::Result<(CheckoutPlace, crate::launch::SessionRuntime), RouteError> {
-        let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
-            state: "chat",
-            message: e.to_string(),
-        })?;
-        Ok((self.checkout_place(&project, None, &checkout)?, runtime))
+        let (source, checkout, runtime, _) =
+            self.chat_placement(subject).await.map_err(|e| RouteError::WrongState {
+                state: "chat",
+                message: e.to_string(),
+            })?;
+        // Without the chat's number: a project that was moved with a link left behind has another one at its new place.
+        let place = self.checkout_place(source.source(), None, &checkout)?;
+        // The one it was placed in, which is the chat's project's.
+        Ok((place.still(source.source_repository()?)?, runtime))
     }
 
     /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
@@ -454,18 +499,18 @@ impl Daemon {
     pub async fn default_model_list(
         self: &Arc<Self>,
     ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
-        self.scope_model_list(&ChatScope::App).await
+        self.subject_model_list(&ChatSubject::App).await
     }
 
-    /// The models a chat of `scope` can use where it runs, with the profiles of the configuration it reads.
-    async fn scope_model_list(
+    /// The models a chat about `subject` can use where it runs, with the profiles of the configuration it reads.
+    async fn subject_model_list(
         self: &Arc<Self>,
-        scope: &ChatScope,
+        subject: &ChatSubject,
     ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
-        let (workspace, runtime) = self.chat_lookup_workspace(scope).await?;
+        let (workspace, runtime) = self.chat_lookup_workspace(subject).await?;
         let mut list = self.list_models(&workspace, runtime).await?;
         list.profiles = self
-            .chat_config(scope)
+            .chat_config(subject)
             .ok()
             .and_then(|config| super::defaults::SessionDefaults::resolve(&config).ok())
             .map(|defaults| defaults.profiles)
@@ -473,30 +518,23 @@ impl Daemon {
         Ok(list)
     }
 
-    /// The configuration a chat reads: the global file for the Assistant, the project's chain for the others.
-    fn chat_config(
-        &self,
-        scope: &ChatScope,
-    ) -> std::result::Result<crate::config::Resolved, crate::config::ConfigError> {
+    /// The configuration a chat reads: the global file for the Assistant, its own project's chain for the others.
+    fn chat_config(&self, subject: &ChatSubject) -> std::result::Result<crate::config::Resolved, NoConfig> {
         let paths = self.config().paths.clone();
-        match scope.source() {
-            None => crate::config::resolve_global_project(&paths),
-            Some(source) => self
-                .project_source(source)
-                .map_err(|e| e.to_string())
-                .and_then(|place| {
-                    let workspace = place.workspace();
-                    let trust = self.place_trust(&place).map_err(|e| e.to_string())?;
-                    crate::config::resolve(
-                        &workspace,
-                        &paths,
-                        crate::launch::SessionRuntime::Sandbox,
-                        &trust.filter(),
-                    )
-                    .map_err(|e| e.to_string())
-                })
-                .map_err(|message| crate::config::ConfigError::invalid(source, message)),
-        }
+        let Some(project) = subject.project() else {
+            return Ok(crate::config::resolve_global_project(&paths)?);
+        };
+        let place = self.chat_source(project).map_err(NoConfig::NotThere)?;
+        let unreadable = |message: String| crate::config::ConfigError::invalid(&project.path, message);
+        let trust = self.place_trust(&place).map_err(|e| unreadable(e.to_string()))?;
+        let config = crate::config::resolve(
+            &place.workspace(),
+            &paths,
+            crate::launch::SessionRuntime::Sandbox,
+            &trust.filter(),
+        )
+        .map_err(|e| unreadable(e.to_string()))?;
+        Ok(config)
     }
 
     /// Sends a message to the chat: its session is created on the first one (through the creation route, where the
@@ -511,22 +549,33 @@ impl Daemon {
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
-        self.chat_send_first(
-            id,
-            message_id,
-            text,
-            mode,
-            draft.map(SentDraft::Box),
-            None,
-            session::StartedBy::User,
-            None,
-        )
-        .await
+        let sent = self
+            .chat_send_first(
+                id,
+                message_id,
+                text,
+                mode,
+                draft.map(SentDraft::Box),
+                None,
+                session::StartedBy::User,
+                None,
+            )
+            .await?;
+        Ok(match sent {
+            ChatSent::Started(reply) => reply,
+            ChatSent::Running { session, sent } => {
+                let reply = json!({"session": session, "sent": sent});
+                match self.message_sent(session) {
+                    Some(answer) => answer.in_reply(reply),
+                    None => reply,
+                }
+            }
+        })
     }
 
     /// [`Daemon::chat_send`], with the models a session this message creates launches with (an agent's start of a
     /// parent; `None` is the project's defaults), who sends it (`by`), and the source it was asked for earlier, if it was. A
-    /// chat that has a session keeps its own.
+    /// chat that has a session keeps its own. The draft in the chat's box stays: a parent's first prompt isn't from there.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn chat_send_first(
         self: &Arc<Self>,
@@ -538,10 +587,11 @@ impl Daemon {
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
         asked: Option<&CheckoutPlace>,
-    ) -> Result<Value> {
+    ) -> Result<ChatSent> {
         let Some((key, handle)) = self.chat_session_ready(id, by, mode).await? else {
             let chat = self.in_use(self.chat(id)?)?;
-            return self.start_chat_session(&chat, text, draft, first, by, asked).await;
+            let started = self.start_chat_session(&chat, text, draft, first, by, asked).await?;
+            return Ok(ChatSent::Started(started));
         };
         let images = match draft.as_ref().map(|draft| self.images_for_pi(draft, key)).transpose() {
             Ok(images) => images.unwrap_or_default(),
@@ -567,11 +617,7 @@ impl Daemon {
             .await
             .map_err(|_| self.chat_failed("the chat's session ended"))?
             .map_err(|message| ChatError::Failed { message })?;
-        let reply = json!({"session": key, "sent": sent});
-        Ok(match self.message_sent(key) {
-            Some(answer) => answer.in_reply(reply),
-            None => reply,
-        })
+        Ok(ChatSent::Running { session: key, sent })
     }
 
     /// The chat's session, ready for a message of `by`'s sent as `mode`: live, resumed when it was stopped (with the
@@ -616,9 +662,12 @@ impl Daemon {
     /// Before a prompt starts a run in the chat's idle session (the user's message, or other agents' messages that wake
     /// it): a new session when the gap since the last message passed the idle gap.
     pub(super) async fn rotate_before_prompt(&self, chat: &Chat, handle: &session::SessionHandle) -> Result<()> {
-        let settings = self.chat_settings(&chat.scope);
+        // Without its project's settings nobody can say when it's time.
+        let Ok(table) = self.chats_table(&chat.subject) else {
+            return Ok(());
+        };
         let decision = rotation::decide(
-            &settings,
+            &chat.subject.settings(&table),
             chat.current(),
             Moment::BeforePrompt { now: session::now_ms() },
         )?;
@@ -647,10 +696,14 @@ impl Daemon {
         started_by: session::StartedBy,
         asked: Option<&CheckoutPlace>,
     ) -> Result<Value> {
-        let (project, checkout, runtime, item) = self.chat_placement(&chat.scope).await?;
+        let (source, checkout, runtime, item) = self.chat_placement(&chat.subject).await?;
         let choice = choice.unwrap_or_else(|| self.chat_models(chat));
         let target = super::drafts::TargetRequest::NewSession {
-            project: session::DraftProject::at(project),
+            project: match chat.subject.project_id() {
+                Some(project) => session::DraftProject::Known(self.on_this_host(project)),
+                // The Assistant's folder is no project's.
+                None => session::DraftProject::at(source.source()),
+            },
             checkout: Some(checkout),
             runtime: Some(runtime),
             item,
@@ -692,11 +745,15 @@ impl Daemon {
             None => CreateRequest::Direct {
                 target: Box::new(target),
                 text,
-                title: Some(list::chat_name(&chat.scope)),
+                title: Some(list::chat_name(&chat.subject)),
             },
         };
-        // The chat's own session is the parent's chat: the route doesn't ask what its item starts.
-        match self.create_own_session(request, caller, asked).await? {
+        // The chat's own session is the parent's chat: the route doesn't ask what its item starts. It's created only where the
+        // chat's project was just found.
+        match self
+            .create_own_session(request, caller, Some(asked.unwrap_or(&source)))
+            .await?
+        {
             OwnSession::Created(entry) => {
                 // Only the session: its pi's reports may have changed the chain already (`chat_identity`), and the old
                 // chain stays, so a new session after a deleted worker continues the conversation.
@@ -717,19 +774,20 @@ impl Daemon {
         }
     }
 
-    /// Where a chat's session runs: the project, the checkout, the runtime, and the item a new worker is named from.
+    /// Where a chat's session runs: its project's source, the checkout, the runtime, and the item a new worker is named from.
     pub(in crate::daemon) async fn chat_placement(
         self: &Arc<Self>,
-        scope: &ChatScope,
+        subject: &ChatSubject,
     ) -> Result<(
-        PathBuf,
+        CheckoutPlace,
         NewCheckout,
         crate::launch::SessionRuntime,
         Option<crate::relations::TrackerItem>,
     )> {
         use crate::launch::SessionRuntime;
-        match scope {
-            ChatScope::App => {
+        match subject {
+            ChatSubject::Scope { .. } => Err(ChatError::NoScopeChat.into()),
+            ChatSubject::App => {
                 let folder = self.config().app_chat_folder(&self.base_env);
                 let ready = {
                     let folder = folder.clone();
@@ -746,25 +804,18 @@ impl Daemon {
                 lock(&self.state)
                     .use_assistant_folder(&canonical)
                     .map_err(|e| self.chat_failed(&e.to_string()))?;
-                Ok((canonical, NewCheckout::Source, SessionRuntime::Sandbox, None))
+                let place = self.project_source(&canonical).map_err(RouteError::from)?;
+                Ok((place, NewCheckout::Source, SessionRuntime::Sandbox, None))
             }
-            ChatScope::Project { project: source } => {
-                let source = self
-                    .unshared_source(source)
-                    .map_err(RouteError::from)?
-                    .source()
-                    .to_path_buf();
-                Ok((source, NewCheckout::Source, SessionRuntime::Sandbox, None))
+            ChatSubject::Project { project } => {
+                let place = self.chat_source(project).map_err(RouteError::from)?;
+                Ok((place, NewCheckout::Source, SessionRuntime::Sandbox, None))
             }
-            ChatScope::Parent { project: source, item } => {
-                let source = &self
-                    .unshared_source(source)
-                    .map_err(RouteError::from)?
-                    .source()
-                    .to_path_buf();
-                let runtime = self.session_defaults(source).map(|d| d.runtime)?;
+            ChatSubject::Parent { project, item } => {
+                let place = self.chat_source(project).map_err(RouteError::from)?;
+                let runtime = self.session_defaults(place.source()).map(|d| d.runtime)?;
                 let existing = {
-                    let (source, id) = (source.clone(), item.id.clone());
+                    let (source, id) = (place.source().to_path_buf(), item.id.clone());
                     let daemon = self.clone();
                     tokio::task::spawn_blocking(move || daemon.item_worker(&source, &id)).await
                 };
@@ -775,7 +826,7 @@ impl Daemon {
                     Some(name) => NewCheckout::Worker { name },
                     None => NewCheckout::NewWorker,
                 };
-                Ok((source.clone(), checkout, runtime, Some(item.clone())))
+                Ok((place, checkout, runtime, Some(item.clone())))
             }
         }
     }
@@ -797,7 +848,7 @@ impl Daemon {
     /// a run is going.
     pub async fn chat_clear(self: &Arc<Self>, id: ChatId) -> Result<Value> {
         let chat = self.chat(id)?;
-        let settings = self.chat_settings(&chat.scope);
+        let settings = self.chat_settings(&chat.subject);
         let decision = rotation::decide(&settings, chat.current(), Moment::Clear)?;
         let handle = match chat.session.and_then(|key| self.session(key)) {
             Some(handle) => handle,
@@ -920,7 +971,10 @@ impl Daemon {
         let daemon = self.clone();
         tokio::spawn(async move {
             let Ok(current) = daemon.chat(chat) else { return };
-            let settings = daemon.chat_settings(&current.scope);
+            let Ok(table) = daemon.chats_table(&current.subject) else {
+                return;
+            };
+            let settings = current.subject.settings(&table);
             let moment = Moment::Settled {
                 context_tokens: settled.context_tokens,
             };
@@ -951,8 +1005,8 @@ impl Daemon {
         let mut changed = chat.session != Some(key);
         chat.session = Some(key);
         let mut closed = None;
-        if let Some(file) = &identity.file {
-            match chat.file_changed(file, now) {
+        if let Some(file) = self.chain_file(&state, &chat, identity.file.as_deref()) {
+            match chat.file_changed(&file, now) {
                 ChainChange::Same => {}
                 ChainChange::Started => changed = true,
                 ChainChange::Rotated { closed: link } => {
@@ -979,19 +1033,52 @@ impl Daemon {
             && let Some(handle) = self.session(key)
         {
             let _ = handle.tx.send(SessionCmd::NumberNextFrom {
-                base: session::chat_base(chat.chain.len() - 1),
+                base: session::chat_base(chat.current_place()),
             });
         }
         if let Some(file) = closed {
-            self.spawn_archive(id, chat.scope.clone(), file);
+            self.spawn_archive(id, &chat.subject, file);
+        }
+    }
+
+    /// pi's `file` as `chat`'s chain has it, or is to have it: one it has already may be named another way now, through a link.
+    /// None for another chat's, which an extension switched its pi to: a file is in one chain.
+    fn chain_file(&self, state: &crate::state::State, chat: &Chat, file: Option<&Path>) -> Option<PathBuf> {
+        let file = file?;
+        if let Some(link) = chat.chain.iter().find(|link| link.file == file) {
+            return Some(link.file.clone());
+        }
+        if let Some(link) = chat
+            .chain
+            .iter()
+            .find(|link| super::pi_files::same_file(&link.file, file))
+        {
+            return Some(link.file.clone());
+        }
+        match state.chats_of_file(file) {
+            Ok(chats) => match chats.iter().find(|other| **other != chat.id) {
+                Some(other) => {
+                    crate::log!(
+                        "chat {}: its pi is on {}, which is chat {other}'s",
+                        chat.id,
+                        file.display()
+                    );
+                    None
+                }
+                None => Some(file.to_path_buf()),
+            },
+            Err(e) => {
+                crate::log!("chat {}: can't tell whose {} is: {e}", chat.id, file.display());
+                None
+            }
         }
     }
 
     /// Indexes a finished file's turns, off the loop. A parent's chat keeps one session and no archive.
-    fn spawn_archive(self: &Arc<Self>, chat: ChatId, scope: ChatScope, file: PathBuf) {
-        match scope {
-            ChatScope::Parent { .. } => return,
-            ChatScope::App | ChatScope::Project { .. } => {}
+    fn spawn_archive(self: &Arc<Self>, chat: ChatId, subject: &ChatSubject, file: PathBuf) {
+        match subject {
+            ChatSubject::Parent { .. } => return,
+            ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => {}
         }
         let daemon = self.clone();
         tokio::task::spawn_blocking(move || daemon.archive(chat, &file));
@@ -1018,7 +1105,7 @@ impl Daemon {
         };
         for chat in chats {
             for link in chat.chain.iter().filter(|l| l.ended_at.is_some() && !l.indexed) {
-                self.spawn_archive(chat.id, chat.scope.clone(), link.file.clone());
+                self.spawn_archive(chat.id, &chat.subject, link.file.clone());
             }
         }
     }
@@ -1031,12 +1118,11 @@ impl Daemon {
         })
     }
 
-    /// Refuses a pi file of a chat's conversation: it's reached only through its chat.
+    /// Refuses a pi file of a chat's conversation, by whatever name: it's reached only through its chat.
     pub(super) fn refuse_chat_file(&self, file: &Path) -> std::result::Result<(), RouteError> {
-        match lock(&self.state).chat_with_file(file) {
-            Ok(Some(chat)) => Err(RouteError::ChatFile { chat }),
-            Ok(None) => Ok(()),
-            Err(e) => Err(e.into()),
+        match lock(&self.state).chats_of_file(file)?.first() {
+            Some(chat) => Err(RouteError::ChatFile { chat: *chat }),
+            None => Ok(()),
         }
     }
 
@@ -1056,7 +1142,7 @@ impl Daemon {
     /// The chat's memory, with its size against the budget.
     pub fn chat_memory(&self, id: ChatId) -> Result<MemoryView> {
         let chat = self.chat(id)?;
-        let settings = self.chat_settings(&chat.scope);
+        let settings = self.chat_settings(&chat.subject);
         Ok(self.load_memory(id)?.view(settings.memory()))
     }
 
@@ -1079,15 +1165,18 @@ impl Daemon {
         // threads.
         let named = |path: &Path| path.file_name().is_some_and(|n| n.to_string_lossy() == name);
         let threads = || -> Vec<PathBuf> {
-            match chat.scope.clone() {
-                ChatScope::Project { project: source } => self
-                    .records
-                    .standalone()
-                    .into_iter()
-                    .filter(|r| r.project == source && r.kind() == session::SessionKind::Thread)
-                    .filter_map(|r| r.placement.file().cloned())
-                    .collect(),
-                ChatScope::App | ChatScope::Parent { .. } => Vec::new(),
+            match &chat.subject {
+                ChatSubject::Project { project } => {
+                    let projects = self.session_projects();
+                    let its = |r: &session::Record| projects.get(&r.key).is_some_and(|its| its.id == project.id);
+                    self.records
+                        .standalone()
+                        .into_iter()
+                        .filter(|r| r.kind() == session::SessionKind::Thread && its(r))
+                        .filter_map(|r| r.placement.file().cloned())
+                        .collect()
+                }
+                ChatSubject::App | ChatSubject::Parent { .. } | ChatSubject::Scope { .. } => Vec::new(),
             }
         };
         let file = chat
@@ -1107,10 +1196,14 @@ impl Daemon {
             .map(|t| t.capped(SOURCE_CHARS)))
     }
 
-    /// Changes one entry of the chat's memory, as `writer`.
+    /// Changes one entry of the chat's memory, as `writer`. An agent's is refused while its project's settings, which may
+    /// forbid it, can't be had; the user may always.
     pub fn chat_memory_change(&self, id: ChatId, change: memory::Change, writer: memory::Writer) -> Result<MemoryView> {
         let chat = self.chat(id)?;
-        let settings = self.chat_settings(&chat.scope);
+        let settings = match &writer {
+            memory::Writer::User => self.chat_settings(&chat.subject),
+            memory::Writer::Agent { .. } => chat.subject.settings(&self.chats_table(&chat.subject)?),
+        };
         // One change at a time per daemon: the file is read, changed, and written under the state's lock.
         let _held = lock(&self.state);
         let memory = self.load_memory(id)?;
@@ -1128,14 +1221,15 @@ impl Daemon {
         let record = self.records.get(key).ok_or(ChatError::NotAChat)?;
         match record.kind() {
             session::SessionKind::Chat => self.chat_of_session(key),
-            session::SessionKind::Thread => lock(&self.state)
-                .chat_for(
-                    &ChatScope::Project {
-                        project: record.project,
-                    },
-                    session::now_ms(),
-                )
-                .map_err(|e| ChatError::Failed { message: e.to_string() }),
+            session::SessionKind::Thread => {
+                let failed = |e: crate::state::StateError| ChatError::Failed { message: e.to_string() };
+                let state = lock(&self.state);
+                // Its own project's, whatever is in its folder by now. In the Assistant's folder there's none.
+                let project = state.session_project(key).map_err(failed)?.ok_or(ChatError::NotAChat)?;
+                state
+                    .chat_for(&ChatSubject::Project { project }, session::now_ms())
+                    .map_err(failed)
+            }
             session::SessionKind::Session => Err(ChatError::NotAChat),
         }
     }
@@ -1151,11 +1245,11 @@ impl Daemon {
             .ok_or(ChatError::Unknown { chat })
     }
 
-    /// Whose session `key` is, for its launch's facts: a chat's carries the chat and its scope (a parent's with its
+    /// Whose session `key` is, for its launch's facts: a chat's carries the chat and its subject (a parent's with its
     /// kind), a thread its project's chat. A chat the state can't read leaves the session without the chat's extension,
     /// as a failed `chat_state` would.
     pub(super) fn fact_owner(&self, key: SessionKey) -> crate::agent::facts::FactOwner {
-        use crate::agent::facts::{FactOwner, FactScope};
+        use crate::agent::facts::{FactOwner, FactSubject};
         let Some(record) = self.records.get(key) else {
             return FactOwner::Standalone;
         };
@@ -1173,13 +1267,15 @@ impl Daemon {
             },
             session::SessionKind::Chat => match self.chat_of_session(key) {
                 Ok(chat) => {
-                    let parent = match &chat.scope {
-                        ChatScope::Parent { project: source, .. } => parents::parent_kind(&chat, &self.parents(source)),
-                        ChatScope::App | ChatScope::Project { .. } => None,
+                    let parent = match &chat.subject {
+                        ChatSubject::Parent { project, .. } => {
+                            parents::parent_kind(&chat, &self.parents(&project.path))
+                        }
+                        ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
                     };
-                    FactOwner::Chat {
-                        chat: chat.id,
-                        scope: FactScope::of(chat.scope, parent),
+                    match FactSubject::of(chat.subject, parent) {
+                        Some(subject) => FactOwner::Chat { chat: chat.id, subject },
+                        None => FactOwner::Standalone,
                     }
                 }
                 Err(e) => {
@@ -1197,13 +1293,14 @@ impl Daemon {
         key: SessionKey,
         package: crate::launch::package::PackageLoad,
     ) -> crate::launch::package::PackageLoad {
-        use crate::agent::facts::{FactOwner, FactScope};
+        use crate::agent::facts::{FactOwner, FactSubject};
         match self.fact_owner(key) {
             FactOwner::Chat {
-                scope: FactScope::App, ..
+                subject: FactSubject::App,
+                ..
             } => package.without_workflows(),
             FactOwner::Chat {
-                scope: FactScope::Project { .. } | FactScope::Parent { .. },
+                subject: FactSubject::Project { .. } | FactSubject::Parent { .. },
                 ..
             }
             | FactOwner::Thread { .. }
@@ -1211,7 +1308,7 @@ impl Daemon {
         }
     }
 
-    /// What a chat session's extension asks first. A thread gets its project chat's id and scope, with a thread's
+    /// What a chat session's extension asks first. A thread gets its project chat's id and subject, with a thread's
     /// settings: it shares that chat's memory and nothing else.
     pub fn chat_state(&self, key: SessionKey) -> std::result::Result<ChatState, ChatError> {
         let thread = self
@@ -1220,21 +1317,17 @@ impl Daemon {
             .is_some_and(|r| r.kind() == session::SessionKind::Thread);
         if thread {
             let chat = self.memory_chat_of(key)?;
-            let table = self
-                .chat_config(&chat.scope)
-                .ok()
-                .and_then(|r| r.chats.ok())
-                .unwrap_or_default();
+            let table = self.chats_table(&chat.subject).unwrap_or_default();
             return Ok(ChatState {
                 chat: chat.id,
-                scope: chat.scope,
-                settings: ChatScope::thread_settings(&table),
+                subject: chat.subject.by_path(),
+                settings: ChatSubject::thread_settings(&table),
                 previous: None,
                 child_events: Vec::new(),
             });
         }
         let chat = self.chat_of_session(key)?;
-        let settings = self.chat_settings(&chat.scope);
+        let settings = self.chat_settings(&chat.subject);
         let previous = chat.previous().map(|link| Previous {
             file: link.file.clone(),
             ended_at: link.ended_at.unwrap_or_default(),
@@ -1245,7 +1338,7 @@ impl Daemon {
             .events();
         Ok(ChatState {
             chat: chat.id,
-            scope: chat.scope,
+            subject: chat.subject.by_path(),
             settings,
             previous,
             child_events,
@@ -1261,7 +1354,7 @@ impl Daemon {
         before: Option<u64>,
     ) -> std::result::Result<Vec<crate::state::Hit>, ChatError> {
         let chat = self.chat_of_session(key)?;
-        let (results, result_length) = match self.chat_settings(&chat.scope) {
+        let (results, result_length) = match chat.subject.settings(&self.chats_table(&chat.subject)?) {
             Settings::Rotating(settings) => match settings.history_search {
                 crate::chat::HistorySearch::On { results, result_length } => (results, result_length),
                 crate::chat::HistorySearch::Off => return Err(ChatError::SearchOff),
@@ -1282,7 +1375,7 @@ impl Daemon {
         around: u32,
     ) -> std::result::Result<Vec<Turn>, ChatError> {
         let chat = self.chat_of_session(key)?;
-        let result_length = match self.chat_settings(&chat.scope) {
+        let result_length = match chat.subject.settings(&self.chats_table(&chat.subject)?) {
             Settings::Rotating(settings) => match settings.history_search {
                 crate::chat::HistorySearch::On { result_length, .. } => result_length,
                 crate::chat::HistorySearch::Off => return Err(ChatError::SearchOff),

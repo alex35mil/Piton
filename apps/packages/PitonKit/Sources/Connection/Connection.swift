@@ -324,9 +324,9 @@ public actor Connection {
         try decode(try await send(.projectOpen(project: project)), as: ProjectOpen.self)
     }
 
-    /// Opens the chat of `scope` (found, or saved now): its id. No pi starts.
-    public func openChat(_ scope: ChatScope) async throws -> ChatID {
-        try decode(try await send(.chatOpen(scope))["chat"], as: ChatID.self)
+    /// Opens the chat of `subject` (found, or saved now): its id. No pi starts.
+    public func openChat(_ subject: ChatSubject) async throws -> ChatID {
+        try decode(try await send(.chatOpen(subject))["chat"], as: ChatID.self)
     }
 
     /// Stops a chat's session; its next message resumes it.

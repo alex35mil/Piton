@@ -215,7 +215,7 @@ private func openKind(_ model: SessionFilterModel) -> SessionCriterion.Kind? {
 @MainActor
 @Test func theAssistantIsntInTheList() throws {
     let actions = try filtering()
-    actions.store.chats = [ChatEntry(chat: 1, scope: .app, name: "Assistant")]
+    actions.store.chats = [ChatEntry(chat: 1, subject: .app, name: "Assistant")]
     actions.select(chat: 1)
     #expect(!actions.sessionList.order.contains(.chat(1)))
     actions.perform(.selectPreviousSession)

@@ -260,11 +260,11 @@ async function epicChat(ctx, c) {
         workflow: { kind: "epic" },
     });
     assert.equal(recorded.type, "relations", JSON.stringify(recorded));
-    const scope = { kind: "parent", project: await projectID(c, ctx.ws), item };
-    const { chat } = await c.req("chat.open", { scope });
+    const subject = { kind: "parent", project: await projectID(c, ctx.ws), item };
+    const { chat } = await c.req("chat.open", { subject });
     await c.req("chat.send", { chat, message_id: "env", text: "env" });
     const key = await until(async () => {
-        const { session } = await c.req("chat.open", { scope });
+        const { session } = await c.req("chat.open", { subject });
         return session?.state === "live" && session.status === "idle" ? session.key : undefined;
     }, "the Epic's chat");
     const epic = await until(() => asPi(c, key).catch(() => undefined), "the chat's channel");
@@ -749,8 +749,8 @@ const tests = {
             workflow: { kind: "epic" },
         });
         assert.equal(recorded.type, "relations", JSON.stringify(recorded));
-        const scope = { kind: "parent", project: await projectID(phone, ctx.ws), item };
-        const epic = async () => (await phone.req("chat.open", { scope })).session;
+        const subject = { kind: "parent", project: await projectID(phone, ctx.ws), item };
+        const epic = async () => (await phone.req("chat.open", { subject })).session;
         // Its chat's first session, then the same chat again.
         for (const start of ["new", "in use"]) {
             const started = await pi({ type: "session_start", work: { kind: "item", item: "#40" } });
@@ -760,7 +760,7 @@ const tests = {
             assert.deepEqual(service.pushes.slice(from).map((p) => p.body.aps.alert), [], start);
         }
 
-        const { chat } = await phone.req("chat.open", { scope });
+        const { chat } = await phone.req("chat.open", { subject });
         await phone.req("chat.send", { chat, message_id: "mine", text: "how is it going" });
         const told = await service.wait(shows((await epic()).key), from);
         assert.equal(told.body.piton.chat, chat);
@@ -771,12 +771,12 @@ const tests = {
         const phone = viewClient(ctx, "phone", "iphone");
         await register(phone, "phone", "aa01");
         const { recorder, epic } = await epicChat(ctx, phone);
-        const scope = { kind: "parent", project: await projectID(phone, ctx.ws), item: { id: "github:o/r#40", reference: "#40", title: "Epic 40" } };
-        const { key } = (await phone.req("chat.open", { scope })).session;
+        const subject = { kind: "parent", project: await projectID(phone, ctx.ws), item: { id: "github:o/r#40", reference: "#40", title: "Epic 40" } };
+        const { key } = (await phone.req("chat.open", { subject })).session;
         await service.wait(shows(key));
         // A chat's session isn't among the list's sessions: its chat's entry has it.
         const unread = async () => {
-            const { session } = await phone.req("chat.open", { scope });
+            const { session } = await phone.req("chat.open", { subject });
             assert.equal(session.key, key);
             return session.unread === true;
         };

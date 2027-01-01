@@ -47,14 +47,14 @@ struct ChatRow: View {
 
     /// The session a parent's card is about; nil for a chat drawn as one line.
     private var cardSession: SessionEntry? {
-        switch (chat.scope, cards) {
+        switch (chat.subject, cards) {
         case (.parent, .normal): chat.session
         case (.parent, .compact), (.app, _), (.project, _): nil
         }
     }
 
     private var reference: String? {
-        switch chat.scope {
+        switch chat.subject {
         case .parent(_, let item): item.reference
         case .app, .project: nil
         }
@@ -62,7 +62,7 @@ struct ChatRow: View {
 
     private var line: some View {
         HStack(spacing: theme.space.s + 2) {
-            ChatSymbol(scope: chat.scope)
+            ChatSymbol(subject: chat.subject)
             if let kind = chat.parentKind { ParentKindChip(kind: kind).keepsLineHeight() }
             Text(chat.name)
                 .font(typography.content(.sessionCardTitle))
@@ -96,12 +96,12 @@ struct ParentKindChip: View {
 /// A chat's symbol in front of its name, small and quiet: the app's sparkles, a project's dotted square. A parent's chat
 /// has none: its kind tag says what it is.
 struct ChatSymbol: View {
-    let scope: ChatScope
+    let subject: ChatSubject
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
     var body: some View {
-        if let name = Self.name(scope) {
+        if let name = Self.name(subject) {
             Image(systemName: name)
                 .font(.system(size: typography.points(.caption), weight: .regular))
                 .foregroundStyle(theme.dim)
@@ -109,8 +109,8 @@ struct ChatSymbol: View {
         }
     }
 
-    static func name(_ scope: ChatScope) -> String? {
-        switch scope {
+    static func name(_ subject: ChatSubject) -> String? {
+        switch subject {
         case .app: "sparkles"
         case .project: "app.background.dotted"
         case .parent: nil

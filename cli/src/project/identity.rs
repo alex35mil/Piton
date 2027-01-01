@@ -31,6 +31,11 @@ pub struct ProjectOnHost {
 #[serde(transparent)]
 pub struct FolderId(pub u64);
 
+/// A scope's number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ScopeId(pub u64);
+
 /// A project as the apps get it: its number, its name, and where its source is now.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ProjectRef {

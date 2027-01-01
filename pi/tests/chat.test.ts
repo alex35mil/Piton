@@ -93,8 +93,8 @@ function rotating(overrides: Partial<Extract<ChatSettings, { kind: "rotating" }>
     }
 }
 
-/** What the extension registers for `scope` with `settings`: its tools, events, and `<piton>` parts. */
-function registered(settings: ChatSettings, scope: ChatAgent = { kind: "app" }) {
+/** What the extension registers for `subject` with `settings`: its tools, events, and `<piton>` parts. */
+function registered(settings: ChatSettings, subject: ChatAgent = { kind: "app" }) {
     const tools: ToolDefinition[] = []
     const events: string[] = []
     const bus = createEventBus()
@@ -103,7 +103,7 @@ function registered(settings: ChatSettings, scope: ChatAgent = { kind: "app" }) 
         on: (event: string) => void events.push(event),
         registerTool: (definition: ToolDefinition) => tools.push(definition),
     } as unknown as ExtensionAPI
-    registerChat(pi, { kind: "session", socket: "/nowhere", token: "t" }, scope, settings)
+    registerChat(pi, { kind: "session", socket: "/nowhere", token: "t" }, subject, settings)
     const parts = gatherContributions({ events: bus }, "/w").map((c) => c.id)
     return { tools: tools.map((t) => t.name).sort(), events, parts }
 }
@@ -274,7 +274,7 @@ describe("chat extension", () => {
                         asked++
                         return {
                             chat: 1,
-                            scope: { kind: "app" },
+                            subject: { kind: "app" },
                             settings: rotating(),
                             previous: { file: "/p.jsonl", ended_at: 5 },
                             child_events: [],
@@ -452,11 +452,11 @@ describe("chat extension", () => {
             assert.ok(window.events.includes("before_agent_start"), "it still carries the last session over")
         })
 
-        it("tells every chat its role, one per scope", () => {
-            const parentScope: ChatAgent = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } }
+        it("tells every chat its role, one per subject", () => {
+            const epic: ChatAgent = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } }
             const parent = registered(
                 { kind: "parent", timestamps: true, memory: { budget: 1, write_mode: "autonomous" } },
-                parentScope,
+                epic,
             )
             for (const parts of [
                 registered(rotating()).parts,
@@ -464,20 +464,20 @@ describe("chat extension", () => {
                 parent.parts,
             ])
                 assert.equal(parts.filter((part) => part === "chat-role").length, 1)
-            const scopes: ChatAgent[] = [
+            const subjects: ChatAgent[] = [
                 { kind: "app" },
                 { kind: "project", source: "/p" },
-                parentScope,
+                epic,
                 { kind: "thread", source: "/p" },
             ]
-            const titles = new Set(scopes.map((scope) => roleContribution(scope, none).title))
+            const titles = new Set(subjects.map((subject) => roleContribution(subject, none).title))
             assert.equal(titles.size, 4)
             // A thread takes the project's agent's role as it is, under its own title.
             assert.equal(
                 roleContribution({ kind: "thread", source: "/p" }, none).content.text,
                 roleContribution({ kind: "project", source: "/p" }, none).content.text,
             )
-            for (const scope of scopes) assert.equal(roleContribution(scope, none).content.kind, "note")
+            for (const subject of subjects) assert.equal(roleContribution(subject, none).content.kind, "note")
         })
 
         it("names a parent's item and kind in its manager's heading", () => {
@@ -517,11 +517,11 @@ describe("chat extension", () => {
             })
 
             // The app's and a parent's chat read none.
-            for (const scope of [
+            for (const subject of [
                 { kind: "app" },
                 { kind: "parent", source: "/p", item: { id: "i", title: "E" } },
             ] as ChatAgent[])
-                assert.equal(roleInstructionsContribution(scope, replaced), undefined)
+                assert.equal(roleInstructionsContribution(subject, replaced), undefined)
             // Files that can't be read keep Piton's role, which says so.
             const broken = roleContribution(project, () => ({ kind: "unreadable", error: "bad file" }))
             assert.ok(broken.content.text.startsWith(defaultRole) && broken.content.text.includes("bad file"))

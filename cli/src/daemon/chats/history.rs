@@ -27,9 +27,32 @@ pub struct EarlierMessages(tokio::sync::Mutex<Option<Earlier>>);
 
 struct Earlier {
     chat: ChatId,
-    /// How many of the chain's files they're of.
-    files: usize,
+    /// The files they're of: a chat can go back to one of them, which isn't an earlier one then.
+    files: Vec<(usize, PathBuf)>,
     messages: Arc<Vec<(ItemId, Said)>>,
+}
+
+impl EarlierMessages {
+    /// Those of `chat`, which session `key` runs: read, unless they're the ones kept.
+    async fn of(&self, key: SessionKey, chat: &Chat) -> Result<Arc<Vec<(ItemId, Said)>>, String> {
+        let files = earlier_files(chat);
+        let mut kept = self.0.lock().await;
+        if let Some(kept) = kept.as_ref()
+            && (kept.chat, &kept.files) == (chat.id, &files)
+        {
+            return Ok(kept.messages.clone());
+        }
+        let read = files.clone();
+        let messages = tokio::task::spawn_blocking(move || Arc::new(earlier_messages(key, &read)))
+            .await
+            .map_err(|e| e.to_string())?;
+        *kept = Some(Earlier {
+            chat: chat.id,
+            files,
+            messages: messages.clone(),
+        });
+        Ok(messages)
+    }
 }
 
 impl Daemon {
@@ -49,8 +72,8 @@ impl Daemon {
 
     /// Before a chat's rotation: the session's next conversation numbers from the next place in the chain.
     pub(in crate::daemon) fn number_next_conversation(&self, chat: &Chat, handle: &session::SessionHandle) {
-        let next = chat.chain.len();
-        let _ = handle.tx.send(SessionCmd::NumberNextFrom { base: chat_base(next) });
+        let base = chat_base(chat.next_place());
+        let _ = handle.tx.send(SessionCmd::NumberNextFrom { base });
     }
 
     /// Tells the chat's running view whether the chain has history before it (its snapshots say there's more) after
@@ -59,7 +82,7 @@ impl Daemon {
         let Some(handle) = chat.session.and_then(|key| self.session(key)) else {
             return;
         };
-        let earlier = has_earlier(chat, chat_base(current_position(chat)));
+        let earlier = has_earlier(chat, chat_base(chat.current_place()));
         let _ = handle.tx.send(SessionCmd::Earlier(earlier));
     }
 
@@ -90,26 +113,10 @@ impl Daemon {
         &self,
         key: SessionKey,
     ) -> Result<Arc<Vec<(ItemId, Said)>>, String> {
-        let Some(chat) = self.chat_of(key) else {
-            return Ok(Arc::default());
-        };
-        let files = current_position(&chat);
-        let mut kept = self.earlier_messages.0.lock().await;
-        if let Some(kept) = kept.as_ref()
-            && (kept.chat, kept.files) == (chat.id, files)
-        {
-            return Ok(kept.messages.clone());
+        match self.chat_of(key) {
+            Some(chat) => self.earlier_messages.of(key, &chat).await,
+            None => Ok(Arc::default()),
         }
-        let id = chat.id;
-        let messages = tokio::task::spawn_blocking(move || Arc::new(earlier_messages(key, &chat, files)))
-            .await
-            .map_err(|e| e.to_string())?;
-        *kept = Some(Earlier {
-            chat: id,
-            files,
-            messages: messages.clone(),
-        });
-        Ok(messages)
     }
 
     /// A page of a chat session's conversation before item `before`: its current view's own items while it has them,
@@ -123,7 +130,7 @@ impl Daemon {
         limit: usize,
     ) -> Option<Result<Value, String>> {
         let chat = self.chat_of(key)?;
-        let current = chat_base(current_position(&chat));
+        let current = chat_base(chat.current_place());
         if before > current {
             // Inside the current view: its own page while it has older items.
             let page = match conversation.history(before, limit).await {
@@ -138,9 +145,9 @@ impl Daemon {
         // In the chain's earlier files: from the file whose range holds `before` (the one before the current file's,
         // when `before` is in the current range), going back.
         let in_range = before.min(current);
-        let position = ((in_range.saturating_sub(1)) / CHAT_SESSION_IDS).saturating_sub(1) as usize;
+        let place = ((in_range.saturating_sub(1)) / CHAT_SESSION_IDS).saturating_sub(1) as usize;
         let before = before.min(current);
-        let page = tokio::task::spawn_blocking(move || earlier_page(key, &chat, position, before, limit)).await;
+        let page = tokio::task::spawn_blocking(move || earlier_page(key, &chat, place, before, limit)).await;
         Some(page.map_err(|e| e.to_string()))
     }
 
@@ -149,10 +156,10 @@ impl Daemon {
     /// serves those.
     pub(crate) async fn chat_image(&self, key: SessionKey, image: session::ImageId) -> Option<Result<Value, String>> {
         let chat = self.chat_of(key)?;
-        let position = earlier_position(&chat, image)?;
-        let link = chat.chain.get(position).cloned();
+        let place = earlier_place(&chat, image)?;
+        let link = chat.chain.iter().find(|link| link.place == place).cloned();
         let found = tokio::task::spawn_blocking(move || {
-            link.and_then(|link| session::file_image(key, &link.file, chat_base(position), image))
+            link.and_then(|link| session::file_image(key, &link.file, chat_base(place), image))
         })
         .await;
         Some(match found {
@@ -165,8 +172,8 @@ impl Daemon {
 
 /// The place in the chain of the earlier file whose range holds `image`; `None` for an id in the current file's range
 /// or after.
-fn earlier_position(chat: &Chat, image: session::ImageId) -> Option<usize> {
-    if image >= chat_base(current_position(chat)) {
+fn earlier_place(chat: &Chat, image: session::ImageId) -> Option<usize> {
+    if image >= chat_base(chat.current_place()) {
         return None;
     }
     usize::try_from((image / CHAT_SESSION_IDS).checked_sub(1)?).ok()
@@ -174,23 +181,13 @@ fn earlier_position(chat: &Chat, image: session::ImageId) -> Option<usize> {
 
 /// How the chat's session `key` numbers its view as it launches (`Daemon::chat_numbering`).
 fn numbering(chat: &Chat, key: SessionKey) -> session::Numbering {
-    let position = match chat.session == Some(key) {
-        true => current_position(chat),
-        false => chat.chain.len(),
-    };
-    let base = chat_base(position);
+    let base = chat_base(match chat.session == Some(key) {
+        true => chat.current_place(),
+        false => chat.next_place(),
+    });
     session::Numbering::Chat {
         base,
         earlier: has_earlier(chat, base),
-    }
-}
-
-/// The place in the chain of the chat's current file: its last link while it's open, else the next one (a session
-/// starting, or after its worker was deleted).
-fn current_position(chat: &Chat) -> usize {
-    match chat.current() {
-        Some(_) => chat.chain.len() - 1,
-        None => chat.chain.len(),
     }
 }
 
@@ -198,8 +195,7 @@ fn current_position(chat: &Chat) -> usize {
 fn has_earlier(chat: &Chat, current: ItemId) -> bool {
     chat.chain
         .iter()
-        .enumerate()
-        .any(|(i, link)| chat_base(i) < current && link.last_message_at.is_some())
+        .any(|link| chat_base(link.place) < current && link.last_message_at.is_some())
 }
 
 /// The running view's page, with `has_more` true when its own items are done but earlier files remain.
@@ -209,43 +205,46 @@ fn with_earlier(mut page: Value, earlier: bool) -> Value {
     page
 }
 
-/// The searched messages of the chain's first `files` files, oldest first, numbered as `file_page` numbers their items.
-fn earlier_messages(key: SessionKey, chat: &Chat, files: usize) -> Vec<(ItemId, Said)> {
-    let earlier = chat.chain.iter().take(files).enumerate();
-    earlier
-        .filter(|(_, link)| link.last_message_at.is_some())
-        .flat_map(|(position, link)| {
-            let messages = session::file_messages(key, &link.file, chat_base(position));
+/// The chain's files before its current one that have messages, each with its place, oldest first.
+fn earlier_files(chat: &Chat) -> Vec<(usize, PathBuf)> {
+    let current = chat.current_place();
+    chat.chain
+        .iter()
+        .filter(|link| link.place < current && link.last_message_at.is_some())
+        .map(|link| (link.place, link.file.clone()))
+        .collect()
+}
+
+/// The searched messages of the chain's earlier `files`, numbered as `file_page` numbers their items.
+fn earlier_messages(key: SessionKey, files: &[(usize, PathBuf)]) -> Vec<(ItemId, Said)> {
+    files
+        .iter()
+        .flat_map(|(place, file)| {
+            let messages = session::file_messages(key, file, chat_base(*place));
             conversation::said(&messages).collect::<Vec<_>>()
         })
         .collect()
 }
 
-/// A page from the chain's earlier files, before `before`, starting in the file at `position` and going back: at most
+/// A page from the chain's earlier files, before `before`, starting in the file at `place` and going back: at most
 /// `limit` entries' items, each file's items shifted into its range, and the `rotation` item before the next file's.
-fn earlier_page(key: SessionKey, chat: &Chat, position: usize, before: ItemId, limit: usize) -> Value {
+fn earlier_page(key: SessionKey, chat: &Chat, place: usize, before: ItemId, limit: usize) -> Value {
     let mut items: Vec<Value> = Vec::new();
-    let mut position = Some(position);
-    while let Some(at) = position
-        && items.len() < limit
-    {
-        let Some(link) = chat.chain.get(at) else { break };
-        let next = chat.chain.get(at + 1);
-        let mut file = file_page(key, link, next, chat_base(at));
+    let earlier = chat.chain.iter().enumerate().rev();
+    for (at, link) in earlier.filter(|(_, link)| link.place <= place) {
+        if items.len() >= limit {
+            break;
+        }
+        let mut file = file_page(key, link, chat.chain.get(at + 1), chat_base(link.place));
         file.retain(|item| item["id"].as_u64().is_some_and(|id| id < before));
         // Newest first: what's left of this file goes before what the page has.
         let room = limit - items.len();
         let take = file.len().min(room);
         let kept: Vec<Value> = file.split_off(file.len() - take);
         items.splice(0..0, kept);
-        position = at.checked_sub(1);
     }
     let first = items.first().and_then(|i| i["id"].as_u64()).unwrap_or(0);
-    let more = chat
-        .chain
-        .iter()
-        .enumerate()
-        .any(|(i, link)| chat_base(i) < first && link.last_message_at.is_some());
+    let more = has_earlier(chat, first);
     json!({
         "type": "conversation_history",
         "session": key,
@@ -281,10 +280,11 @@ fn file_page(key: SessionKey, link: &ChainLink, next: Option<&ChainLink>, base: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::{ChatScope, Rotation};
+    use crate::chat::{ChatSubject, Rotation};
 
     fn link(file: &str, started_at: u64, messaged: bool, reason: Option<Rotation>) -> ChainLink {
         ChainLink {
+            place: 0,
             file: file.into(),
             started_at,
             reason,
@@ -294,10 +294,14 @@ mod tests {
         }
     }
 
-    fn chat(chain: Vec<ChainLink>) -> Chat {
+    /// A chat whose chain is `chain`, in the places from the first one.
+    fn chat(mut chain: Vec<ChainLink>) -> Chat {
+        for (place, link) in chain.iter_mut().enumerate() {
+            link.place = place;
+        }
         Chat {
             id: 1,
-            scope: ChatScope::App,
+            subject: ChatSubject::App,
             created_at: 0,
             session: Some(9),
             chain,
@@ -313,7 +317,7 @@ mod tests {
         let mut first = link("/a", 1, true, None);
         first.ended_at = Some(5);
         let chat = chat(vec![first, link("/b", 5, true, Some(Rotation::Clear))]);
-        assert_eq!(current_position(&chat), 1);
+        assert_eq!(chat.current_place(), 1);
         assert!(has_earlier(&chat, chat_base(1)));
         assert!(!has_earlier(&chat, chat_base(0)));
         assert!(
@@ -323,7 +327,7 @@ mod tests {
         // A chat whose current file closed (its worker deleted): the next session takes the next place.
         let mut closed = chat.clone();
         closed.chain[1].ended_at = Some(9);
-        assert_eq!(current_position(&closed), 2);
+        assert_eq!(closed.current_place(), 2);
     }
 
     #[test]
@@ -368,14 +372,14 @@ mod tests {
         let mut first = link("/a", 1, true, None);
         first.ended_at = Some(5);
         let chat = chat(vec![first, link("/b", 5, true, Some(Rotation::Clear))]);
-        assert_eq!(earlier_position(&chat, chat_base(0) + CHAT_SESSION_IDS / 2), Some(0));
-        assert_eq!(earlier_position(&chat, chat_base(1) - 1), Some(0));
+        assert_eq!(earlier_place(&chat, chat_base(0) + CHAT_SESSION_IDS / 2), Some(0));
+        assert_eq!(earlier_place(&chat, chat_base(1) - 1), Some(0));
         assert_eq!(
-            earlier_position(&chat, chat_base(1)),
+            earlier_place(&chat, chat_base(1)),
             None,
             "the current file's: the live view's"
         );
-        assert_eq!(earlier_position(&chat, 1), None, "below every range");
+        assert_eq!(earlier_place(&chat, 1), None, "below every range");
     }
 
     /// What Find says of an earlier file is an item its history page has, however far back: a file longer than a page is
@@ -406,7 +410,7 @@ mod tests {
             link.ended_at = Some(8);
         }
         let chat = chat(chain);
-        let messages = earlier_messages(9, &chat, current_position(&chat));
+        let messages = earlier_messages(9, &earlier_files(&chat));
         let texts: Vec<&str> = messages.iter().map(|(_, said)| said.text.as_str()).collect();
         assert_eq!(texts.len(), 502);
         assert_eq!(
@@ -416,8 +420,8 @@ mod tests {
         // Back through the pages, from the current file's start, to the first message.
         let (mut before, mut pages, mut items) = (chat_base(3), 0, Vec::new());
         loop {
-            let position = ((before - 1) / CHAT_SESSION_IDS - 1) as usize;
-            let page = earlier_page(9, &chat, position, before, 200);
+            let place = ((before - 1) / CHAT_SESSION_IDS - 1) as usize;
+            let page = earlier_page(9, &chat, place, before, 200);
             let page_items = page["items"].as_array().unwrap().clone();
             before = page_items[0]["id"].as_u64().unwrap();
             items.splice(0..0, page_items);
@@ -431,6 +435,78 @@ mod tests {
             let shown = items.iter().find(|i| i["id"] == json!(item)).unwrap();
             assert_eq!(shown["content"], json!(said.text));
         }
+    }
+
+    /// A chat that went back to its first file has a place without a file: its pages and images are the other file's, and
+    /// the divider names what came after it.
+    #[test]
+    fn pages_go_by_places_and_not_by_counting() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("b");
+        let entry = json!({"type": "message", "id": "1", "message": {"role": "user", "timestamp": 1, "content": "b"}});
+        std::fs::write(&file, entry.to_string() + "\n").unwrap();
+        let mut chat = chat(vec![link("/a", 1, true, None)]);
+        for (name, at) in [(file.as_path(), 10), (std::path::Path::new("/a"), 20)] {
+            chat.file_changed(name, at);
+            chat.message_at(at + 1);
+        }
+        let current = chat.current_place();
+        assert_eq!(current, 2);
+        let said = earlier_messages(9, &earlier_files(&chat));
+        assert_eq!(
+            said.iter().map(|(_, said)| said.text.as_str()).collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert!(said[0].0 >= chat_base(1) && said[0].0 < chat_base(2));
+        let page = earlier_page(9, &chat, 1, chat_base(2), 50);
+        let items = page["items"].as_array().unwrap();
+        assert_eq!((items[0]["content"].as_str(), items.len()), (Some("b"), 2));
+        assert_eq!(
+            (items[1]["id"].as_u64(), items[1]["started_at"].as_u64()),
+            (Some(chat_base(2) - 1), Some(20))
+        );
+        assert_eq!(page["has_more"], json!(false), "the first place is empty");
+        assert_eq!(earlier_place(&chat, chat_base(1)), Some(1));
+        assert_eq!(earlier_place(&chat, chat_base(2)), None);
+    }
+
+    /// Find looked in the earlier files. Then the chat goes back to one through a new conversation that got no message, and so
+    /// takes that one's place: the file isn't an earlier one any more, and its messages are only the current view's.
+    #[tokio::test]
+    async fn find_doesnt_keep_what_isnt_earlier_any_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let message = json!({"role": "user", "timestamp": 1, "content": name});
+            let path = dir.path().join(name);
+            std::fs::write(
+                &path,
+                json!({"type": "message", "id": "1", "message": message}).to_string() + "\n",
+            )
+            .unwrap();
+            path
+        };
+        let (first, second, empty) = (file("first"), file("second"), dir.path().join("empty"));
+        let kept = EarlierMessages::default();
+        let finds = async |chat: &Chat| -> Vec<(ItemId, String)> {
+            let messages = kept.of(9, chat).await.unwrap();
+            messages.iter().map(|(item, said)| (*item, said.text.clone())).collect()
+        };
+        let texts = |found: &[(ItemId, String)]| found.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
+        let mut chat = chat(vec![link(&first.to_string_lossy(), 1, true, None)]);
+        chat.file_changed(&second, 10);
+        chat.message_at(11);
+        chat.file_changed(&empty, 20);
+        let place = chat.current_place();
+        let found = finds(&chat).await;
+        assert_eq!(texts(&found), ["first", "second"]);
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(finds(&chat).await, found, "kept, not read again");
+        file("first");
+        chat.file_changed(&second, 30);
+        assert_eq!(chat.current_place(), place, "the same place as before");
+        let found = finds(&chat).await;
+        assert_eq!(texts(&found), ["first"], "the second is the current one's");
+        assert!(found[0].0 < chat_base(1));
     }
 
     #[test]

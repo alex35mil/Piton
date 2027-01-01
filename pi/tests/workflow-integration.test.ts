@@ -1556,9 +1556,9 @@ describe("workflow integration configuration", () => {
     it("names the parent a session's gates belong to only in that parent's chat", () => {
         const parentOf = (owner: FactOwner) => gateFactsOf({ gates: DEFAULT_GATES, owner }).parent
         const item = { id: "github:alex/example#7", title: "Rollout" }
-        assert.equal(parentOf({ kind: "chat", chat: 1, scope: { kind: "parent", source: "/r", item } }), item.id)
-        assert.equal(parentOf({ kind: "chat", chat: 1, scope: { kind: "project", source: "/r" } }), undefined)
-        assert.equal(parentOf({ kind: "chat", chat: 1, scope: { kind: "app" } }), undefined)
+        assert.equal(parentOf({ kind: "chat", chat: 1, subject: { kind: "parent", source: "/r", item } }), item.id)
+        assert.equal(parentOf({ kind: "chat", chat: 1, subject: { kind: "project", source: "/r" } }), undefined)
+        assert.equal(parentOf({ kind: "chat", chat: 1, subject: { kind: "app" } }), undefined)
         assert.equal(parentOf({ kind: "thread", chat: 1, source: "/r" }), undefined)
         assert.equal(parentOf({ kind: "standalone" }), undefined)
     })

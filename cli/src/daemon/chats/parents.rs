@@ -7,8 +7,8 @@ use std::{path::Path, sync::Arc};
 
 use super::super::{Daemon, RouteError, pi_files::Deleting};
 use crate::{
-    chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
-    project::place::CheckoutPlace,
+    chat::{ChainLink, Chat, ChatSubject, Place, models::ChatModels},
+    project::{identity::ProjectId, place::CheckoutPlace},
     relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId, WorkflowEntityKind, WorkflowEntityStart},
     session::{
         self, Lifecycle, Owner, Placement, Record, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock,
@@ -36,13 +36,13 @@ pub struct ParentItem {
 /// The kind of the parent `chat` is for: its record's among `recorded` (its project's parents) when the relations have
 /// it, else the one kept with the chat. None for the Assistant's and a project's chat, and when nothing has said.
 pub(super) fn parent_kind(chat: &Chat, recorded: &[ParentRecord]) -> Option<ParentKind> {
-    match &chat.scope {
-        ChatScope::Parent { item, .. } => recorded
+    match &chat.subject {
+        ChatSubject::Parent { item, .. } => recorded
             .iter()
             .find(|parent| parent.item == item.id)
             .map(|parent| parent.kind)
             .or(chat.parent_kind),
-        ChatScope::App | ChatScope::Project { .. } => None,
+        ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
     }
 }
 
@@ -174,14 +174,16 @@ impl Daemon {
         }
     }
 
-    /// Starts an Epic's or a parent Task's item in its chat: opens the chat (the scope is checked as `chat.open` checks
+    /// Starts an Epic's or a parent Task's item in its chat: opens the chat (its subject is checked as `chat.open` checks
     /// it), keeping its kind, and sends `text` as its message, which creates its session the first time, with `first`'s
-    /// models when given (an agent's start). `by` is who starts it. Refused when `source` isn't what `asked` was found as,
-    /// before a wait. The chat's id.
+    /// models when given (an agent's start). The chat is `project`'s, which is the starter's own: once it was moved with a link
+    /// left behind, its chats are still its. `by` is who starts it. Refused when `source` isn't what `asked` was found as, before
+    /// a wait. The chat's id.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::daemon) async fn start_in_parent_chat(
         self: &Arc<Self>,
         source: &Path,
+        project: Option<ProjectId>,
         asked: &CheckoutPlace,
         parent: ParentItem,
         text: session::message_text::MessageText,
@@ -191,8 +193,10 @@ impl Daemon {
     ) -> Result<crate::chat::ChatId, RouteError> {
         self.project_source(source)?.still(asked.source_repository()?)?;
         let ParentItem { item, kind } = parent;
-        let scope = ChatScope::Parent {
-            project: source.to_path_buf(),
+        let subject = ChatSubject::Parent {
+            project: project.ok_or_else(|| RouteError::Project {
+                message: format!("{} isn't a project's", source.display()),
+            })?,
             item,
         };
         let chat_error = |e: super::ChatRequestError| match e {
@@ -202,7 +206,7 @@ impl Daemon {
         // An Epic the tracker names may not be recorded yet: its kind lists it until then.
         let opened = {
             let daemon = self.clone();
-            tokio::task::spawn_blocking(move || daemon.save_chat(&scope, Some(kind)).map(|chat| chat.id))
+            tokio::task::spawn_blocking(move || daemon.save_chat(&subject, Some(kind)).map(|chat| chat.id))
                 .await
                 .map_err(|e| RouteError::State { message: e.to_string() })?
         }
@@ -225,14 +229,13 @@ impl Daemon {
         Ok(opened)
     }
 
-    /// Session `key` recorded `item` as a parent of `kind` in `source`, when it moves ([`ParentRecorded::moves`]): it
+    /// Session `key` recorded `item` as a parent of `kind` in its project, when it moves ([`ParentRecorded::moves`]): it
     /// becomes the parent's chat's, with the models it runs with and its gates (as a parent takes them, `Gates::for_parent`)
     /// as the chat's own, its pi file the chain's first link, and its worker the parent's. pi restarts on that file once the session is idle, so the chat extension
     /// loads. A parent whose chat has been used already (a session, or a conversation) is left as it is; a chat only
     /// listed so far (`ensure_listed_chats`) takes the session.
     pub(in crate::daemon) fn move_into_parent_chat(
         self: &Arc<Self>,
-        source: &Path,
         item: &TrackerItem,
         kind: ParentKind,
         recorded: ParentRecorded,
@@ -245,39 +248,34 @@ impl Daemon {
         else {
             return;
         };
-        let scope = ChatScope::Parent {
-            project: source.to_path_buf(),
-            item: item.clone(),
-        };
-        let used = {
-            let state = lock(&self.state);
-            match state.chat_known(&scope) {
-                Ok(false) => Ok(false),
-                Ok(true) => state.chat_for(&scope, session::now_ms()).map(|chat| chat.used()),
-                Err(e) => Err(e),
-            }
-        };
-        match used {
-            Ok(true) => return,
-            Ok(false) => {}
+        let project = match self.record_project(&record) {
+            Ok(Some(project)) => project,
+            Ok(None) => return,
             Err(e) => {
-                crate::log!("chat for {}: can't read it: {e}", item.id);
+                crate::log!("session {key}: can't read its project: {e}");
                 return;
             }
-        }
-        let now = session::now_ms();
-        let mut chat = match lock(&self.state).chat_for(&scope, now) {
+        };
+        let subject = ChatSubject::Parent {
+            project,
+            item: item.clone(),
+        };
+        let mut chat = match lock(&self.state).chat_for(&subject, session::now_ms()) {
             Ok(chat) => chat,
             Err(e) => {
                 crate::log!("session {key}: can't make its parent's chat: {e}");
                 return;
             }
         };
+        if chat.used() {
+            return;
+        }
         chat.session = Some(key);
         chat.chain = record
             .placement
             .file()
             .map(|file| ChainLink {
+                place: 0,
                 file: file.clone(),
                 started_at: record.created_at,
                 reason: None,
@@ -354,8 +352,12 @@ impl Daemon {
         Ok(())
     }
 
-    /// `source`'s parent chats in History, as its History lists them.
-    pub(in crate::daemon) fn retired_chats(&self, source: &Path) -> Vec<super::super::projects::ProjectHistoryEntry> {
+    /// The parent chats in History of `project`, whose source is at `source`, as its History lists them.
+    pub(in crate::daemon) fn retired_chats(
+        &self,
+        project: ProjectId,
+        source: &Path,
+    ) -> Vec<super::super::projects::ProjectHistoryEntry> {
         let chats = match lock(&self.state).chats() {
             Ok(chats) => chats,
             Err(e) => {
@@ -367,18 +369,18 @@ impl Daemon {
         let mut flags = self.shown_flags();
         chats
             .into_iter()
-            .filter_map(|chat| match (&chat.scope, chat.place) {
-                (ChatScope::Parent { project: s, .. }, Place::InHistory { since }) if s == source => {
+            .filter_map(|chat| match (&chat.subject, chat.place) {
+                (ChatSubject::Parent { project: its, .. }, Place::InHistory { since }) if its.id == project => {
                     Some(super::super::projects::ProjectHistoryEntry::Chat {
                         chat: chat.id,
-                        name: super::chat_name(&chat.scope),
+                        name: super::chat_name(&chat.subject),
                         parent: parent_kind(&chat, &parents),
                         updated_at: since,
                         flag: chat.session.and_then(|key| flags.remove(&key)),
                     })
                 }
-                (ChatScope::Parent { .. }, Place::InHistory { .. } | Place::Listed)
-                | (ChatScope::App | ChatScope::Project { .. }, _) => None,
+                (ChatSubject::Parent { .. }, Place::InHistory { .. } | Place::Listed)
+                | (ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. }, _) => None,
             })
             .collect()
     }
@@ -590,9 +592,9 @@ mod tests {
             title: "Epic 10".into(),
             url: None,
         };
-        let chat = |scope, parent_kind| Chat {
+        let chat = |subject, parent_kind| Chat {
             id: 1,
-            scope,
+            subject,
             created_at: 0,
             session: None,
             chain: Vec::new(),
@@ -601,8 +603,8 @@ mod tests {
             gates: None,
             models: Default::default(),
         };
-        let scope = ChatScope::Parent {
-            project: "/p".into(),
+        let subject = ChatSubject::Parent {
+            project: crate::chat::tests::project(1, "/p"),
             item: item.clone(),
         };
         let recorded = ParentRecord {
@@ -613,13 +615,13 @@ mod tests {
             children: Vec::new(),
             status: None,
         };
-        let started = chat(scope.clone(), Some(ParentKind::Epic));
+        let started = chat(subject.clone(), Some(ParentKind::Epic));
         assert_eq!(parent_kind(&started, &[]), Some(ParentKind::Epic));
         assert_eq!(
             parent_kind(&started, std::slice::from_ref(&recorded)),
             Some(ParentKind::Task)
         );
-        assert_eq!(parent_kind(&chat(scope, None), &[]), None, "nothing has said");
-        assert_eq!(parent_kind(&chat(ChatScope::App, None), &[recorded]), None);
+        assert_eq!(parent_kind(&chat(subject, None), &[]), None, "nothing has said");
+        assert_eq!(parent_kind(&chat(ChatSubject::App, None), &[recorded]), None);
     }
 }

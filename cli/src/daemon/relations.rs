@@ -39,7 +39,7 @@ impl super::Daemon {
             WorkflowEntityStart::New => lock(&self.state).owe_status(source, &facts.directory)?,
             WorkflowEntityStart::Restored | WorkflowEntityStart::Resumed => {}
         }
-        self.became_parent(source, facts, before, ParentRecorded::Started(start), session);
+        self.became_parent(facts, before, ParentRecorded::Started(start), session);
         Ok(view)
     }
 
@@ -52,7 +52,7 @@ impl super::Daemon {
     ) -> Result<WorkflowEntityView> {
         let before = self.entity_kind(source, &facts.owner);
         let view = lock(&self.state).change_workflow_entity(source, facts)?;
-        self.became_parent(source, facts, before, ParentRecorded::Changed, session);
+        self.became_parent(facts, before, ParentRecorded::Changed, session);
         Ok(view)
     }
 
@@ -72,7 +72,6 @@ impl super::Daemon {
     /// kind then; a converted Linear Task's Project had none): the session moves into the parent's chat.
     fn became_parent(
         self: &std::sync::Arc<Self>,
-        source: &Path,
         facts: &WorkflowEntityFacts,
         before: Option<WorkflowEntityKind>,
         recorded: ParentRecorded,
@@ -90,7 +89,7 @@ impl super::Daemon {
                 WorkflowEntityKind::Task | WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask,
             ) => return,
         };
-        self.move_into_parent_chat(source, item, kind, recorded, session);
+        self.move_into_parent_chat(item, kind, recorded, session);
     }
 
     /// A started entity's workflow state, over the revision the tool read.

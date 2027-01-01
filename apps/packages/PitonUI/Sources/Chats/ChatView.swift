@@ -79,7 +79,7 @@ private struct ChatStart: View {
 
     var body: some View {
         VStack(spacing: theme.space.m) {
-            PitonEmptyState(title, symbol: .system(ChatSymbol.name(chat.scope) ?? "bubble.left"), hint: hint)
+            PitonEmptyState(title, symbol: .system(ChatSymbol.name(chat.subject) ?? "bubble.left"), hint: hint)
             if workflows == .notSetUp {
                 Button("Set Up Piton") { send("/project-setup") }
                     .buttonStyle(PitonButton(.filled))
@@ -116,7 +116,7 @@ private struct ChatStart: View {
     /// The chat's models, its own or the followed default: every session it starts runs with them.
     private var models: ModelSetting {
         ModelSetting(
-            source: .chat(chat.chat), project: chat.scope.project?.id, choice: chat.models.choice,
+            source: .chat(chat.chat), project: chat.subject.project?.id, choice: chat.models.choice,
             chat: (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
         ) { pick in
             request { try await store.chooseChatModels(chat.chat, .own(pick.choice), over: pick.over) }
@@ -138,7 +138,7 @@ private struct ChatStart: View {
     /// What the chat is for, and that nothing runs until the first message.
     private var hint: String {
         let starts = "The agent starts with your first message."
-        switch chat.scope {
+        switch chat.subject {
         case .app: return "Ask about Piton: how it works, and changing its settings. \(starts)"
         case .project:
             return "Talk about the project: what to build next, whether an idea is worth it, filing issues. \(starts)"
@@ -151,7 +151,7 @@ private struct ChatStart: View {
     /// A project's workflows, for Set up Piton: the daemon decides them when the project opens (asking its trust
     /// question first, which the first message would ask anyway).
     private func readWorkflows() async {
-        guard case .project(let project) = chat.scope else { return }
+        guard case .project(let project) = chat.subject else { return }
         switch try? await store.openProject(project.path) {
         case .ready(let project)?: workflows = project.workflows
         case .trustNeeded?, nil: workflows = nil
@@ -191,7 +191,7 @@ private struct ChatStart: View {
 
     private func askTrust(_ needed: TrustNeeded, then text: MessageText) {
         // The Assistant has no project to answer for.
-        guard let project = chat.scope.project?.path else {
+        guard let project = chat.subject.project?.path else {
             error = needed.refusal
             return
         }

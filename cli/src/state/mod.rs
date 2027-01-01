@@ -31,7 +31,7 @@
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust`, `folder_trust`, `fnox_trust`,
 //! `local_file_sightings`, and `local_file_claims` (`crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`, `state_changes`, `session_tracker_items`,
-//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `remote_items` (`crate::work`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `remote_items` (`crate::work`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `project_apps` and
 //! `project_app_host_answers` (`crate::project_apps`), and `merge_queues` (`crate::merge_queue`).
@@ -128,6 +128,9 @@ pub enum StateError {
     Missing { path: PathBuf },
     #[error("{path}: {reason}")]
     Encoding { path: PathBuf, reason: String },
+    /// A pi file is in one chat's chain at most.
+    #[error("{} is another chat's conversation already", file.display())]
+    AnotherChats { file: PathBuf },
 }
 
 fn sqlite(path: &std::path::Path, source: rusqlite::Error) -> StateError {

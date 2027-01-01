@@ -16,11 +16,11 @@ use super::{Caller, Daemon, RouteError};
 use crate::{
     project::{
         Relation, WorkerInfo, WorkerRefusal,
-        identity::{FolderId, ProjectId, ProjectOnHost},
+        identity::{FolderId, ProjectId, ProjectOnHost, ProjectRef},
         place::{CheckoutPlace, PlaceRefusal, look},
         repository::Repository,
     },
-    session::{CheckoutOf, DraftProject, NewCheckout, Placement, Record, SessionKey, WorkerPlacement, lock},
+    session::{CheckoutOf, DraftProject, NewCheckout, Owner, Placement, Record, SessionKey, WorkerPlacement, lock},
     state::{FoundSource, StateError},
 };
 
@@ -122,20 +122,9 @@ impl Daemon {
         }
     }
 
-    /// The kept `source`, for what's kept only by its path and can't say whose it is once two projects' repositories were
-    /// there: a chat.
-    pub(super) fn unshared_source(&self, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
-        let place = self.project_source(source)?;
-        if place.source() == source {
-            self.project_of(&place)?;
-        }
-        match lock(&self.state)
-            .path_shared(source)
-            .map_err(|e| unreadable(source, &e))?
-        {
-            true => Err(PlaceRefusal::Shared { path: source.into() }),
-            false => Ok(place),
-        }
+    /// The source of the `project` a chat is about, as its sessions' is found.
+    pub(super) fn chat_source(&self, project: &ProjectRef) -> Result<CheckoutPlace, PlaceRefusal> {
+        self.source_of(&project.path, Some(project.id))
     }
 
     /// The checkout at `path` now, which `caller` names: a source or a worker. The apps' are held to the roots.
@@ -338,6 +327,37 @@ impl Daemon {
             .map_err(|e| unreadable(&record.project, &e))
     }
 
+    /// The project the agent of `record`'s session works for: its chat's, when it runs one, else the one the session was made in.
+    /// They're one, but for a chat of a project that was moved with a link left behind: its new sessions are made in the new
+    /// place, which has a number of its own. So whoever starts, finds, or writes to something for an agent asks here. None for
+    /// the Assistant's.
+    pub(super) fn agents_project(&self, record: &Record) -> Result<Option<ProjectRef>, PlaceRefusal> {
+        let failed = |e: StateError| unreadable(&record.project, &e);
+        let state = lock(&self.state);
+        match record.owner {
+            Owner::Chat { chat } => {
+                let chat = state.chat(chat).map_err(failed)?;
+                Ok(chat.and_then(|chat| chat.subject.project().cloned()))
+            }
+            Owner::Standalone => match state.session_project(record.key).map_err(failed)? {
+                Some(id) => Ok(state.project(id).map_err(failed)?.map(|its| ProjectRef {
+                    path: record.project.clone(),
+                    ..its
+                })),
+                None => Ok(None),
+            },
+        }
+    }
+
+    /// The projects whose agents that agent reaches: the one it works for, and, where that's another, the one its session was
+    /// made in, which is the same repository.
+    pub(super) fn reached_projects(&self, record: &Record) -> Result<Vec<ProjectId>, PlaceRefusal> {
+        let works_for = self.agents_project(record)?.map(|project| project.id);
+        let mut projects: Vec<ProjectId> = works_for.into_iter().chain(self.record_project(record)?).collect();
+        projects.dedup();
+        Ok(projects)
+    }
+
     /// Which of the sessions kept with the path `source` are `project`'s: all, unless two projects' repositories have been
     /// there. What can't be read is nobody's.
     pub(super) fn sessions_of(&self, source: &Path, project: Option<ProjectId>) -> Vec<Record> {
@@ -355,7 +375,8 @@ impl Daemon {
             .collect()
     }
 
-    /// Whether what's kept only with the path `source` may be another project's than the one that's asking.
+    /// Whether what's kept only with the path `source`, as workflow entities are, may be another project's than the one that's
+    /// asking.
     pub(super) fn ambiguous(&self, source: &Path) -> bool {
         lock(&self.state).path_shared(source).unwrap_or(true)
     }

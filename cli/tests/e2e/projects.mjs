@@ -238,7 +238,7 @@ await runCases({
         c = viewClient(socket(ctx));
         await check();
         assert.deepEqual(await projectNow(c, gone), late);
-        await c.req("chat.open", { scope: { kind: "project", project: late.id } });
+        await c.req("chat.open", { subject: { kind: "project", project: late.id } });
         assert.equal((await liveSession(c, gone)).state, "live");
         await c.req("draft.save", { draft: "nobodys", target: nobodys.target, text: "", at: 9 });
         assert.equal(await draftOf(c, "nobodys"), undefined, "it can be deleted");
@@ -414,7 +414,7 @@ await runCases({
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
             workflow: { kind: "epic" },
         });
-        await until(async () => (await c.req("sessions.list")).chats.some((chat) => chat.scope.kind === "parent" && chat.session), "it isn't in its chat");
+        await until(async () => (await c.req("sessions.list")).chats.some((chat) => chat.subject.kind === "parent" && chat.session), "it isn't in its chat");
         assert.equal((await list())[0].item_id, undefined);
         assert.deepEqual(rows(ctx, "SELECT coalesce(item, 'none'), coalesce(base, 'none') FROM project_folders WHERE kind = 'clone'"), ["none|none"]);
         const check = await c.req("worker.delete_check", { path: worker.path });
@@ -428,12 +428,12 @@ await runCases({
 
     async "the Assistant's session has no project, and starting it makes none"(ctx) {
         const c = viewClient(socket(ctx));
-        const { chat } = await c.req("chat.open", { scope: { kind: "app" } });
+        const { chat } = await c.req("chat.open", { subject: { kind: "app" } });
         // Its pi runs in the sandbox, which can't start inside another one: its session is there either way.
         await c.reqRaw("chat.send", { chat, message_id: "a", text: "hi" });
         await until(async () => rows(ctx, "SELECT id FROM sessions").length === 1, "it has no session");
         const listed = (await c.req("sessions.list")).chats.find((one) => one.chat === chat);
-        assert.deepEqual(listed.scope, { kind: "app" });
+        assert.deepEqual(listed.subject, { kind: "app" });
         assert.equal(listed.session?.project, undefined);
         assert.deepEqual(rows(ctx, "SELECT count(*) FROM projects"), ["0"]);
         assert.deepEqual(rows(ctx, "SELECT f.kind FROM sessions s JOIN project_folders f ON f.id = s.folder"), ["assistant"]);
@@ -559,7 +559,7 @@ await runCases({
         for (const [type, params] of [
             ["project.workers", { project: old }],
             ["project.sessions", { project: old }],
-            ["chat.open", { scope: { kind: "project", project: old } }],
+            ["chat.open", { subject: { kind: "project", project: old } }],
             ["session.resume", { project: old, file: join(ctx.dir, "any.jsonl") }],
         ]) {
             const refused = await c.reqRaw(type, params);

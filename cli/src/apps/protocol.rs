@@ -485,10 +485,12 @@ pub enum ViewRequest {
     /// Cancels the refresh that waits. What was cleared stays cleared.
     #[serde(rename = "credentials.cancel")]
     CredentialsCancel,
-    /// Opens the chat of `scope` (`{kind: "app"}`, `{kind: "project", project}`, `{kind: "parent", project, item}`): its
+    /// Opens the chat about `subject` (`{kind: "app"}`, `{kind: "project", project}`, `{kind: "parent", project, item}`): its
     /// state, with its session's entry once it has one. No pi starts. See "Chats" in docs/design.md.
     #[serde(rename = "chat.open")]
-    ChatOpen { scope: crate::chat::ChatScope<ProjectId> },
+    ChatOpen {
+        subject: crate::chat::ChatSubject<ProjectId>,
+    },
     /// Sends a message to a chat: its session starts on the first one, resumes when stopped, and rotates first after the
     /// idle gap. `message_id` as in `session.send`; `draft` is the chat's prompt box (its images go with the message).
     #[serde(rename = "chat.send")]

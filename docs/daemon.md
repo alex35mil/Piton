@@ -1449,8 +1449,21 @@ checkout; a parent's, in the parent's worker (made from its item when there's no
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
 conversation. The apps have the Assistant beside New Session, over the sidebar, which lists every favorite project with its chat (even with nothing
 running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
-for New Session that Piton has never worked in opens its chat first, unless another project's repository was in its folder
-before: then it opens an empty prompt.
+for New Session that Piton has never worked in opens its chat first.
+
+**A chat belongs to its project,** with its conversation, its memory, and its searchable history, and not to the folder:
+
+- **Recommended:** keep each project in a folder of its own.
+- **When you put another project's repository into the folder,** that project has chats of its own, also for an Epic of the
+  same name. The first project's stay listed under it, and you can read them, but they don't start or resume, and say why. Put the
+  first repository back, and its chats go on where they were.
+- **What Piton doesn't separate:** two repositories it can't compare, such as a shallow clone or one without commits. It takes
+  them for one project ("When you move or replace a project", under "Repository trust"), so the chat goes on with its memory and
+  history. Give such a repository a folder of its own. Clearing the chat's context isn't enough: its memory stays, and so
+  does what its agent can search.
+- **A chat that's running when you replace the folder's repository** keeps running, as every session does. Stop it first.
+  Until its own repository is back, all gates its project's settings decide ask you, and its agent can't save to its memory
+  or search its history.
 
 `[chats]` sets how each kind runs, per key, nearest file first; the Assistant reads the global `config.toml`, the
 others their project's chain. Settings › Chats edits the global files. The values below are the defaults:
@@ -2576,7 +2589,7 @@ start with its restrictions only.
   Piton also refuses to fetch from it until you confirm the address: the message names the file to remove.
 - **Another repository in its folder:** Piton asks you about it. It's a project of its own when Piton can compare the two
   histories and they have nothing in common. When it can't, as with a shallow clone or a repository without commits, it
-  stays the same project, with its sessions. So give a different project a folder of its own. To get the first project's
+  stays the same project, with its sessions and chats. So give a different project a folder of its own. To get the first project's
   sessions back, put its repository back.
 
 **Prompts you haven't sent** belong to the project you wrote them for, like its sessions, with their images:

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::{Caller, Daemon, DraftTargetRequest, RouteError};
 use crate::{
-    chat::{ChatId, ChatScope},
+    chat::{ChatId, ChatSubject},
     launch::{self, LaunchError, SessionRuntime, package::PackageLoad},
     pi::commands::{self, CommandList, ListError},
     project::place::CheckoutPlace,
@@ -71,12 +71,12 @@ impl Daemon {
         if let Some(key) = chat.session.filter(|key| self.live_handle(*key).is_some()) {
             return self.session_commands(key).await;
         }
-        let (workspace, runtime) = self.chat_lookup_workspace(&chat.scope).await?;
+        let (workspace, runtime) = self.chat_lookup_workspace(&chat.subject).await?;
         let list = self
-            .list_commands(&workspace, runtime, |package| match &chat.scope {
+            .list_commands(&workspace, runtime, |package| match &chat.subject {
                 // As its sessions load it (`package_for`).
-                ChatScope::App => package.without_workflows(),
-                ChatScope::Project { .. } | ChatScope::Parent { .. } => package,
+                ChatSubject::App => package.without_workflows(),
+                ChatSubject::Project { .. } | ChatSubject::Parent { .. } | ChatSubject::Scope { .. } => package,
             })
             .await?;
         Ok(list)

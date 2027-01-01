@@ -40,7 +40,7 @@ pub struct Facts {
     pub owner: FactOwner,
 }
 
-/// Whose session it is, as `facts` names it: a chat's carries the chat and its scope; a thread carries its project's
+/// Whose session it is, as `facts` names it: a chat's carries the chat and its subject; a thread carries its project's
 /// chat, whose memory it shares.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -55,15 +55,14 @@ pub enum FactOwner {
     },
     Chat {
         chat: crate::chat::ChatId,
-        scope: FactScope,
+        subject: FactSubject,
     },
 }
 
-/// A chat's scope as `facts` names it: the stored scope, with a parent's kind, which the stored scope leaves out (its
-/// key must not change with what the relations learn).
+/// A chat's subject as `facts` names it: with a parent's kind, which the chat itself leaves to the relations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum FactScope {
+pub enum FactSubject {
     App,
     Project {
         source: PathBuf,
@@ -77,13 +76,19 @@ pub enum FactScope {
     },
 }
 
-impl FactScope {
-    /// `scope`, with a parent's kind when it's a parent's.
-    pub fn of(scope: crate::chat::ChatScope, parent: Option<crate::relations::ParentKind>) -> Self {
-        match scope {
-            crate::chat::ChatScope::App => FactScope::App,
-            crate::chat::ChatScope::Project { project: source } => FactScope::Project { source },
-            crate::chat::ChatScope::Parent { project: source, item } => FactScope::Parent { source, item, parent },
+impl FactSubject {
+    /// `subject`, with a parent's kind when it's a parent's. None for a scope's: no session runs its chat yet.
+    pub fn of(subject: crate::chat::ChatSubject, parent: Option<crate::relations::ParentKind>) -> Option<Self> {
+        use crate::chat::ChatSubject;
+        match subject {
+            ChatSubject::App => Some(FactSubject::App),
+            ChatSubject::Project { project } => Some(FactSubject::Project { source: project.path }),
+            ChatSubject::Parent { project, item } => Some(FactSubject::Parent {
+                source: project.path,
+                item,
+                parent,
+            }),
+            ChatSubject::Scope { .. } => None,
         }
     }
 }
@@ -282,7 +287,7 @@ mod tests {
             },
             owner: FactOwner::Chat {
                 chat: 4,
-                scope: FactScope::Project { source: "/r".into() },
+                subject: FactSubject::Project { source: "/r".into() },
             },
         }
     }
@@ -304,7 +309,7 @@ mod tests {
         assert_eq!(json["protected"]["source"], "/r");
         assert_eq!(
             json["owner"],
-            serde_json::json!({"kind": "chat", "chat": 4, "scope": {"kind": "project", "source": "/r"}})
+            serde_json::json!({"kind": "chat", "chat": 4, "subject": {"kind": "project", "source": "/r"}})
         );
         let back: FactsAnswer = serde_json::from_value(json).unwrap();
         assert_eq!(back, FactsAnswer::Facts(Box::new(facts(Path::new("/g")))));
@@ -327,18 +332,19 @@ mod tests {
             title: "Endless chats".into(),
             url: None,
         };
-        let scope = FactScope::of(
-            crate::chat::ChatScope::Parent {
-                project: "/r".into(),
+        let subject = FactSubject::of(
+            crate::chat::ChatSubject::Parent {
+                project: crate::chat::tests::project(1, "/r"),
                 item,
             },
             Some(crate::relations::ParentKind::Epic),
-        );
-        let json = serde_json::to_value(&scope).unwrap();
+        )
+        .unwrap();
+        let json = serde_json::to_value(&subject).unwrap();
         assert_eq!(json["kind"], "parent");
         assert_eq!(json["parent"], "epic");
         assert_eq!(json["item"]["reference"], "#427");
-        assert_eq!(serde_json::from_value::<FactScope>(json).unwrap(), scope);
+        assert_eq!(serde_json::from_value::<FactSubject>(json).unwrap(), subject);
     }
 
     /// A session's view decides the global tier and runtime unless the caller names its own; outside one, this

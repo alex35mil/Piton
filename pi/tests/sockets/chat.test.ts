@@ -34,7 +34,7 @@ async function chatDaemon(settings: ChatSettings, previous?: { file: string; end
                 return {
                     type: "state",
                     chat: 7,
-                    scope: { kind: "project", project: dir },
+                    subject: { kind: "project", project: dir },
                     settings,
                     ...(previous ? { previous } : {}),
                 }
@@ -83,7 +83,7 @@ async function chatDaemon(settings: ChatSettings, previous?: { file: string; end
                 request.type === "facts"
                     ? {
                           ...factsLine("sandbox", dir),
-                          owner: { kind: "chat", chat: 7, scope: { kind: "project", source: dir } },
+                          owner: { kind: "chat", chat: 7, subject: { kind: "project", source: dir } },
                       }
                     : request.type === "chat" && request.op
                       ? answerOp(request.op)

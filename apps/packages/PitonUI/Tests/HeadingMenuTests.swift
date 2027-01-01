@@ -102,10 +102,10 @@
         /// Every entry of the longest menu, an Epic's chat's in its worker, shows without scrolling.
         @Test func theLongestMenuShowsWhole() async throws {
             let actions = handler()
-            let epic = ChatScope.parent(
+            let epic = ChatSubject.parent(
                 .at("/p/app"), item: SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic"))
             actions.store.chats = [
-                ChatEntry(chat: 2, scope: epic, name: "Epic", session: try liveSession(.idle))
+                ChatEntry(chat: 2, subject: epic, name: "Epic", session: try liveSession(.idle))
             ]
             actions.selected = .chat(2)
             try await withWindow(actions, .chat(2)) { window, host in

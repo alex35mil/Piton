@@ -12,7 +12,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::{Daemon, route::RouteError};
 use crate::{
-    chat::{ChatId, ChatScope},
+    chat::{ChatId, ChatSubject},
     notifications::{
         LocalNotification, Message, Notification, PushDelivery, Telling, Trigger,
         held::{Held, HeldId},
@@ -305,13 +305,13 @@ impl Daemon {
     /// `message` about session `key`, with the session's own names. `None` for a session that's gone.
     fn notification(&self, key: SessionKey, at: u64, message: Message) -> Option<Notification> {
         let record = self.records.get(key)?;
-        let scope = match record.owner {
-            Owner::Chat { chat } => self.chat(chat).ok().map(|c| (chat, c.scope)),
+        let chat = match record.owner {
+            Owner::Chat { chat } => self.chat(chat).ok(),
             Owner::Standalone => None,
         };
         let item = self.current_tracker_items().remove(&key).or(record.item.clone());
-        let title = match &scope {
-            Some((_, scope)) => super::chats::chat_name(scope),
+        let title = match &chat {
+            Some(chat) => super::chats::chat_name(&chat.subject),
             None => record
                 .title
                 .clone()
@@ -320,10 +320,10 @@ impl Daemon {
                 .or_else(|| item.as_ref().map(|item| item.title.clone()))
                 .unwrap_or_else(|| "Session".into()),
         };
-        let project = match scope.as_ref().map(|(_, scope)| scope) {
+        let project = match chat.as_ref().map(|chat| &chat.subject) {
             // Its project is a folder of Piton's own.
-            Some(ChatScope::App) => None,
-            Some(ChatScope::Project { .. } | ChatScope::Parent { .. }) | None => {
+            Some(ChatSubject::App | ChatSubject::Scope { .. }) => None,
+            Some(ChatSubject::Project { .. } | ChatSubject::Parent { .. }) | None => {
                 record.project.file_name().map(|n| n.to_string_lossy().into_owned())
             }
         };
@@ -334,7 +334,7 @@ impl Daemon {
         Some(Notification {
             host: self.host_id.clone(),
             session: key,
-            chat: scope.map(|(chat, _)| chat),
+            chat: chat.map(|chat| chat.id),
             at,
             title,
             subtitle: subtitle.join(" · "),

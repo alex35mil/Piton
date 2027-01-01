@@ -2256,7 +2256,7 @@ const tests = {
         assert.equal(await refusal({ kind: "read", agent: { kind: "session", session: reader } }), "to_self");
         assert.equal(await refusal({ kind: "read", agent: { kind: "session", session: 1 } }), "no_such_agent");
         assert.equal(await refusal({ kind: "search", agent, query: "*" }), "no_words");
-        const assistant = (await c.req("chat.open", { scope: { kind: "app" } })).chat;
+        const assistant = (await c.req("chat.open", { subject: { kind: "app" } })).chat;
         assert.equal(await refusal({ kind: "read", agent: { kind: "chat", chat: assistant } }), "other_project");
 
         // Its worker deleted, it's archived: it can be read, and not written to.
@@ -2296,11 +2296,11 @@ const tests = {
             workflow: { kind: "epic" },
         });
         assert.equal(recorded.type, "relations", JSON.stringify(recorded));
-        const scope = { kind: "parent", project: await projectID(c, ctx.ws), item };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "parent", project: await projectID(c, ctx.ws), item };
+        const { chat } = await c.req("chat.open", { subject });
         const session = async (state) => {
             for (let i = 0; i < 400; i++) {
-                const { session } = await c.req("chat.open", { scope });
+                const { session } = await c.req("chat.open", { subject });
                 if (session?.state === state && (state !== "live" || session.status === "idle")) return session.key;
                 await sleep(50);
             }
@@ -2325,9 +2325,9 @@ const tests = {
         writeFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
         execFileSync("sqlite3", [
             join(ctx.state, "piton.db"),
-            `UPDATE chat_links SET position = position + 1, reason = 'pi' WHERE chat = ${chat};
-             INSERT INTO chat_links (chat, position, file, started_at, last_message_at, ended_at, indexed)
-             VALUES (${chat}, 0, '${file}', 1700000000000, 1700000000000, 1700000000000, 1);`,
+            `UPDATE conversations SET position = position + 1, reason = 'pi' WHERE chat = ${chat};
+             INSERT INTO conversations (chat, position, machine, path, started_at, message_at, ended_at, indexed)
+             VALUES (${chat}, 0, (SELECT id FROM machines WHERE role = 'host'), '${file}', 1700000000000, 1700000000000, 1700000000000, 1);`,
         ]);
         ctx.daemon = await startDaemon(ctx);
         c = viewClient(ctx, "mac");
@@ -2622,8 +2622,8 @@ const tests = {
             ["tracker.search", { project: project.id, query: "x" }],
             ["session.resume", { project: project.id, file }],
             ["session.delete", { project: project.id, file }],
-            ["chat.open", { scope: { kind: "project", project: project.id } }],
-            ["chat.open", { scope: { kind: "parent", project: project.id, item } }],
+            ["chat.open", { subject: { kind: "project", project: project.id } }],
+            ["chat.open", { subject: { kind: "parent", project: project.id, item } }],
         ]) {
             const refused = await c.reqRaw(request, fields);
             assert.equal(refused.ok, false, request);

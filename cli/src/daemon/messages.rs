@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use super::{Caller, Daemon, RouteError, chats::chat_name, drafts::CheckedTarget};
 use crate::{
     apps::PromptPlace,
-    chat::{ChatScope, Place},
+    chat::{ChatSubject, Place},
     messages::{
         self, Address, AddressRefusal, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind,
         ChildSession, Delivery, DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage,
@@ -18,7 +18,10 @@ use crate::{
         agents::{AgentEntry, AgentKind, AgentName, AgentState},
         events::{ChildEvent, Subscribable, Subscriptions},
     },
-    project::identity::ProjectId,
+    project::{
+        identity::{ProjectId, ProjectRef},
+        place::PlaceRefusal,
+    },
     relations::{TrackerItem, TrackerItemId, TrackerItemStatus},
     session::{self, Lifecycle, Owner, SessionCmd, SessionKey, SessionStatus, lock},
 };
@@ -148,14 +151,14 @@ impl Daemon {
         let record = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
         match record.owner {
             Owner::Chat { chat } => {
-                let scope = self.chat(chat).map_err(|e| failed(e.to_string()))?.scope;
+                let subject = self.chat(chat).map_err(|e| failed(e.to_string()))?.subject;
                 Ok(Party {
                     recipient: Recipient::Chat { chat },
                     sender: Sender::Agent {
                         session: key,
                         chat: Some(chat),
                     },
-                    name: chat_name(&scope),
+                    name: chat_name(&subject),
                 })
             }
             Owner::Standalone => {
@@ -177,12 +180,11 @@ impl Daemon {
     fn parent_of(&self, key: SessionKey) -> Result<Recipient, MessageRefusal> {
         let record = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
         let (item, started_by) = match record.owner {
-            // A chat's session: its scope's item (a parent's chat) and the chat that started it.
+            // A chat's session: its subject's item (a parent's chat) and the chat that started it.
             Owner::Chat { chat } => {
-                let scope = self.chat(chat).map_err(|e| failed(e.to_string()))?.scope;
-                let item = match scope {
-                    ChatScope::Parent { item, .. } => Some(item),
-                    ChatScope::App | ChatScope::Project { .. } => None,
+                let item = match self.chat(chat).map_err(|e| failed(e.to_string()))?.subject {
+                    ChatSubject::Parent { item, .. } => Some(item),
+                    ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
                 };
                 let by = lock(&self.state).chat_started_by(chat).map_err(failed)?;
                 let started_by = match by {
@@ -199,62 +201,48 @@ impl Daemon {
         let starter = match started_by {
             session::StartedBy::User => messages::StartedAs::User,
             session::StartedBy::Session { .. } => messages::StartedAs::Agent,
-            session::StartedBy::Chat { chat } => match self.chat(chat).map(|c| c.scope) {
-                Ok(ChatScope::Parent { .. }) => messages::StartedAs::Manager { chat },
-                Ok(ChatScope::App | ChatScope::Project { .. }) => messages::StartedAs::Agent,
+            session::StartedBy::Chat { chat } => match self.chat(chat).map(|c| c.subject) {
+                Ok(ChatSubject::Parent { .. }) => messages::StartedAs::Manager { chat },
+                Ok(ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. }) => {
+                    messages::StartedAs::Agent
+                }
                 // The chat that started it is gone: no one manages it.
                 Err(_) => messages::StartedAs::User,
             },
         };
-        let item_parent = match &item {
-            Some(item) => lock(&self.state)
-                .parent_item(&record.project, &item.id)
-                .map_err(failed)?,
-            None => None,
+        let project = self.agents_project(&record).map_err(|e| failed(e.to_string()))?;
+        let item_parent = match (&item, &project) {
+            (Some(item), Some(project)) => lock(&self.state).parent_item(&project.path, &item.id).map_err(failed)?,
+            (Some(_) | None, Some(_) | None) => None,
         };
-        let its = self.record_project(&record).map_err(|e| failed(e.to_string()))?;
         match messages::parent(item_parent, starter)? {
-            ParentFound::StartedBy { chat } => self.chat_in(chat, its),
-            ParentFound::Item { item } => {
-                let scope = ChatScope::Parent {
-                    project: record.project.clone(),
-                    item,
-                };
-                self.scope_chat_in(&scope, its)
-            }
+            // It started this very session: that's recorded with their numbers.
+            ParentFound::StartedBy { chat } => Ok(Recipient::Chat { chat }),
+            ParentFound::Item { item } => self.parents_chat(project, item),
         }
     }
 
-    /// `chat`, for an agent of `its` project. A chat is kept by its project's path alone: once two projects had that, it's the
-    /// one's its session is of, and nobody's without one.
-    fn chat_in(&self, chat: crate::chat::ChatId, its: Option<ProjectId>) -> Result<Recipient, MessageRefusal> {
-        let found = self.chat(chat).map_err(|e| failed(e.to_string()))?;
-        let shared = found.scope.source().is_some_and(|source| self.ambiguous(source));
-        let own = || {
-            let session = self.records.get(found.session?)?;
-            self.record_project(&session).ok()
+    /// The chat of `item`, a parent in `project`, which an agent works for, saved when it has none yet. What's recorded of
+    /// parents is a path's: once two projects had it, that alone makes no chat.
+    fn parents_chat(&self, project: Option<ProjectRef>, item: TrackerItem) -> Result<Recipient, MessageRefusal> {
+        let other = |item: &TrackerItem| MessageRefusal::OtherProject {
+            agent: item.title.clone(),
         };
-        match !shared || own().is_some_and(|project| project == its) {
-            true => Ok(Recipient::Chat { chat }),
-            false => Err(MessageRefusal::OtherProject {
-                agent: chat_name(&found.scope),
-            }),
-        }
-    }
-
-    /// [`Self::chat_in`] of `scope`'s chat, saved when it has none yet and only one project had its path.
-    fn scope_chat_in(&self, scope: &ChatScope, its: Option<ProjectId>) -> Result<Recipient, MessageRefusal> {
-        let shared = scope.source().is_some_and(|source| self.ambiguous(source));
-        let chat = {
-            let state = lock(&self.state);
-            if shared && !state.chat_known(scope).map_err(failed)? {
-                return Err(MessageRefusal::OtherProject {
-                    agent: chat_name(scope),
-                });
-            }
-            state.chat_for(scope, session::now_ms()).map_err(failed)?
+        let Some(project) = project else {
+            return Err(other(&item));
         };
-        self.chat_in(chat.id, its)
+        let ambiguous = self.ambiguous(&project.path);
+        let subject = ChatSubject::Parent {
+            project: project.id,
+            item,
+        };
+        let state = lock(&self.state);
+        let chat = match (state.chat_about(&subject).map_err(failed)?, subject) {
+            (Some(chat), _) => chat,
+            (None, ChatSubject::Parent { item, .. }) if ambiguous => return Err(other(&item)),
+            (None, subject) => state.chat_for(&subject, session::now_ms()).map_err(failed)?.id,
+        };
+        Ok(Recipient::Chat { chat })
     }
 
     /// The child of parent's chat session `key` that `child` names: a session it started or one for its child items, or
@@ -264,13 +252,15 @@ impl Daemon {
         let Owner::Chat { chat } = record.owner else {
             return Err(MessageRefusal::NotAParent);
         };
-        let its = self.record_project(&record).map_err(|e| failed(e.to_string()))?;
-        let (source, parent) = match self.chat(chat).map_err(|e| failed(e.to_string()))?.scope {
-            ChatScope::Parent { project: source, item } => (source, item),
-            ChatScope::App | ChatScope::Project { .. } => return Err(MessageRefusal::NotAParent),
+        let reached = self.reached_projects(&record).map_err(|e| failed(e.to_string()))?;
+        let (project, parent) = match self.chat(chat).map_err(|e| failed(e.to_string()))?.subject {
+            ChatSubject::Parent { project, item } => (project, item),
+            ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => {
+                return Err(MessageRefusal::NotAParent);
+            }
         };
         let items: Vec<ChildItem> = lock(&self.state)
-            .child_items(&source, &parent.id)
+            .child_items(&project.path, &parent.id)
             .map_err(failed)?
             .into_iter()
             .map(|(item, parent)| ChildItem {
@@ -295,7 +285,11 @@ impl Daemon {
                     .is_some_and(|item| items.iter().any(|c| c.item.id == item.id));
                 // Another project, here or elsewhere, may work on the same item. Read last, for the few that are left: each is
                 // a look in the state database.
-                let ours = (started || planned) && self.record_project(&r).is_ok_and(|project| project == its);
+                let ours = started
+                    || planned
+                        && self
+                            .record_project(&r)
+                            .is_ok_and(|project| project.is_some_and(|project| reached.contains(&project)));
                 ours.then_some(ChildSession {
                     key: r.key,
                     item,
@@ -305,7 +299,7 @@ impl Daemon {
             .collect();
         match messages::child(child, &items, &sessions)? {
             ChildFound::Session { key } => Ok(Recipient::Session { session: key }),
-            ChildFound::ParentItem { item } => self.scope_chat_in(&ChatScope::Parent { project: source, item }, its),
+            ChildFound::ParentItem { item } => self.parents_chat(Some(project), item),
         }
     }
 
@@ -332,31 +326,31 @@ impl Daemon {
             .records
             .get(key)
             .ok_or_else(|| failed("this session is gone".into()))?;
-        let its = self.record_project(&asking).map_err(|e| failed(e.to_string()))?;
-        let project = asking.project;
+        let reached = self.reached_projects(&asking).map_err(|e| failed(e.to_string()))?;
         let other = || AddressRefusal::OtherProject { agent: agent.text() };
         let no_such = || AddressRefusal::NoSuchAgent { agent: agent.text() };
         let recipient = match agent {
-            // A chat is kept by its project's path alone.
-            AgentAddress::Project | AgentAddress::Chat { .. } if self.ambiguous(&project) => return Err(other()),
             AgentAddress::Project => {
-                let scope = ChatScope::Project { project };
+                let works_for = self.agents_project(&asking).map_err(|e| failed(e.to_string()))?;
+                let subject = ChatSubject::Project {
+                    project: works_for.ok_or_else(other)?.id,
+                };
                 let chat = lock(&self.state)
-                    .chat_for(&scope, session::now_ms())
+                    .chat_for(&subject, session::now_ms())
                     .map_err(|e| failed(e.to_string()))?;
                 Recipient::Chat { chat: chat.id }
             }
             AgentAddress::Chat { chat } => {
-                let found = self.chat(chat).map_err(|_| no_such())?;
-                match found.scope.source() {
-                    Some(source) if source == project => Recipient::Chat { chat },
-                    Some(_) | None => return Err(other()),
+                let found = self.chat(chat).map_err(|_| no_such())?.subject.project_id();
+                match found.is_some_and(|found| reached.contains(&found)) {
+                    true => Recipient::Chat { chat },
+                    false => return Err(other()),
                 }
             }
             AgentAddress::Session { session } => {
                 let record = self.records.get(session).ok_or_else(no_such)?;
-                let theirs = self.record_project(&record).map_err(|e| failed(e.to_string()))?;
-                if record.project != project || theirs != its {
+                let theirs = self.reached_projects(&record).map_err(|e| failed(e.to_string()))?;
+                if record.project != asking.project || !theirs.iter().any(|project| reached.contains(project)) {
                     return Err(other());
                 }
                 // A chat's session is its chat: a rotation never strands the message.
@@ -376,10 +370,7 @@ impl Daemon {
     /// chats, and every thread and session that isn't archived, itself left out.
     pub fn project_agents(self: &Arc<Self>, key: SessionKey) -> Result<Vec<AgentEntry>, MessageRefusal> {
         let sender = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
-        let project = self
-            .record_project(&sender)
-            .map_err(|_| MessageRefusal::RecipientGone)?;
-        Ok(self.agents_of(&sender.project, project, self.recipient_of(key)))
+        self.agents_reached(&sender).map_err(|_| MessageRefusal::RecipientGone)
     }
 
     /// The agents a message in a prompt box can reference: those the box's own agent could write to. None in the
@@ -388,14 +379,20 @@ impl Daemon {
         match place {
             PromptPlace::Session { session } => self.session_prompt_agents(session),
             PromptPlace::Chat { chat } => {
-                let scope = self.lookup_chat(chat)?.scope;
-                Ok(scope
-                    .source()
-                    .map(|project| self.agents_of(project, None, Some(Recipient::Chat { chat })))
+                let subject = self.lookup_chat(chat)?.subject;
+                Ok(subject
+                    .project()
+                    .map(|project| {
+                        let its = Some(project.id);
+                        self.agents_of(its, &project.path, its, Some(Recipient::Chat { chat }))
+                    })
                     .unwrap_or_default())
             }
             PromptPlace::Target { target } => match self.checked_target(*target, Caller::Apps)? {
-                CheckedTarget::NewSession(new) => Ok(self.agents_of(new.place.source(), new.found.project, None)),
+                CheckedTarget::NewSession(new) => {
+                    let its = new.found.project;
+                    Ok(self.agents_of(its, new.place.source(), its, None))
+                }
                 CheckedTarget::Session { session } => self.session_prompt_agents(session),
             },
         }
@@ -403,13 +400,20 @@ impl Daemon {
 
     fn session_prompt_agents(self: &Arc<Self>, key: SessionKey) -> Result<Vec<AgentEntry>, RouteError> {
         let record = self.records.get(key).ok_or(RouteError::Unknown { key })?;
-        let project = self.record_project(&record)?;
-        Ok(self.agents_of(&record.project, project, self.recipient_of(key)))
+        Ok(self.agents_reached(&record)?)
     }
 
-    /// The agents of the project `its` at `project` (its source) but `except`.
+    /// The agents that of `record`'s session can write to: the chats of the project it works for, and the sessions where it runs.
+    fn agents_reached(self: &Arc<Self>, record: &session::Record) -> Result<Vec<AgentEntry>, PlaceRefusal> {
+        let chats_of = self.agents_project(record)?.map(|project| project.id);
+        let its = self.record_project(record)?;
+        Ok(self.agents_of(chats_of, &record.project, its, self.recipient_of(record.key)))
+    }
+
+    /// The chats of project `chats_of` and the sessions of the project `its` at `project` (its source) but `except`.
     fn agents_of(
         self: &Arc<Self>,
+        chats_of: Option<ProjectId>,
         project: &Path,
         its: Option<ProjectId>,
         except: Option<Recipient>,
@@ -429,22 +433,25 @@ impl Daemon {
             )
             | None => AgentState::Stopped,
         };
-        self.ensure_project_chat(project);
-        let ambiguous = self.ambiguous(project);
+        if let Some(chats_of) = chats_of {
+            self.ensure_project_chat(chats_of);
+        }
         let mut agents: Vec<AgentEntry> = self
             .chat_entries()
             .into_iter()
-            .filter(|entry| !ambiguous && entry.scope.project().is_some_and(|its| its.path == project))
+            .filter(|entry| chats_of.is_some() && entry.subject.project_id() == chats_of)
             .filter(|entry| except != Some(Recipient::Chat { chat: entry.chat }))
             .map(|entry| AgentEntry {
                 address: Recipient::Chat { chat: entry.chat },
-                kind: match &entry.scope {
-                    ChatScope::Parent { .. } => AgentKind::ParentChat,
-                    ChatScope::App | ChatScope::Project { .. } => AgentKind::ProjectChat,
+                kind: match &entry.subject {
+                    ChatSubject::Parent { .. } => AgentKind::ParentChat,
+                    ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => {
+                        AgentKind::ProjectChat
+                    }
                 },
-                item: match &entry.scope {
-                    ChatScope::Parent { item, .. } => Some(item.clone()),
-                    ChatScope::App | ChatScope::Project { .. } => None,
+                item: match &entry.subject {
+                    ChatSubject::Parent { item, .. } => Some(item.clone()),
+                    ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
                 },
                 worker: None,
                 state: state(entry.session.as_ref()),
@@ -502,7 +509,7 @@ impl Daemon {
                 let chat = self
                     .chat(chat)
                     .map_err(|e| AddressRefusal::Failed { message: e.to_string() })?;
-                Ok(chat_name(&chat.scope))
+                Ok(chat_name(&chat.subject))
             }
             Recipient::Session { session } => {
                 let record = self.records.get(session).ok_or_else(|| AddressRefusal::NoSuchAgent {
@@ -842,9 +849,9 @@ impl Daemon {
             Recipient::Chat { chat } => chat,
             Recipient::Session { .. } => return false,
         };
-        match self.chat(chat).map(|c| c.scope) {
-            Ok(ChatScope::Parent { .. }) => true,
-            Ok(ChatScope::App | ChatScope::Project { .. }) => false,
+        match self.chat(chat).map(|c| c.subject) {
+            Ok(ChatSubject::Parent { .. }) => true,
+            Ok(ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. }) => false,
             Err(e) => {
                 crate::log!("chat {chat}: can't tell whether it's a parent's: {e}");
                 false
@@ -897,9 +904,11 @@ impl Daemon {
         let Some(Owner::Chat { chat }) = self.records.get(key).map(|r| r.owner) else {
             return Err(MessageRefusal::NotAParent);
         };
-        match self.chat(chat).map_err(|e| failed(e.to_string()))?.scope {
-            ChatScope::Parent { .. } => {}
-            ChatScope::App | ChatScope::Project { .. } => return Err(MessageRefusal::NotAParent),
+        match self.chat(chat).map_err(|e| failed(e.to_string()))?.subject {
+            ChatSubject::Parent { .. } => {}
+            ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => {
+                return Err(MessageRefusal::NotAParent);
+            }
         }
         let state = lock(&self.state);
         let mut subscriptions = state.chat_subscriptions(chat).map_err(failed)?;

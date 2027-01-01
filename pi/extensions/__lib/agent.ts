@@ -153,8 +153,8 @@ export interface Facts {
     owner: FactOwner
 }
 
-/** What a chat is for (`ChatScope` in `cli/src/chat/mod.rs`), its project by its source checkout. */
-export type ChatScope =
+/** What a chat is for (`ChatSubject` in `cli/src/chat/mod.rs`), its project by its source checkout. */
+export type ChatSubject =
     | { kind: "app" }
     | { kind: "project"; project: string }
     | { kind: "parent"; project: string; item: TrackerItem }
@@ -162,8 +162,8 @@ export type ChatScope =
 /** An Epic or a parent Task (`relations::ParentKind`). */
 export type ParentKind = "epic" | "task"
 
-/** A chat's scope as the facts name it: a parent's with its kind, absent when nothing has said it. */
-export type FactScope =
+/** A chat's subject as the facts name it: a parent's with its kind, absent when nothing has said it. */
+export type FactSubject =
     | { kind: "app" }
     | { kind: "project"; source: string }
     | { kind: "parent"; source: string; item: TrackerItem; parent?: ParentKind }
@@ -175,10 +175,10 @@ export type FactScope =
 export type FactOwner =
     | { kind: "standalone" }
     | { kind: "thread"; chat: number; source: string }
-    | { kind: "chat"; chat: number; scope: FactScope }
+    | { kind: "chat"; chat: number; subject: FactSubject }
 
-/** What the chat extension runs in: a chat, by its scope, or a thread of a project. */
-export type ChatAgent = FactScope | { kind: "thread"; source: string }
+/** What the chat extension runs in: a chat, by its subject, or a thread of a project. */
+export type ChatAgent = FactSubject | { kind: "thread"; source: string }
 
 /** The chat agent a session's owner is; none for the user's session in a worker. */
 export function chatAgentOf(owner: FactOwner): ChatAgent | undefined {
@@ -188,7 +188,7 @@ export function chatAgentOf(owner: FactOwner): ChatAgent | undefined {
         case "thread":
             return { kind: "thread", source: owner.source }
         case "chat":
-            return owner.scope
+            return owner.subject
     }
 }
 
@@ -2128,7 +2128,7 @@ export type ChatSettings =
 /** The chat a session runs, as `state` answers (a thread's: its project's chat). `previous` is the session before this one, by its pi file. */
 export interface ChatState {
     chat: number
-    scope: ChatScope
+    subject: ChatSubject
     settings: ChatSettings
     previous?: { file: string; ended_at: number }
     /** The child events the chat subscribed to, beyond Done, Canceled, and failures. */
@@ -2239,7 +2239,7 @@ function chatRequest<T>(
     )
 }
 
-/** The chat this session runs: its scope, settings, and the session before this one. */
+/** The chat this session runs: its subject, settings, and the session before this one. */
 export function chatState(session: SessionChannel, signal?: AbortSignal): Promise<ChatState> {
     return chatRequest(
         session,

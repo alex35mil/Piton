@@ -22,7 +22,7 @@ every new file.
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
   them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for; `state/items.rs`,
   `state/attempts.rs`, and `state/item_blockers.rs` the tables and their
-  only writers, in one transaction, since an item, its attempts, and what waits for it change together), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
+  only writers, in one transaction, since an item, its attempts, and what waits for it change together), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: what each is about, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and

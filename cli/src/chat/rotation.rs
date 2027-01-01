@@ -58,14 +58,15 @@ pub fn decide(settings: &Settings, current: Option<&ChainLink>, moment: Moment) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::{ChatScope, MemorySettings};
+    use crate::chat::{ChatSubject, MemorySettings};
 
     fn rotating() -> Settings {
-        ChatScope::App.settings(&toml::from_str("[assistant]\nidle_gap = '10s'\ncontext_budget = 100").unwrap())
+        ChatSubject::App.settings(&toml::from_str("[assistant]\nidle_gap = '10s'\ncontext_budget = 100").unwrap())
     }
 
     fn link(last_message_at: Option<u64>) -> ChainLink {
         ChainLink {
+            place: 0,
             file: "/f".into(),
             started_at: 0,
             reason: None,
@@ -104,7 +105,7 @@ mod tests {
     /// A chat whose budget is the model's window never rotates for its size; the gap and Clear still rotate it.
     #[test]
     fn a_window_budget_rotates_only_on_the_gap_or_clear() {
-        let s = ChatScope::App.settings(&toml::from_str("[assistant]\nidle_gap = '10s'").unwrap());
+        let s = ChatSubject::App.settings(&toml::from_str("[assistant]\nidle_gap = '10s'").unwrap());
         let talked = link(Some(1_000));
         let at = |moment| decide(&s, Some(&talked), moment).unwrap();
         assert_eq!(

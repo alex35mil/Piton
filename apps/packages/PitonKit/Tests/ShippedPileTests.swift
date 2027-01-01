@@ -98,7 +98,7 @@ struct ShippedPileTests {
         }
         let chat = ChatEntry(
             chat: 4,
-            scope: .parent(
+            subject: .parent(
                 .at("/p/app"), item: SessionItem(id: "github:me/app#20", reference: "#20", title: "API")),
             name: "API", parentKind: .task)
         #expect(drawn(content(sessions, children(chat: 4), chats: [chat])) == ["(1)", ">(2)", ">*", "(3)", ">4"])

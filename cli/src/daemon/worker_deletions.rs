@@ -1214,7 +1214,7 @@ impl Daemon {
             None => deletion.holds_worker(),
         };
         let retiring = self
-            .members(|members| members.parent_chat(&deletion.source, deletion.item.as_deref()))?
+            .members(|members| members.parent_chat(deletion.folder, deletion.item.as_deref()))?
             .filter(goes);
         // The chat first: until the sessions are archived, they're listed, and show why the deletion isn't over.
         if let Some(chat) = retiring {
@@ -1433,7 +1433,7 @@ impl Daemon {
         })
         .await?;
         let chat = self
-            .members(|members| members.chat(&worker.source, worker.item_id.as_deref(), folder))
+            .members(|members| members.chat(worker.item_id.as_deref(), folder))
             .map_err(refused)?;
         Ok(LookedAt {
             name: worker_name(&worker)?,
@@ -1459,7 +1459,7 @@ impl Daemon {
         DeleteCheckChat {
             fate,
             chat: chat.id,
-            name: crate::daemon::chats::chat_name(&chat.scope),
+            name: crate::daemon::chats::chat_name(&chat.subject),
             now: session.map_or(SessionNow::Stopped, |key| self.session_now(key)),
             flag: session.and_then(|key| self.shown_flags().remove(&key)),
             session,
@@ -1597,7 +1597,7 @@ fn contents_now(
     shown: &SeenContents,
 ) -> Result<SeenContents> {
     let chat = members
-        .chat(&deletion.source, deletion.item.as_deref(), deletion.folder)
+        .chat(deletion.item.as_deref(), deletion.folder)
         .map_err(refused)?
         .map(|there| SeenChat {
             chat: there.chat.id,

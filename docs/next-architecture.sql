@@ -65,6 +65,7 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
 ) STRICT;
 CREATE UNIQUE INDEX folder_paths ON project_folders (machine, path) WHERE state IN ('present', 'deleting');
 CREATE UNIQUE INDEX one_source ON project_folders (project, machine) WHERE kind = 'source' AND state = 'present';
+CREATE INDEX project_sources ON project_folders (project) WHERE kind = 'source'; -- a project's path, asked for with each chat and session; the deleted clones' rows stay
 
 CREATE TRIGGER folder_kind_fixed BEFORE UPDATE OF kind, project, machine ON project_folders WHEN NEW.kind <> OLD.kind OR NEW.project IS NOT OLD.project OR NEW.machine <> OLD.machine
 BEGIN SELECT RAISE (ABORT, 'a folder keeps its kind, project, and machine'); END;
@@ -554,21 +555,25 @@ CREATE INDEX blockers_by_remote ON blockers (by_remote);
 -- ───────────── Sessions and chats ─────────────
 CREATE TABLE chats (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  about TEXT NOT NULL CHECK (about IN ('app', 'project', 'item')),
+  about TEXT NOT NULL CHECK (about IN ('app', 'project', 'item', 'scope')),
   project INTEGER REFERENCES projects (id),
-  item INTEGER,
+  item INTEGER,                                          -- until #1133 the tracker item, JSON, one chat for each in a project, with its kind beside it (parent_kind)
+  scope INTEGER REFERENCES scopes (id),                  -- a scope's own chat, with no project or item; only room for it until #1089
+  session INTEGER REFERENCES sessions (id),              -- the one that runs it: a new one is named once it was created, so the newest of its sessions isn't always it
   created_at INTEGER NOT NULL,
   started_by INTEGER REFERENCES chats (id),
   retired_at INTEGER,
   deleted_at INTEGER,
   gates TEXT, models TEXT, child_events TEXT,
   FOREIGN KEY (item, project) REFERENCES items (id, project),
-  CHECK ((about = 'app') = (project IS NULL)),
-  CHECK ((about = 'item') = (item IS NOT NULL))
+  CHECK ((about IN ('project', 'item')) = (project IS NOT NULL)),
+  CHECK ((about = 'item') = (item IS NOT NULL)),
+  CHECK ((about = 'scope') = (scope IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX chat_app ON chats (about) WHERE about = 'app' AND deleted_at IS NULL;
 CREATE UNIQUE INDEX chat_project ON chats (project) WHERE about = 'project' AND deleted_at IS NULL;
 CREATE UNIQUE INDEX chat_item ON chats (item) WHERE about = 'item' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX chat_scope ON chats (scope) WHERE about = 'scope' AND deleted_at IS NULL;
 
 CREATE TABLE sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,                  -- today's keys carry over
@@ -623,16 +628,17 @@ CREATE INDEX subagents_session ON subagents (session);
 CREATE TABLE conversations (       -- one pi file; a chat has a chain of them; deleted with its session, chat, or subagent
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session INTEGER REFERENCES sessions (id),
-  chat INTEGER REFERENCES chats (id),                    -- with #1109, and so are reason and message_at: which file a time pi reports is for needs the chain's rule
+  chat INTEGER REFERENCES chats (id),                    -- whose chain it's in; its session's project can be another one, once the project was moved (#1213)
   subagent INTEGER REFERENCES subagents (id),            -- a subagent's own, when it's kept; with #1127
-  position INTEGER NOT NULL,                             -- in the chat, else in the session
+  position INTEGER NOT NULL,                             -- in the chat, else in the session; a chat's never changes, since the apps' items are numbered by it
   machine INTEGER NOT NULL REFERENCES machines (id),     -- where pi writes it
   path TEXT NOT NULL,                                    -- there
   copied INTEGER,                                        -- bytes the host has of a runner's file; none: the host's own; with #1090
   reason TEXT,                                           -- why a chat started it
   started_at INTEGER NOT NULL,
-  message_at INTEGER,
+  message_at INTEGER,                                    -- a chat's, by the chain's rule: a time pi reports can be the file's before it. A session's is in its row
   ended_at INTEGER,
+  indexed INTEGER NOT NULL DEFAULT 0 CHECK (indexed IN (0, 1)), -- whether the chats' search index has it: what's left is indexed after a restart, and after the conversion
   UNIQUE (machine, path),
   CHECK ((subagent IS NOT NULL) = (session IS NULL AND chat IS NULL))
 ) STRICT;

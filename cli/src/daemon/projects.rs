@@ -123,8 +123,7 @@ pub struct OpenedProject {
     pub workflows: WorkflowsState,
     pub tracker: TrackerState,
     /// Piton has never worked in it: no session was ever created there and its chat never had a message (a favorite's
-    /// chat is saved before it's used). The apps open its chat instead of a new session's prompt. False too where two
-    /// projects' repositories were at its path: no session starts for the chat there.
+    /// chat is saved before it's used). The apps open its chat instead of a new session's prompt.
     pub first_open: bool,
 }
 
@@ -244,12 +243,7 @@ impl Daemon {
             let project = project.ok_or_else(|| RouteError::Project {
                 message: format!("{} is the Assistant's folder, not a project", source.display()),
             })?;
-            // Not at a chat that can't start: it's the path's, and two projects had that.
-            let first_open = !state.project_used(project.id)?
-                && !state.path_shared(&source)?
-                && !state.chat_used(&crate::chat::ChatScope::Project {
-                    project: source.clone(),
-                })?;
+            let first_open = !state.project_used(project.id)? && !state.project_chat_used(project.id)?;
             (project, first_open)
         };
         self.remember_address(&place);
@@ -388,7 +382,8 @@ impl Daemon {
     ) -> Result<ProjectHistory, RouteError> {
         let source = project.source().to_path_buf();
         // A chat's sessions and every file of its chain are the chat's, never the project's History.
-        let records = self.sessions_of(&source, self.project_of(project)?.project);
+        let its = self.project_of(project)?.project;
+        let records = self.sessions_of(&source, its);
         let mut recorded: std::collections::HashSet<PathBuf> = self
             .records
             .standalone()
@@ -488,8 +483,9 @@ impl Daemon {
         }
         entries.extend(summaries);
         entries.extend(
-            self.retired_chats(&source)
+            its.map(|its| self.retired_chats(its, &source))
                 .into_iter()
+                .flatten()
                 .filter(|e| older(e.updated_at())),
         );
         entries.sort_by_key(|e| std::cmp::Reverse(e.updated_at()));

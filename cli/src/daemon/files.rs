@@ -35,14 +35,15 @@ impl Daemon {
         if let Some(key) = chat.session.filter(|key| self.live_handle(*key).is_some()) {
             return self.session_checkout(key);
         }
-        let (project, checkout, _, item) =
-            self.chat_placement(&chat.scope)
+        let (source, checkout, _, item) =
+            self.chat_placement(&chat.subject)
                 .await
                 .map_err(|e| RouteError::WrongState {
                     state: "chat",
                     message: e.to_string(),
                 })?;
-        self.checkout(project, None, checkout, item.as_ref())
+        let its = self.project_of(&source)?.project;
+        self.checkout(source.source().to_path_buf(), its, checkout, item.as_ref())
     }
 
     fn target_checkout(&self, target: DraftTargetRequest) -> Result<ListedCheckout, RouteError> {

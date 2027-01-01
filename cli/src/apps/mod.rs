@@ -1126,9 +1126,9 @@ fn handle(
             .map(|()| json!({}))
             .map_err(|e| e.to_string())
             .into(),
-        ViewRequest::ChatOpen { scope } => {
+        ViewRequest::ChatOpen { subject } => {
             crate::log!("view client {watcher}: open a chat");
-            chats::open(daemon, scope)
+            chats::open(daemon, subject)
         }
         ViewRequest::ChatSend {
             chat,

@@ -29,11 +29,11 @@ describe("starts extension", () => {
         const owners: FactOwner[] = [
             { kind: "standalone" },
             { kind: "thread", chat: 1, source: "/p" },
-            { kind: "chat", chat: 1, scope: { kind: "project", source: "/p" } },
+            { kind: "chat", chat: 1, subject: { kind: "project", source: "/p" } },
             {
                 kind: "chat",
                 chat: 2,
-                scope: { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
+                subject: { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
             },
         ]
         for (const owner of owners)
@@ -45,7 +45,7 @@ describe("starts extension", () => {
                 owner.kind,
             )
         assert.deepEqual(
-            registered({ kind: "chat", chat: 3, scope: { kind: "app" } }),
+            registered({ kind: "chat", chat: 3, subject: { kind: "app" } }),
             [],
             "the Assistant has no project",
         )

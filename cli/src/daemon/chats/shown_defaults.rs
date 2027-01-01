@@ -1,4 +1,4 @@
-//! What the chats' list shows of each scope's configuration: the default models and gates its chats follow. Working them out
+//! What the chats' list shows of the configuration of what each is about: the default models and gates its chats follow. Working them out
 //! starts Git and fnox (`Daemon::place_trust`), and a list is built for every change of any session, so the list shows the
 //! last ones worked out. They're worked out again in the background when something they come from changed, and the list is
 //! sent again when they did.
@@ -14,12 +14,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{configured_gates, configured_models, gates_over};
+use super::{NoConfig, configured_gates, configured_models, gates_over};
 use crate::{
-    chat::{Chat, ChatScope, models::ChatModelsView},
-    config::{ConfigError, KeptGrants, PITON_DIR},
+    chat::{Chat, ChatSubject, models::ChatModelsView},
+    config::{KeptGrants, PITON_DIR},
     daemon::Daemon,
     pi::models::ModelChoice,
+    project::identity::ProjectId,
     session::{gates::Gates, lock},
 };
 
@@ -37,6 +38,14 @@ pub(super) struct ChatDefaults {
 }
 
 impl ChatDefaults {
+    /// Of a configuration that can't be had: pi's models, and every gate waits, as it does then (`Daemon::default_gates`).
+    fn unknown() -> Self {
+        Self {
+            gates: Gates::ALL_WAIT,
+            models: Default::default(),
+        }
+    }
+
     /// `Daemon::chat_gates`, over these defaults.
     pub(super) fn gates(&self, chat: &Chat) -> Option<Gates> {
         gates_over(chat, || self.gates)
@@ -51,13 +60,13 @@ impl ChatDefaults {
     }
 }
 
-/// Each scope's defaults as the list shows them, by project; the Assistant's under none.
+/// The defaults as the list shows them, by project; the Assistant's under none.
 #[derive(Default)]
-pub(in crate::daemon) struct ShownDefaults(Mutex<BTreeMap<Option<PathBuf>, Shown>>);
+pub(in crate::daemon) struct ShownDefaults(Mutex<BTreeMap<Option<ProjectId>, Shown>>);
 
 #[derive(Default)]
 struct Shown {
-    /// The last ones worked out; the built-in ones before that, and when they couldn't be read.
+    /// The last ones worked out; the built-in ones before that.
     defaults: ChatDefaults,
     work: Work,
 }
@@ -165,55 +174,57 @@ fn beside(watch: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Daemon {
-    /// The defaults of `scope` for the list: the last ones worked out. Starts nothing here; when they're due, working them
+    /// The defaults of chats about `subject` for the list: the last ones worked out. Starts nothing here; when they're due, working them
     /// out goes on in the background.
-    pub(super) fn shown_defaults(self: &Arc<Self>, scope: &ChatScope) -> ChatDefaults {
+    pub(super) fn shown_defaults(self: &Arc<Self>, subject: &ChatSubject) -> ChatDefaults {
         let trust = lock(&self.state).trust_changes();
-        let source = scope.source().map(Path::to_path_buf);
+        let project = subject.project_id();
         let mut all = lock(&self.shown_defaults.0);
-        let shown = all.entry(source.clone()).or_default();
+        let shown = all.entry(project).or_default();
         if shown.work.due(trust, Instant::now()) {
             let earlier = match std::mem::replace(&mut shown.work, Work::Running) {
                 Work::Done { from, .. } => from.files.into_keys().collect(),
                 Work::NotYet | Work::Running => Vec::new(),
             };
-            let (daemon, scope) = (self.clone(), scope.clone());
+            let (daemon, subject) = (self.clone(), subject.clone());
             tokio::spawn(async move {
                 let working = daemon.clone();
-                let worked = tokio::task::spawn_blocking(move || working.work_out_defaults(&scope, earlier)).await;
+                let worked = tokio::task::spawn_blocking(move || working.work_out_defaults(&subject, earlier)).await;
                 let worked = worked.unwrap_or_else(|e| {
                     crate::log!("chats: working out the defaults ended: {e}");
                     (Inputs::of([], trust), None)
                 });
-                daemon.show_defaults(source, worked);
+                daemon.show_defaults(project, worked);
             });
         }
         shown.defaults.clone()
     }
 
-    /// `scope`'s defaults now, and what they come from; none when they can't be read. Starts Git and fnox. What couldn't be
+    /// `subject`'s defaults now, and what they come from; none when they can't be read. Starts Git and fnox. What couldn't be
     /// read may not say every file it comes from, so then the `earlier` ones count too: one of them may be what broke it.
-    fn work_out_defaults(&self, scope: &ChatScope, earlier: Vec<PathBuf>) -> (Inputs, Option<ChatDefaults>) {
+    fn work_out_defaults(&self, subject: &ChatSubject, earlier: Vec<PathBuf>) -> (Inputs, Option<ChatDefaults>) {
         // What they come from first, so a change meanwhile counts as one.
         let trust = lock(&self.state).trust_changes();
         let earlier = Inputs::of(earlier, trust);
-        let from = Inputs::of(self.defaults_come_from(scope), trust);
-        match self.chat_defaults(scope) {
+        let from = Inputs::of(self.defaults_come_from(subject), trust);
+        match self.chat_defaults(subject) {
             Ok(defaults) => (from, Some(defaults)),
             Err(_) => (from.and(earlier), None),
         }
     }
 
-    /// Every path whose change can change `scope`'s defaults. Read granting nothing, so a file that can't be used is there
+    /// Every path whose change can change `subject`'s defaults. Read granting nothing, so a file that can't be used is there
     /// too.
-    fn defaults_come_from(&self, scope: &ChatScope) -> Vec<PathBuf> {
+    fn defaults_come_from(&self, subject: &ChatSubject) -> Vec<PathBuf> {
         let paths = self.config().paths.clone();
-        let Some(source) = scope.source() else {
+        let Some(project) = subject.project() else {
             return crate::config::resolve_global_project(&paths).map_or_else(|_| vec![paths.global], |all| all.watch);
         };
         // As `chat_config` finds it, so what's watched is what's read.
-        let Ok(place) = self.project_source(source) else {
-            return vec![source.to_path_buf()];
+        let source = &project.path;
+        let Ok(place) = self.chat_source(project) else {
+            // Its own repository comes back as another `.git`.
+            return vec![source.clone(), source.join(".git")];
         };
         let workspace = place.workspace();
         let runtime = crate::launch::SessionRuntime::Sandbox;
@@ -231,23 +242,23 @@ impl Daemon {
         files
     }
 
-    /// What the chats of `scope`'s project (or the Assistant) follow until the user chooses otherwise, read now.
-    fn chat_defaults(&self, scope: &ChatScope) -> Result<ChatDefaults, ConfigError> {
-        let config = self.chat_config(scope)?;
+    /// What the chats of `subject`'s project (or the Assistant) follow until the user chooses otherwise, read now.
+    fn chat_defaults(&self, subject: &ChatSubject) -> Result<ChatDefaults, NoConfig> {
+        let config = self.chat_config(subject)?;
         Ok(ChatDefaults {
-            gates: configured_gates(&config),
+            gates: configured_gates(&config).unwrap_or(Gates::ALL_WAIT),
             models: configured_models(&config).unwrap_or_default(),
         })
     }
 
     /// The list shows `worked` from now on, and is sent again when that's something else, or something changed meanwhile.
-    fn show_defaults(&self, source: Option<PathBuf>, (from, worked): (Inputs, Option<ChatDefaults>)) {
+    fn show_defaults(&self, project: Option<ProjectId>, (from, worked): (Inputs, Option<ChatDefaults>)) {
         let trust = lock(&self.state).trust_changes();
         let read = worked.is_some();
-        let defaults = worked.unwrap_or_default();
+        let defaults = worked.unwrap_or_else(ChatDefaults::unknown);
         let again = {
             let mut all = lock(&self.shown_defaults.0);
-            let shown = all.entry(source).or_default();
+            let shown = all.entry(project).or_default();
             let again = shown.defaults != defaults || from.changed(trust);
             *shown = Shown {
                 defaults,

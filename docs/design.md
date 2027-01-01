@@ -822,7 +822,7 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
   hasn't decided its repository's trust (asked before any prompt), else `{state: "ready", project: {id, path, name,
   workflows, tracker, defaults: {checkout, runtime, choice}, first_open}}`. `workflows` is `off`, `not_set_up` (on, but the source checkout has no `.piton/`: a
   candidate for project setup), or `ready`; `tracker` is `available` when there's a tracker or a GitHub forge, and with workflows off when there's a forge.
-  `first_open` is true when Piton has never worked in it: no session was ever created there (its `last_used_at` in the state database) and its chat never had a message (a favorite's chat is saved before it's used). Never where two projects' repositories were at its path: the chat there can't start. Computed under the trust the user gave. Where the flow goes next is its trigger's,
+  `first_open` is true when Piton has never worked in it: no session was ever created there (its `last_used_at` in the state database) and its chat never had a message (a favorite's chat is saved before it's used). Computed under the trust the user gave. Where the flow goes next is its trigger's,
   never the project's, with one exception: New Session's empty prompt on a `first_open` project opens the project's
   chat instead ("Chats").
 - `workspaces.tree` lists grouping folders and projects only: workers and the `<repo>.workers` folders that hold
@@ -902,7 +902,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   checked as a new one is, never its project. The box serializes these changes separately from text saves, including changes while
   a save or image creates the draft. A text edit follows the host's target unless a local choice is pending.
   The box won't submit with an unconfirmed change. New-session drafts are in the session list's `drafts`; a session's in its entry's `draft`.
-  A message sent from a session's box ends its draft; a session's draft goes with it.
+  A message sent from a session's box ends its draft; a session's draft goes with it. An item's first prompt that joins its parent's
+  running chat leaves the chat's own draft.
 - **A draft's project** is its number with the host that counts it (`project::identity::ProjectOnHost`), which the apps have from
   `project.open` and from the draft. A request names it so, or by a folder, `{path}` (`DraftProject`): the CLI, the daemon's own
   callers, and an app's queue from before projects had numbers ("Client storage"). `daemon/places.rs` finds its source (`target_source`), and
@@ -1091,14 +1092,24 @@ and the session view (below).
 
 ### Chats
 
-A chat is a standing conversation the daemon keeps for a scope (`cli/src/chat/`, `daemon/chats.rs`). It's opened, not
-created: it exists for its scope, and its pi starts on its first prompt, through the creation route ("Sessions").
+A chat is a standing conversation the daemon keeps about one subject (`cli/src/chat/`, `daemon/chats/`). It's opened, not
+created: it exists for its subject, and its pi starts on its first prompt, through the creation route ("Sessions").
 The project's chat discusses, files work, and starts sessions, fire and forget: it doesn't follow or manage them;
 threads ("Threads" below) are its focused siblings at the source. Only a parent's chat manages.
 
-- **Scope**, a sum type: `app` (Piton itself); `project {project}`; `parent {project, item}` (the project by its source's path; in the apps' protocol, `{id, name, path}` as sent, the number as asked for), an Epic or parent Task the
-  project's relations record (anything else is refused, `not_a_parent`). One chat per scope (the state database's
-  `chats`, unique by the scope's key: the app; the source; the source and the item's id).
+- **Subject** (`ChatSubject`), a sum type: `app` (Piton itself); `project {project}`; `parent {project, item}`, an Epic or
+  parent Task the project's relations record (anything else is refused, `not_a_parent`); `scope {scope}`, only the room for
+  it: nothing opens or shows one yet (#1089). The project is `{id, name, path}` as sent to the apps, its number as asked for, and
+  its source's path for an agent. One chat per subject (the state database's `chats`: the app's, one for each project, one for
+  each item of a project, one for each scope). Its number is never given to another chat, also after it was deleted.
+- **Whose it is:** its project's, by number, whatever repository is in the folder ("Projects and folders"). It starts,
+  resumes, and reads its configuration only where its project's own repository is (`Daemon::chat_source`), or where the user
+  moved it with a link left behind. So two projects that had one folder each have their own chats, memories, and archives,
+  and find them again once their repository is back. While the configuration can't be had:
+  - **gates** it decides all wait, and changing one of a chat that follows it is refused: the others would be kept as a guess;
+  - **an agent's memory writes and history search** are refused while another repository is there, since the settings may
+    forbid them. The user's own memory edits aren't. A file that can't be read leaves the defaults;
+  - **no rotation** by the gap or the budget while another repository is there.
 - **Where it runs:**
   - the Assistant: Piton's own folder, `$XDG_DATA_HOME/piton/chat` (else `~/.local/share/piton/chat`; `chat` beside
     the state folder when a debug build's socket is moved), outside the state folder the sandbox closes, made a Git
@@ -1113,10 +1124,12 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
   (`chat_file`). The chat's session key comes back in `chat.open`'s entry, and the per-session requests (watch,
   answer, decide, abort, models, retry) work on it as on any session. Stopping, resuming, and daemon restarts work as
   for any session.
-- **The chain:** the chat's pi files in order (`chat_links`), each with when it started, when its last message was
+- **The chain:** the chat's pi files in order (their `conversations` rows, "Sessions and conversations"), each with its place, when it started, when its last message was
   (`last_message_at`, from the session's `message_at` while it's current, so a new file starts with none), when it
   ended, and whether the archive has it. The daemon follows the session's pi file (`pi_identity`): a new file closes
-  the current link and starts one. A link closed without a message was never written by pi (pi writes a session's file
+  the current link and starts one. Back on an earlier file (an extension, or Piton stopped between two saves), that link goes on
+  as the last one, in a new place, and leaves the archive until it's closed again. A file another chat has (an extension
+  switched pi to it) doesn't join the chain. A link closed without a message was never written by pi (pi writes a session's file
   at its first run) and is dropped. `pi --session` on a file that doesn't exist yet starts an empty session on that
   path (`docs/pi-findings.md`), so a restart between a rotation and the next prompt keeps the link. Each link records
   why it started (`reason`): `idle_gap`, `token_budget`, `clear`, or `pi` (pi's own new conversation,
@@ -1145,10 +1158,10 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
   `warning`, and the agent may shrink it but not grow it (`over_budget`). With `write_mode = "manual"` every agent
   write is refused (`manual`); the other modes are the chat extension's behavior.
 - **Settings:** `[chats]` ("Config files" in `docs/daemon.md`), read at each decision: the global file for the app's
-  chat, the project's chain for the others.
+  chat, its project's chain for the others.
 
 **The list** (`daemon/chats/list.rs`): the `sessions` broadcast carries `chats`, the app's first, then by name: `{chat,
-scope, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's: "Assistant" for the app's, "‹project›'s
+subject, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's: "Assistant" for the app's, "‹project›'s
 agent" for a project's (a bare apostrophe after a name ending in "s": "Notes' agent"), a parent's own title.
 `parent` is a parent's kind (`epic` or `task`): the relations', else the one kept with the chat when it was started or
 opened. `session` is its session's list entry while it has
@@ -1163,8 +1176,8 @@ chain or last message changes. Its groups are headed by the parents' chats ("Ses
 
 The `view` protocol's requests:
 
-- `chat.open {scope}` → `{chat, scope, session?, settings, memory: {size, budget, warning?}}`: `session` is its
-  session's list entry once it has one. No pi starts. A parent's scope is checked as a new session's item is
+- `chat.open {subject}` → `{chat, subject, session?, settings, memory: {size, budget, warning?}}`: `session` is its
+  session's list entry once it has one. No pi starts. Refused while another project's repository is in the folder. A parent's item is checked as a new session's item is
   ("Parents start in their chat"): an Epic the tracker names opens before its first `/epic` run records it; a plain
   Task is refused (`not_a_parent`).
 - `chat.send {chat, message_id, text, mode?, draft?}`: the first message creates the session (`{session}`, or
@@ -1180,7 +1193,7 @@ The `view` protocol's requests:
 - `chat.choose {chat, models, over?}` → the chat's view. `over` is the default the app showed when the user changed a part of
   it: refused (`default_changed`) when the default is another now, or the chat has its own models, so no other part is kept as the user's own unseen. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
   its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
-  `{kind: "default"}`: the chat follows `[sessions.defaults] models` of its scope's configuration (the global file for
+  `{kind: "default"}`: the chat follows `[sessions.defaults] models` of its project's configuration (the global file for
   the Assistant), which every chat does until the user chooses. A chat's entry and `chat.open` carry `models: {chosen,
   default}`, `default` being what the configuration says now.
   - **A choice applies at once:** a live session takes it from its next turn (through `session.choose`), a failed first
@@ -1219,7 +1232,7 @@ message details, not its text.
 
 A chat session's agent asks over its channel (`agent/chats.rs`, `{type: "chat", op}`, pi's process only):
 
-- `{kind: "state"}` → `{chat, scope, settings, previous?: {file, ended_at}}`: `previous` is the latest closed link
+- `{kind: "state"}` → `{chat, subject, settings, previous?: {file, ended_at}}`: `previous` is the latest closed link
   with a message, from the saved chain, so the extension learns it after a restart too.
 - `{kind: "history_search", query, after?, before?}` → `{hits: [{file, turn, at, snippet}]}`: ranked by `bm25`, each
   word of the query a term (its own syntax never applies), capped by `history_search`'s `results` and `result_length`.
@@ -1231,7 +1244,7 @@ A refused op answers `{type: "chat_refused", error}` (`error.kind`, and a memory
 `error.error`), apart from the channel's `refused`, which means the request wasn't handled at all.
 
 **The chat extension** (`pi/extensions/chat/`) is the chat's side in pi. A session's `facts` carry its `owner`
-(`standalone`, or `chat {chat, scope}`, from the record at launch); the extension registers only in a chat's session,
+(`standalone`, or `chat {chat, subject}`, from the record at launch); the extension registers only in a chat's session,
 with the settings `state` answers:
 
 - **Stamp** (every chat with `timestamps`): the user message gets `[date time offset, gap since the last message]` through
@@ -1247,7 +1260,7 @@ with the settings `state` answers:
   `remember` and `forget` follow the write mode (`always-ask` asks for an approval; `manual` has no tools).
 - **History** (rotating chats with search on): `history_search` and `history_read` over the ops above. The search
   matches words, not meaning (meaning-based search is #740).
-- **Role** (every chat, `role.ts`): a `<piton>` note on what the agent is for, by scope. The Assistant helps with
+- **Role** (every chat, `role.ts`): a `<piton>` note on what the agent is for, by its subject. The Assistant helps with
   Piton itself: it answers from Piton's MCP server (built into every session, "MCP server" in `docs/daemon.md`) and changes
   configuration only through its `set`; its session loads no workflows (below). A project's chat is the project's
   agent: it discusses what to build, files work, and starts sessions the user asks for; it never implements, and by
@@ -1256,7 +1269,7 @@ with the settings `state` answers:
   at any `.piton/` level replaces Piton's text (one line stays: it starts sessions, which implement), and
   `APPEND_PROJECT_AGENT[.local].md` adds to it; both render as the user's own content, read at each run. A thread
   takes the same text under its own heading, with `THREAD[.local].md` and `APPEND_THREAD[.local].md`. A parent's
-  chat, headed "Your role: manager of Epic #427 ‹title›" (or of a parent Task, from the facts' `scope.parent`), manages its Epic or parent Task: it runs the
+  chat, headed "Your role: manager of Epic #427 ‹title›" (or of a parent Task, from the facts' `subject.parent`), manages its Epic or parent Task: it runs the
   parent's workflow and, once the user asks, drives it (the workflows' `references/driving.md`: starting Tasks within
   the grant and the limit, answering children's questions, starting what each Done unblocks, finishing the parent).
   The project's and the parent's roles say the project's earlier work is in its tracker and forge.
@@ -1397,8 +1410,8 @@ session, that session's screen in any state (its conversation, read-only with Re
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
 `/project-setup`) when the project's workflows are `not_set_up`; that box's message goes through `chat.send`, asking
 the project's trust question first when it needs one. ⌘T lists chats with the sessions. Choosing a project Piton has
-never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.projectChat`), but not where two projects'
-repositories were at its path: no session starts for that chat (`first_open`).
+never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.projectChat`, by `first_open`). A new prompt's
+chats are those of the project its target names by number (`Store.project(_:)`), never found by its path.
 
 - **One conversation:** scrolling up pages into the chat's earlier sessions ("One conversation across sessions"
   above). A `rotation` item is a dated divider with why the new session started: "cleared" (in the accent), "long
@@ -1481,9 +1494,9 @@ threads are no one's parent.
   session by key. `agent {agent}` is any agent of the sender's project by its global address (`AgentAddress`:
   `project`, the sender's project's chat, saved when it has none; `chat {chat}`; `session {session}`, a chat's
   session meaning its chat): refused `other_project`, `to_self`, `no_such_agent`, or `recipient_gone` (archived).
-  Everyone reached is of the sender's own project, by its number: where two projects' repositories were at one path, a session
-  of the other one is no child, and a chat, kept by the path, is the project's whose session it has, else nobody's
-  (`other_project`).
+  Everyone reached is of the sender's own project, by its number, or the chat that started it. Where two projects' repositories
+  were at one path, the relations, kept by it, don't say whose a parent is: one without a chat in the sender's project is
+  `other_project`.
   Refusals are typed: `no_parent`, `no_such_child`, `not_a_parent`, `other_project`, `to_self`, `no_such_agent`,
   `not_a_question`, `already_answered`, `recipient_gone`, `too_long` (64 KiB), `empty`.
 - **Listing agents** (`messages/agents.rs`, `Daemon::project_agents`): `{kind: "list_agents"}` on `message_send`
@@ -1957,7 +1970,7 @@ They're built off the connection's loop, one at a time, and sent when they diffe
 meanwhile makes one more after it. A list can so be older than a reply sent before it; for drafts, `draft_revision` says so
 ("Drafts"). Building one starts no program, since every session's every change builds one for each connected app: a debug build
 fails where one is started (`open_files::without_programs`), a release build logs it. What takes Git or fnox is worked out
-in the background and kept for showing: the default models and gates of each chat's scope (`chats/shown_defaults.rs`) and
+in the background and kept for showing: the default models and gates of each chat's project (`chats/shown_defaults.rs`) and
 which projects the favorites are (`chats/list.rs`). A list shows the last ones, checks by the file system alone whether
 the settings' and fnox's files, Git's index, `HEAD`, or last fetch, or a trust record changed since, and if so has them
 worked out again; the list is sent again when they're others. They're at most five minutes old, and one that couldn't be read
@@ -4346,8 +4359,9 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   shallow clone, no Git) and no other one of that project there says otherwise; else it's a new project's. So a fresh clone keeps the project's sessions, and an unrelated repository starts its own.
   That decides whose sessions, never what's trusted. The Assistant's folder has a row for each repository too, and no project.
 - **What belongs to a project** by its number, such as a session, is refused while another project's repository is at its
-  path (`Daemon::belongs`), and lists it under its own project. A chat is kept only by a path: once two projects'
-  repositories were there, no new session starts for it.
+  path (`Daemon::belongs`), and lists it under its own project. So is a chat ("Chats").
+- **Workflow entities are still kept by a path.** Once two projects' repositories were there (`State::path_shared`), a
+  recorded parent makes no chat by itself: it gets one when it's opened or started.
 - A path can change without a new number, though nothing follows a moved folder yet:
   the new place is a new project, and the sessions of its missing workers are archived, or removed when they never had a
   conversation.
@@ -4375,7 +4389,10 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   conversation. A file another session is on keeps the name that session has, and the other name gets a row of its own.
 - Two sessions can be on one file, when an extension switched one of them there inside pi. It's still one conversation, and both
   sessions name it.
-- A chat's files are in `chat_links` too, which is what chats read.
+- **A file in a chat's chain** is a conversation with the chat's number (`state/chats.rs`). Its `position` is its place in the
+  chain, and its times are the chain's: saving a session never changes them, and saving a chat never changes whose session the
+  file is. It's in one chat's chain at most, by whatever name it's reached. It stays when its session is deleted, and goes
+  with its chat unless a session has it. `reason`, `message_at`, and `indexed` are only for these.
 - Each save or deletion of a session's rows is one transaction. pi's file is removed before them.
 
 **Whose checkout is at a path** has one owner: `project/place.rs` (`CheckoutPlace`, a checkout that was looked at) and
@@ -4429,7 +4446,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   unrecorded: no item, and no parent's work claims it.
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git
   configuration, read when it's needed. A deletion is kept under its folder's number, and still removes only the folder on disk
-  it was agreed to for. Host answers for project apps, chats, and relations still
+  it was agreed to for. Host answers for project apps and relations still
   refer to a project by its path.
 
 **Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Nothing calls it yet:
@@ -5193,7 +5210,8 @@ launch and kept on the session's handle:
 - `workspace`: the folder pi runs in, its checkout, and the checkout's relation (`{"kind": "source"}` or
   `{"kind": "worker", "source", "name"}`). The worker root and project slug join it with the data folder for workers
   (#340).
-- `owner`: whose session it is, `{"kind": "standalone"}` or a chat's `{"kind": "chat", "chat", "scope"}` ("Chats").
+- `owner`: whose session it is, `{"kind": "standalone"}` a thread's `{"kind": "thread", "chat", "source"}`, or a chat's
+  `{"kind": "chat", "chat", "subject"}` ("Chats").
 - `gates`: which workflow gates wait for the user, `{plan, submit, ship}` ("Gates"): the session's, or its chat's. Unlike
   the rest, read live from the record (as `reviewers` is), so the user's change applies to the agent's next gate
   decision. The channel has no request that changes them.

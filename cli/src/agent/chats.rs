@@ -18,7 +18,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChatOp {
-    /// The chat, its scope and settings, and the session before the current one.
+    /// The chat, its subject and settings, and the session before the current one.
     State {},
     /// The archive's best turns for `query`, between `after` and `before` (Unix ms) when given.
     HistorySearch {

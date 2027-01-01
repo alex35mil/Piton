@@ -246,7 +246,7 @@ impl Daemon {
     fn found_chat(&self, chat: &Chat) -> Option<FoundSession> {
         let found = FoundSession::chat(chat, &self.records.all())?;
         Some(FoundSession {
-            project: chat.scope.source().and_then(|source| self.project_ref(source)),
+            project: chat.subject.project().cloned(),
             ..found
         })
     }
@@ -384,7 +384,7 @@ impl FoundSession {
         Some(FoundSession {
             session: session.key,
             place,
-            title: Some(chat_name(&chat.scope)),
+            title: Some(chat_name(&chat.subject)),
             project: None,
         })
     }
@@ -512,7 +512,7 @@ fn read(index: &mut Index, file: &Path, of: FileOf) {
 mod tests {
     use super::*;
     use crate::{
-        chat::ChatScope,
+        chat::ChatSubject,
         session::{Lifecycle, SessionKind},
     };
 
@@ -555,8 +555,8 @@ mod tests {
     fn chat(session: Option<SessionKey>, place: ChatPlace) -> Chat {
         Chat {
             id: 3,
-            scope: ChatScope::Project {
-                project: "/p/app".into(),
+            subject: ChatSubject::Project {
+                project: crate::chat::tests::project(1, "/p/app"),
             },
             created_at: 0,
             session,

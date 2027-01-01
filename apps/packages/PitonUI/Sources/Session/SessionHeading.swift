@@ -57,7 +57,7 @@ struct SessionHeading: View {
 
     /// A chat's project line: a parent's chat's project; none for a project's (its name is the project's) or the app's.
     static func project(of chat: ChatEntry) -> String? {
-        switch chat.scope {
+        switch chat.subject {
         case .parent(let project, _): project.name
         case .app, .project: nil
         }
