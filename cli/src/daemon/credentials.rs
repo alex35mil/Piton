@@ -1,6 +1,7 @@
 //! Refreshing credentials behind fnox's proxy: the proxy reads each secret once when a session starts, and fnox's daemon
 //! (when the user turns it on) keeps serving a value until it's cleared. A refresh clears the chosen secrets from fnox's
-//! daemon, then restarts the live sessions whose proxy rules use them, each on its file (the conversation stays).
+//! daemon, then restarts the live sessions whose proxy rules use them, each on its file (the conversation stays). The
+//! daemon's own tokens (`tracker/tokens.rs`) are forgotten with any refresh, and are reason enough for one.
 //!
 //! Restarts never cut a turn: when any affected session is busy (working, waiting for an answer, stopping), the client
 //! asks the user first, and the refresh then waits until every one of them is idle at the same moment. The wait is the
@@ -61,9 +62,10 @@ pub struct InUse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Listing {
-    /// No live session runs behind fnox's proxy: nothing to refresh.
+    /// No live session runs behind fnox's proxy, and the daemon keeps no token: nothing to refresh.
     FnoxOff,
     Ready {
+        /// None when it's only for the daemon's own tokens.
         secrets: Vec<InUse>,
         /// The live sessions behind the proxy, for the titles.
         sessions: Vec<Affected>,
@@ -120,7 +122,7 @@ pub enum Reply {
 /// Why a refresh is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum RefreshError {
-    #[error("no live session runs behind fnox's proxy")]
+    #[error("no live session runs behind fnox's proxy, and Piton keeps no token")]
     FnoxOff,
     #[error("no live session uses those secrets")]
     NoSessions,
@@ -222,6 +224,17 @@ impl Refresh {
     }
 }
 
+/// How often the daemon looks for tokens nobody used for long.
+const UNUSED_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Forgets the daemon's tokens once nobody used them for a while.
+pub(super) async fn forget_unused_tokens(daemon: Arc<Daemon>) {
+    loop {
+        tokio::time::sleep(UNUSED_EVERY).await;
+        daemon.tokens.forget_unused(crate::session::now_ms());
+    }
+}
+
 impl Daemon {
     /// `handle`'s status as a refresh counts it: one that's still starting is working, on its start and then on its first
     /// prompt, which a restart would lose.
@@ -261,7 +274,7 @@ impl Daemon {
     /// `credentials.list`: the secrets the live sessions' proxies use, each with its sessions.
     pub fn credentials(&self) -> Listing {
         let behind = self.behind_proxy();
-        if behind.is_empty() {
+        if behind.is_empty() && self.tokens.is_empty() {
             return Listing::FnoxOff;
         }
         let mut secrets: BTreeMap<String, Vec<SessionKey>> = BTreeMap::new();
@@ -328,7 +341,8 @@ impl Daemon {
     /// are idle; otherwise `busy` (without `wait`) or a waiting refresh.
     pub async fn refresh_credentials(self: &Arc<Self>, secrets: Secrets, wait: bool) -> Result<Reply, RefreshError> {
         let behind = self.behind_proxy();
-        if behind.is_empty() {
+        let keeps_none = self.tokens.is_empty();
+        if behind.is_empty() && keeps_none {
             return Err(RefreshError::FnoxOff);
         }
         let affected: Vec<(Affected, Runner)> = behind
@@ -336,7 +350,7 @@ impl Daemon {
             .filter(|(_, names, _)| secrets.covers(names))
             .map(|(affected, _, runner)| (affected, runner))
             .collect();
-        if affected.is_empty() {
+        if affected.is_empty() && keeps_none {
             return Err(RefreshError::NoSessions);
         }
         let busy: Vec<Affected> = affected
@@ -358,17 +372,28 @@ impl Daemon {
         // Cleared first: a session started while the refresh waits reads the new values, and a failed clear changes
         // nothing.
         let mut runners: Vec<Runner> = Vec::new();
-        for (_, runner) in &affected {
+        for runner in affected
+            .iter()
+            .map(|(_, runner)| runner)
+            .chain(&self.tokens.read_with())
+        {
             if !runners.contains(runner) {
                 runners.push(runner.clone());
             }
         }
-        let clear = secrets.clear();
-        for runner in &runners {
-            match runner.clear(&clear).await? {
-                Cleared::NotRunning => crate::log!("credentials: fnox's daemon isn't running; nothing to clear"),
-                Cleared::Cleared => crate::log!("credentials: cleared {clear:?} from fnox's daemon"),
-            }
+        let cleared = clear_all(&runners, &secrets.clear()).await;
+        match (&cleared, &secrets) {
+            (Ok(()), Secrets::All) => self.tokens.refreshed(),
+            // The daemon's own go all the same. Which fnox may still have them stays known, for the next time.
+            (Ok(()), Secrets::Named { .. }) | (Err(_), _) => self.tokens.forget(),
+        }
+        cleared?;
+        if affected.is_empty() {
+            crate::log!("credentials: the daemon's own tokens are forgotten; no session uses a secret");
+            return Ok(Reply::Done(Outcome {
+                restarted: Vec::new(),
+                failed: Vec::new(),
+            }));
         }
         let keys: Vec<SessionKey> = affected.iter().map(|(a, _)| a.session).collect();
         let sessions: Vec<Affected> = affected.into_iter().map(|(a, _)| a).collect();
@@ -460,6 +485,17 @@ impl Daemon {
         );
         outcome
     }
+}
+
+/// Clears `which` from the daemon of each of the `runners`, up to the first that fails.
+async fn clear_all(runners: &[Runner], which: &Clear) -> Result<(), crate::launch::fnox::FnoxError> {
+    for runner in runners {
+        match runner.clear(which).await? {
+            Cleared::NotRunning => crate::log!("credentials: fnox's daemon isn't running; nothing to clear"),
+            Cleared::Cleared => crate::log!("credentials: cleared {which:?} from fnox's daemon"),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

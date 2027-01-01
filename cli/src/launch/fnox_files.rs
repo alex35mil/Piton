@@ -306,6 +306,17 @@ fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     }
 }
 
+/// A hash over `files`, each with its path, as they are now. One that can't be read is one fnox can't read either.
+pub fn hash(files: &[PathBuf]) -> String {
+    let mut hash = Sha256::new();
+    for file in files {
+        let own = read_file(file).map_or_else(|_| "unread".into(), |bytes| sha256(&bytes));
+        let path = file.to_string_lossy();
+        hash.update(format!("{}:{path}{own}\n", path.len()));
+    }
+    hex(&hash.finalize())
+}
+
 /// Where fnox runs for a launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Folder {

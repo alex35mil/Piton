@@ -557,6 +557,40 @@ impl WorkspaceTrust {
         Ok(true)
     }
 
+    /// Whether it decides the same as `earlier`, which was read for the same checkout before: the user's answers, whose
+    /// files count, and which repositories they come from.
+    pub fn decides_as(&self, earlier: &Self) -> bool {
+        let same = |now: &Decided, then: &Decided| {
+            now.inputs.about == then.inputs.about && now.inputs.source == then.inputs.source && now.state == then.state
+        };
+        let above = |(folder, now): &(PathBuf, Option<_>), (before, then): &(PathBuf, Option<_>)| {
+            let goes_on = match (now, then) {
+                (Some(now), Some(then)) => crate::project::repository::SettingsSource::continues(now, then),
+                (None, None) => true,
+                (Some(_), None) | (None, Some(_)) => false,
+            };
+            folder == before && goes_on
+        };
+        self.kept == earlier.kept
+            && self.decisions().count() == earlier.decisions().count()
+            && self
+                .decisions()
+                .zip(earlier.decisions())
+                .all(|(now, then)| same(now, then))
+            && self.above.len() == earlier.above.len()
+            && self
+                .above
+                .iter()
+                .zip(&earlier.above)
+                .all(|(now, then)| above(now, then))
+            && self.fnox_from.len() == earlier.fnox_from.len()
+            && self
+                .fnox_from
+                .iter()
+                .zip(&earlier.fnox_from)
+                .all(|(now, then)| now.continues(then))
+    }
+
     /// Whether something pi would load came to where there was nothing to ask about. Only a start asks: pi loads the
     /// project's own files there, and nobody was asked about these.
     pub fn gained(&self) -> bool {

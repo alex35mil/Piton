@@ -17,7 +17,14 @@ pub(super) struct TrackerReads<'d, T, W> {
     pub workers: W,
     pub standing: Box<StandingOf<'d>>,
     pub launch_trust: Box<LaunchTrustOf<'d>>,
+    pub project: Box<ProjectOf<'d>>,
 }
+
+/// A place's project.
+type ProjectOf<'d> = dyn Fn(&CheckoutPlace) -> Result<Option<crate::project::identity::ProjectId>, crate::launch::LaunchError>
+    + Send
+    + Sync
+    + 'd;
 
 /// What a launch in a place follows.
 type LaunchTrustOf<'d> = dyn Fn(&CheckoutPlace, crate::trust::WorkspaceTrust) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
@@ -42,6 +49,7 @@ impl Daemon {
             workers: |place: &CheckoutPlace| self.place_worker_rows(place),
             standing: Box::new(|place: &CheckoutPlace, subject: &Subject| self.standing(place, subject)),
             launch_trust: Box::new(|place: &CheckoutPlace, files| self.launch_trust(place, files)),
+            project: Box::new(|place: &CheckoutPlace| Ok(self.project_of(place)?.project)),
         }
     }
 
@@ -63,6 +71,8 @@ impl Daemon {
             workers: &reads.workers,
             standing: &*reads.standing,
             launch_trust: &*reads.launch_trust,
+            project: &*reads.project,
+            tokens: &self.tokens,
         }
     }
 

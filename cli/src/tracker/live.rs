@@ -97,13 +97,21 @@ pub async fn read(
     blocker: Option<&TrackerItemId>,
 ) -> Live {
     let mut timings = super::Timings::default();
-    match super::target(context, workspace, &mut timings).await {
-        Ok(Target::Roles(roles)) => read_from(*roles, items, pulls, blocker).await,
-        Ok(Target::WorkflowsOff(_) | Target::NoTracker(_)) => Live::default(),
-        Err(e) => Live {
-            problems: vec![(ListedRole::Tracker, e.to_string())],
-            ..Live::default()
-        },
+    let mut tries = super::Tries::new(context, workspace);
+    loop {
+        let live = match tries.target(&mut timings).await {
+            Ok(Target::Roles(roles)) => read_from(*roles, items, pulls, blocker).await,
+            Ok(Target::WorkflowsOff(_) | Target::NoTracker(_)) => Live::default(),
+            Err(e) => {
+                return Live {
+                    problems: vec![(ListedRole::Tracker, e.to_string())],
+                    ..Live::default()
+                };
+            }
+        };
+        if tries.answered().await {
+            return live;
+        }
     }
 }
 
@@ -471,7 +479,7 @@ async fn aliased_read(
             }
             let query = format!("query({}) {{ {fields}}}", params.join(", "));
             Ok(client
-                .data_by_alias(Authorization::Key, &query, Value::Object(variables), &[])
+                .data_by_alias(Authorization::KeyOrBearer, &query, Value::Object(variables), &[])
                 .await?)
         }
     }

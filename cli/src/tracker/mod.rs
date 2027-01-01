@@ -8,7 +8,8 @@
 //! [`target`] is the only place that makes a connection. It goes to github.com, Linear, or a server the user agreed to
 //! (`crate::agreements`); before that agreement the credential isn't even looked for.
 //!
-//! The credential's value lives only for the request: it's never cached, stored, logged, or part of an error or reply.
+//! The credential's value is kept only in the daemon's memory ([`tokens`]): it's never stored, logged, or part of an error
+//! or reply. A request that had to read one starts its checks over, so each token is used right after all of them.
 
 mod blocking;
 pub mod connection;
@@ -21,13 +22,17 @@ pub mod live;
 pub mod publish;
 mod query;
 mod rank;
+mod tokens;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use serde::Serialize;
 
-use self::credential::Access;
-pub use self::credential::CredentialError;
+pub use self::{credential::CredentialError, tokens::Tokens};
+use self::{
+    credential::{Access, Found},
+    tokens::Token,
+};
 use crate::{
     address::{self, Named, Scheme, Server},
     agreements::{
@@ -44,7 +49,8 @@ use crate::{
             tracker::{GitHubTracker, StatusValues, TrackerProvider},
         },
     },
-    project::place::CheckoutPlace,
+    launch::{fnox::Clear, fnox_daemon::Cache},
+    project::{identity::ProjectId, place::CheckoutPlace},
     relations::TrackerItemId,
 };
 
@@ -350,6 +356,10 @@ pub enum TrackerError {
     Agreements(#[from] crate::state::StateError),
     #[error("{0}")]
     NotFound(String),
+    #[error(
+        "the project's settings, or what you answered about them, kept changing while its token was read; try again"
+    )]
+    KeepsChanging,
 }
 
 /// What reading a tracker needs from the daemon.
@@ -381,6 +391,10 @@ pub struct Context<'a> {
                 + Send
                 + Sync
         ),
+    /// A place's project, by its number.
+    pub project: &'a (dyn Fn(&CheckoutPlace) -> Result<Option<ProjectId>, crate::launch::LaunchError> + Send + Sync),
+    /// The tokens the daemon keeps.
+    pub tokens: &'a Tokens,
 }
 
 /// What a request reads from its workspace: nothing to read, or the roles that are on, each with its credential (or
@@ -565,24 +579,163 @@ async fn timed<T>(slot: &mut Option<std::time::Duration>, step: impl std::future
     out
 }
 
-/// A client for `access`, its credential read now.
+/// How often a request starts its checks over because it had to read a token: once for each role's, and once more when
+/// something changed meanwhile.
+const ROUNDS: usize = 3;
+
+/// One try of a request, over its rounds.
+struct Request {
+    /// Whether a secret may be one that fnox's daemon kept.
+    cache: Cache,
+    /// How often it waited for a read, also for one that failed: what was checked before each says nothing after it.
+    waited: usize,
+    /// The tokens it read itself.
+    read: Vec<Arc<Token>>,
+    /// Why a role can't be read, from an earlier round: it isn't tried again.
+    failed: Failed,
+}
+
+#[derive(Default)]
+struct Failed {
+    tracker: Option<TrackerError>,
+    forge: Option<TrackerError>,
+}
+
+impl Request {
+    fn new(cache: Cache) -> Self {
+        Self {
+            cache,
+            waited: 0,
+            read: Vec::new(),
+            failed: Failed::default(),
+        }
+    }
+}
+
+impl Target {
+    /// What its clients send.
+    fn sent(&self) -> Vec<Arc<http::Sent>> {
+        match self {
+            Target::WorkflowsOff(_) | Target::NoTracker(_) => Vec::new(),
+            Target::Roles(roles) => {
+                let tracker = roles.tracker.iter().flatten().map(|c| &c.client);
+                let forge = roles.forge.iter().flatten().map(|c| &c.client);
+                tracker.chain(forge).map(|client| client.sent().clone()).collect()
+            }
+        }
+    }
+
+    /// Why its roles can't be read.
+    fn failed(self) -> Failed {
+        match self {
+            Target::WorkflowsOff(_) | Target::NoTracker(_) => Failed::default(),
+            Target::Roles(roles) => Failed {
+                tracker: roles.tracker.and_then(Result::err),
+                forge: roles.forge.and_then(Result::err),
+            },
+        }
+    }
+}
+
+/// Asking for something at `place`, a second time when a service refused a token that was kept: it's forgotten, and may have
+/// been replaced. Only when nothing else went wrong with a token, so no role's is read twice (but for
+/// one that another request read at the same moment). A try that was refused changed
+/// nothing there.
+struct Tries<'a> {
+    context: &'a Context<'a>,
+    place: &'a CheckoutPlace,
+    request: Request,
+    sent: Vec<Arc<http::Sent>>,
+}
+
+impl<'a> Tries<'a> {
+    fn new(context: &'a Context<'a>, place: &'a CheckoutPlace) -> Self {
+        Self {
+            context,
+            place,
+            request: Request::new(Cache::Use),
+            sent: Vec::new(),
+        }
+    }
+
+    /// What there is to read, for the next try.
+    async fn target(&mut self, timings: &mut Timings) -> Result<Target, TrackerError> {
+        let found = target(self.context, self.place, &mut self.request, timings).await?;
+        self.sent = found.sent();
+        Ok(found)
+    }
+
+    /// Whether the try's answer is the one: else there's another try, past what fnox's daemon kept.
+    async fn answered(&mut self) -> bool {
+        let outdated = forget_refused(self.context, &self.sent, &self.request).await;
+        match (self.request.cache, outdated) {
+            (Cache::Use, true) => {
+                self.request = Request::new(Cache::Skip);
+                false
+            }
+            (Cache::Use, false) | (Cache::Skip, _) => true,
+        }
+    }
+}
+
+/// Forgets those of the `sent` tokens that this try was refused with. One that was kept from before `request` is forgotten by
+/// fnox's daemon too, which would give it again. Whether another try may go better: one was kept, and no other token was
+/// refused right after `request` read it, or couldn't be read.
+async fn forget_refused(context: &Context<'_>, sent: &[Arc<http::Sent>], request: &Request) -> bool {
+    let mut outdated = false;
+    let mut all_read = request.waited == request.read.len();
+    for token in sent.iter().filter(|sent| sent.is_refused()).map(|sent| &sent.token) {
+        let secret = context.tokens.refused(token);
+        if request.read.iter().any(|read| Arc::ptr_eq(read, token)) {
+            all_read = false;
+            continue;
+        }
+        outdated = true;
+        if let Some(secret) = secret {
+            crate::log!("tracker: {} was refused, and is forgotten", secret.name);
+            let clear = Clear::Secrets(vec![secret.name]);
+            if let Err(e) = secret.proxy.runner().clear(&clear).await {
+                crate::log!("tracker: {e}");
+            }
+        }
+    }
+    outdated && all_read
+}
+
+/// A client for `access`, which `allowed` says again is allowed.
 async fn connect(
     context: &Context<'_>,
     place: &CheckoutPlace,
     lookups: &credential::Lookups,
-    access: &Access,
+    (role, access): (ListedRole, &Access),
+    request: &mut Request,
     timings: &mut Timings,
+    allowed: impl Fn() -> Result<(), TrackerError>,
 ) -> Result<http::Client, TrackerError> {
     // What `access` was decided from, the remotes and the user's answers, was read by now.
     confirmed(place)?;
-    let secret = timed(
+    let found = timed(
         &mut timings.credential,
-        credential::resolve(context, place, lookups, access),
+        credential::resolve(context, place, lookups, role, access),
     )
-    .await?;
-    // It may have taken long.
+    .await;
+    let token = match found {
+        Ok(Found::Kept(token)) => token,
+        // This round doesn't count any more.
+        Ok(Found::Read(token)) => {
+            request.waited += 1;
+            request.read.push(token.clone());
+            token
+        }
+        Err(e) => {
+            request.waited += 1;
+            return Err(e.into());
+        }
+    };
+    // Finding out how it would be read took a moment too.
     confirmed(place)?;
-    Ok(http::Client::new(access, secret)?)
+    allowed()?;
+    Ok(http::Client::new(access, token)?)
 }
 
 /// Refuses when another repository is at `place` by now.
@@ -752,7 +905,36 @@ pub fn connectable(context: &Context<'_>, source: &CheckoutPlace) -> Result<Conn
     })
 }
 
-async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timings) -> Result<Target, TrackerError> {
+/// What there is to read at `place`, from a round of checks that waited for no token.
+async fn target(
+    context: &Context<'_>,
+    place: &CheckoutPlace,
+    request: &mut Request,
+    timings: &mut Timings,
+) -> Result<Target, TrackerError> {
+    for _ in 0..ROUNDS {
+        let before = request.waited;
+        let found = look(context, place, request, timings).await?;
+        if request.waited == before {
+            return Ok(found);
+        }
+        request.failed = found.failed();
+    }
+    Err(TrackerError::KeepsChanging)
+}
+
+/// One round: everything that decides what may be read at `place`, and with which tokens.
+async fn look(
+    context: &Context<'_>,
+    place: &CheckoutPlace,
+    request: &mut Request,
+    timings: &mut Timings,
+) -> Result<Target, TrackerError> {
+    let since = context.tokens.since();
+    let Failed {
+        tracker: tracker_failed,
+        forge: forge_failed,
+    } = std::mem::take(&mut request.failed);
     let (trust, resolved) = timed(&mut timings.config, async {
         let trust = (context.trust)(place)?;
         let workspace = place.workspace();
@@ -789,7 +971,10 @@ async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timi
         true => resolved.mcp?,
         false => resolved.mcp_global?,
     };
-    let (remotes, lookups) = (CloneRemotes::of(place), credential::Lookups::of(trust));
+    let (remotes, lookups) = (
+        CloneRemotes::of(place),
+        credential::Lookups::of(trust, request.cache, since),
+    );
     let agree = |service: Service| service.agree(|subject| (context.standing)(place, subject));
     let workers = timed(&mut timings.workers, async {
         Ok::<_, TrackerError>(crate::project::worker_items(&(context.workers)(place)))
@@ -798,15 +983,17 @@ async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timi
     let mut active: Vec<TrackerItemId> = workers.iter().filter_map(|w| w.item_id.parse().ok()).collect();
     active.sort();
     active.dedup();
-    let tracker = match tracker {
-        None => None,
-        Some(tracker) => Some(
+    let tracker = match (tracker, tracker_failed) {
+        (None, _) => None,
+        (Some(_), Some(failed)) => Some(Err(failed)),
+        (Some(tracker), None) => Some(
             async {
+                let mut asked = None;
                 let (access, prompt) = match &tracker {
                     TrackerProvider::GitHub(github) => {
                         let agreed = match tracker_service(&remotes, github, &servers)? {
                             TrackerService::Agreed(agreed) => agreed,
-                            TrackerService::Asked(service) => agree(service)?,
+                            TrackerService::Asked(service) => agree(asked.insert(service).clone())?,
                         };
                         let prompt = FirstPrompt::of(&workflows, agreed.host().is_github_com());
                         (Access::GitHub(agreed), prompt)
@@ -816,7 +1003,9 @@ async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timi
                         (Access::Linear { variable }, FirstPrompt::of(&workflows, true))
                     }
                 };
-                let client = connect(context, place, &lookups, &access, timings).await?;
+                let allowed = || asked.clone().map_or(Ok(()), |service| agree(service).map(drop));
+                let what = (ListedRole::Tracker, &access);
+                let client = connect(context, place, &lookups, what, request, timings, allowed).await?;
                 Ok(Connection {
                     prompt,
                     tracker,
@@ -827,15 +1016,19 @@ async fn target(context: &Context<'_>, place: &CheckoutPlace, timings: &mut Timi
             .await,
         ),
     };
-    let forge = match forge {
-        None => None,
-        Some(forge) => Some(
+    let forge = match (forge, forge_failed) {
+        (None, _) => None,
+        (Some(_), Some(failed)) => Some(Err(failed)),
+        (Some(forge), None) => Some(
             async {
-                let agreed: Agreed = agree(forge_service(&remotes, &forge, &servers)?)?;
+                let service = forge_service(&remotes, &forge, &servers)?;
+                let agreed: Agreed = agree(service.clone())?;
                 let prompt = FirstPrompt::of(&workflows, agreed.host().is_github_com());
                 let repository = agreed.repository().clone();
                 let access = Access::GitHub(agreed);
-                let client = connect(context, place, &lookups, &access, timings).await?;
+                let allowed = || agree(service.clone()).map(drop);
+                let what = (ListedRole::Forge, &access);
+                let client = connect(context, place, &lookups, what, request, timings, allowed).await?;
                 Ok(ForgeConnection {
                     prompt,
                     repository,
@@ -931,30 +1124,40 @@ pub async fn list(
 ) -> (Result<Listing, TrackerError>, Timings) {
     let mut timings = Timings::default();
     let result = async {
-        let (tracker, forge) = match target(context, workspace, &mut timings).await? {
-            Target::WorkflowsOff(path) => return Ok(Listing::WorkflowsOff { path }),
-            Target::NoTracker(off) => return Ok(Listing::NoTracker(off)),
-            Target::Roles(roles) => (roles.tracker, roles.forge),
-        };
-        // Pull requests are newest first: they join the Recent list.
-        let forge = match list {
-            List::Recent => forge,
-            List::Priority => None,
-        };
-        read_roles(
-            tracker,
-            forge,
-            &mut timings,
-            async |c: &Connection| match &c.tracker {
-                TrackerProvider::GitHub(config) => github::list(&c.client, config, list, &c.active).await,
-                TrackerProvider::Linear(config) => linear::list(&c.client, config, list, &c.active).await,
-            },
-            async |c: &ForgeConnection| forge::recent(&c.client, &c.forge, c.board.as_ref()).await,
-        )
-        .await
+        let mut tries = Tries::new(context, workspace);
+        loop {
+            let listing = match tries.target(&mut timings).await? {
+                Target::WorkflowsOff(path) => Ok(Listing::WorkflowsOff { path }),
+                Target::NoTracker(off) => Ok(Listing::NoTracker(off)),
+                Target::Roles(roles) => list_in(*roles, list, &mut timings).await,
+            };
+            if tries.answered().await {
+                return listing;
+            }
+        }
     }
     .await;
     (result, timings)
+}
+
+/// [`list`], in the roles' connections.
+async fn list_in(roles: Roles, list: List, timings: &mut Timings) -> Result<Listing, TrackerError> {
+    // Pull requests are newest first: they join the Recent list.
+    let forge = match list {
+        List::Recent => roles.forge,
+        List::Priority => None,
+    };
+    read_roles(
+        roles.tracker,
+        forge,
+        timings,
+        async |c: &Connection| match &c.tracker {
+            TrackerProvider::GitHub(config) => github::list(&c.client, config, list, &c.active).await,
+            TrackerProvider::Linear(config) => linear::list(&c.client, config, list, &c.active).await,
+        },
+        async |c: &ForgeConnection| forge::recent(&c.client, &c.forge, c.board.as_ref()).await,
+    )
+    .await
 }
 
 /// The open items of `workspace`'s tracker and the incoming pull requests of its forge that `query` finds, with the time
@@ -968,10 +1171,16 @@ pub async fn search(
 ) -> (Result<Listing, TrackerError>, Timings) {
     let mut timings = Timings::default();
     let result = async {
-        match target(context, workspace, &mut timings).await? {
-            Target::WorkflowsOff(path) => Ok(Listing::WorkflowsOff { path }),
-            Target::NoTracker(off) => Ok(Listing::NoTracker(off)),
-            Target::Roles(roles) => search_in(*roles, query, &mut timings).await,
+        let mut tries = Tries::new(context, workspace);
+        loop {
+            let listing = match tries.target(&mut timings).await? {
+                Target::WorkflowsOff(path) => Ok(Listing::WorkflowsOff { path }),
+                Target::NoTracker(off) => Ok(Listing::NoTracker(off)),
+                Target::Roles(roles) => search_in(*roles, query, &mut timings).await,
+            };
+            if tries.answered().await {
+                return listing;
+            }
         }
     }
     .await;
@@ -1030,12 +1239,17 @@ pub async fn look_up(
 ) -> (Result<Listing, TrackerError>, Timings) {
     let mut timings = Timings::default();
     let result = async {
-        let roles = match target(context, workspace, &mut timings).await? {
-            Target::WorkflowsOff(path) => return Ok(Listing::WorkflowsOff { path }),
-            Target::NoTracker(off) => return Ok(Listing::NoTracker(off)),
-            Target::Roles(roles) => *roles,
-        };
-        look_up_in(roles, item, &mut timings).await
+        let mut tries = Tries::new(context, workspace);
+        loop {
+            let listing = match tries.target(&mut timings).await? {
+                Target::WorkflowsOff(path) => Ok(Listing::WorkflowsOff { path }),
+                Target::NoTracker(off) => Ok(Listing::NoTracker(off)),
+                Target::Roles(roles) => look_up_in(*roles, item, &mut timings).await,
+            };
+            if tries.answered().await {
+                return listing;
+            }
+        }
     }
     .await;
     (result, timings)

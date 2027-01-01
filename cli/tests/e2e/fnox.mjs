@@ -3,11 +3,12 @@
 // checks (writable fnox files, the keychain) are unit tests.
 // Usage (in cli/): cargo build && node tests/e2e/fnox.mjs [test-name...], or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
+import { holding, tokenProject } from "./agreed-server.mjs";
 import { statesOf } from "./questions.mjs";
 import { runCases, startDaemon, withDaemon } from "./cases.mjs";
 import { asParts, liveSession, newSession, piton, pitonArgs, projectID, testEnv, writeConfig } from "./config.mjs";
@@ -823,8 +824,92 @@ const lists = {
     },
 };
 
+/// The daemon's own tokens, with the user's own fnox.
+const ownTokens = {
+    async "tokens: one is read once, and again after a refresh, which needs no session"(ctx) {
+        const { c, file, list, gets, server } = await tokenProject(ctx, viewClient(ctx, "mac"), TOKEN);
+        writeFileSync(file("fake-fnox-daemon"), "");
+        assert.equal((await c.req("credentials.list")).state, "fnox_off");
+        for (let i = 0; i < 3; i++) await list();
+        assert.equal(gets(), 1);
+        assert.deepEqual(await c.req("credentials.list"), { state: "ready", secrets: [], sessions: [] });
+        const reply = await c.req("credentials.refresh", { secrets: { kind: "all" } });
+        assert.deepEqual(reply, { state: "done", restarted: [], failed: [] });
+        assert.equal(readFileSync(file("fake-fnox-cleared"), "utf8"), "clear \n", "fnox's daemon forgot it too");
+        assert.equal((await c.req("credentials.list")).state, "fnox_off");
+        assert.match((await c.reqRaw("credentials.refresh", { secrets: { kind: "all" } })).error, /keeps no token/);
+        for (let i = 0; i < 2; i++) await list();
+        assert.equal(gets(), 2);
+        // fnox's daemon can't be cleared: the refresh says so, and the token is read again all the same.
+        writeFileSync(file("fake-fnox-stuck"), "");
+        assert.match((await c.reqRaw("credentials.refresh", { secrets: { kind: "all" } })).error, /didn't answer within 10s/);
+        rmSync(file("fake-fnox-stuck"));
+        await list();
+        assert.equal(gets(), 3);
+        c.close();
+        server.close();
+    },
+
+    async "tokens: what decides about one has it read again, or not at all"(ctx) {
+        const { c, file, run, allow, list, gets, server } = await tokenProject(ctx, viewClient(ctx, "mac"), TOKEN);
+        await list();
+        writeFileSync(file("fake-fnox-config/config.toml"), "[secrets]\n");
+        for (let i = 0; i < 2; i++) await list();
+        assert.equal(gets(), 2, "fnox's file");
+        run("agreements", "reset");
+        await list(/hasn't asked you yet/);
+        assert.equal(gets(), 2, "without a yes");
+        allow();
+        for (let i = 0; i < 2; i++) await list();
+        assert.equal(gets(), 3, "after a new yes");
+        run("trust", "allow");
+        await list();
+        assert.equal(gets(), 4, "after an answer about trust");
+        // The global settings.
+        const config = file("config/config.toml");
+        writeFileSync(config, "# changed\n");
+        for (let i = 0; i < 200 && !/config: reloaded/.test(readFileSync(file("piton.log"), "utf8")); i++) await sleep(50);
+        await list();
+        assert.equal(gets(), 5, "after the settings changed");
+        c.close();
+        server.close();
+    },
+
+    async "tokens: one is in no reply, log, or file"(ctx) {
+        const { c, file, list, gets, server } = await tokenProject(ctx, viewClient(ctx, "mac"), TOKEN);
+        await list();
+        const key = await live(c, ctx, "env");
+        await list();
+        assert.equal(gets(), 1);
+        await c.req("daemon.state");
+        await c.req("credentials.list");
+        assert.ok(c.items(key).length > 0);
+        assert.ok(!JSON.stringify(c.lines).includes(TOKEN));
+        assert.ok(server.seen.every((sent) => !sent.includes(TOKEN)));
+        const { daemon } = ctx;
+        daemon.kill("SIGABRT");
+        await daemon.exited;
+        assert.ok(!daemon.err().includes(TOKEN));
+        assert.deepEqual(holding(ctx.dir, TOKEN), [file("fake-fnox-secret")], "only where it comes from");
+        ctx.daemon = await startDaemon(ctx);
+        c.close();
+        server.close();
+    },
+};
+
+/// The token in these tests.
+const TOKEN = "ghp_1146canary";
+
+/// With the fake fnox in the case's own folder, where it finds what steers it.
+function withOwnFnox(dir) {
+    const fnox = join(dir, "fnox");
+    copyFileSync(fakeFnox, fnox);
+    return setup(dir, { fnox: { enabled: true, command: [fnox] } });
+}
+
 const suites = [
     [tests, {}],
+    [ownTokens, { prepare: withOwnFnox }],
     [lists, {}],
     [titled, { project: { sessions: { defaults: { models: { titles: "faux/faux-1" } } } } }],
     [keychainExposed, { project: { sandbox: { filesystem: { "~/Library/Keychains": "read" } } } }],
@@ -841,4 +926,7 @@ for (const [suite, options] of suites) {
         cases[name] = { run, options };
     }
 }
-await runCases(cases, ({ run, options }, dir) => withDaemon(setup(dir, options), run));
+await runCases(cases, ({ run, options }, dir) => {
+    const { prepare = setup, ...rest } = options;
+    return withDaemon(prepare(dir, rest), run);
+});

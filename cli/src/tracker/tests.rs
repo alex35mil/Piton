@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::config::tables::tracker::{GitHubTracker, LinearTracker};
 
-const STATUS: &str = r#"{ backlog = "Backlog", todo = "Todo", in_progress = "In Progress", in_review = "In Review", done = "Done", canceled = "Canceled" }"#;
+pub(super) const STATUS: &str = r#"{ backlog = "Backlog", todo = "Todo", in_progress = "In Progress", in_review = "In Review", done = "Done", canceled = "Canceled" }"#;
 
 fn github_config(epic_label: bool) -> GitHubTracker {
     let labels = match epic_label {
@@ -66,7 +66,7 @@ fn undecided(_: &CheckoutPlace, _: &Subject) -> Result<Standing, TrackerError> {
 }
 
 /// The checkout at `path`, found.
-fn at(path: &std::path::Path) -> crate::project::place::CheckoutPlace {
+pub(super) fn at(path: &std::path::Path) -> crate::project::place::CheckoutPlace {
     crate::project::place::CheckoutPlace::at(path).unwrap()
 }
 
@@ -659,6 +659,8 @@ async fn workspaces_without_a_tracker_read_nothing() {
         workers: &workers,
         standing: &undecided,
         launch_trust: &as_read,
+        project: &one_project,
+        tokens: &Tokens::default(),
     };
 
     let (absent, timings) = list(&context, &at(&repo), List::Priority).await;
@@ -702,7 +704,7 @@ async fn workspaces_without_a_tracker_read_nothing() {
 
 /// A GraphQL server on localhost: each request's `Authorization` header and body are recorded, and `answer` picks the
 /// status and body from them.
-async fn graphql_server(
+pub(super) async fn graphql_server(
     answer: impl Fn(&str, &Value) -> (u16, Value) + Send + Sync + 'static,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -815,6 +817,8 @@ async fn real_tracker() {
         workers: &workers,
         standing: &undecided,
         launch_trust: &as_read,
+        project: &one_project,
+        tokens: &Tokens::default(),
     };
     let items =
         |what: &str, started: std::time::Instant, (result, timings): (Result<Listing, TrackerError>, Timings)| {
@@ -1821,7 +1825,7 @@ async fn an_enterprise_server_is_asked_at_its_own_paths() {
     place.base_env.insert("GHE_TOKEN".into(), "another".into());
     place.profile("export PATH=/usr/bin:/bin GHE_TOKEN=mine\n");
     let access = Access::GitHub(Agreed::for_tests("ghe.acme.com", "GHE_TOKEN"));
-    let secret = place.secret(&access).await.unwrap();
+    let secret = credential::Secret::for_tests(&place.own("GHE_TOKEN").await.unwrap());
     let (at, seen) = raw_server(|head| {
         let body = match head.starts_with("GET") {
             true => r#"{"content":{"html_url":"https://ghe.acme.com/o/r/issues/12"}}"#,
@@ -2310,7 +2314,7 @@ fn never_asked(
 }
 
 /// Nothing of fnox's to ask about.
-fn as_read(
+pub(super) fn as_read(
     _: &CheckoutPlace,
     files: crate::trust::WorkspaceTrust,
 ) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> {
@@ -2318,18 +2322,43 @@ fn as_read(
 }
 
 /// A home, a project in it, and what a tracker read needs, with a stand-in for fnox that leaves a mark when it's run.
-struct Place {
+pub(super) struct Place {
     _dir: tempfile::TempDir,
-    root: std::path::PathBuf,
-    repo: std::path::PathBuf,
+    pub root: std::path::PathBuf,
+    pub repo: std::path::PathBuf,
     config: crate::config::DaemonConfig,
     integrations: crate::integrations::Integrations,
-    base_env: crate::launch::Env,
+    pub base_env: crate::launch::Env,
+    pub tokens: Tokens,
+}
+
+fn lookups(context: &Context<'_>, files: crate::trust::WorkspaceTrust) -> credential::Lookups {
+    credential::Lookups::of(files, Cache::Use, context.tokens.since())
+}
+
+/// The token that was just read.
+fn read(found: Found) -> Arc<Token> {
+    match found {
+        Found::Read(token) => token,
+        Found::Kept(_) => panic!("it was kept"),
+    }
+}
+
+/// What a request finds to read.
+pub(super) async fn found(context: &Context<'_>, place: &CheckoutPlace) -> Target {
+    let mut request = Request::new(Cache::Use);
+    target(context, place, &mut request, &mut Timings::default())
+        .await
+        .unwrap()
+}
+
+fn one_project(_: &CheckoutPlace) -> Result<Option<ProjectId>, crate::launch::LaunchError> {
+    Ok(Some(ProjectId(1)))
 }
 
 impl Place {
     /// `fnox` is the script's body; none turns fnox off.
-    fn new(fnox: Option<&str>) -> Self {
+    pub fn new(fnox: Option<&str>) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -2367,14 +2396,15 @@ impl Place {
             config,
             integrations,
             base_env,
+            tokens: Tokens::default(),
         }
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub fn write(&self, name: &str, text: &str) {
         std::fs::write(self.repo.join(name), text).unwrap();
     }
 
-    fn mcp(&self, variable: &str) {
+    pub fn mcp(&self, variable: &str) {
         let server = json!({"mcpServers": {"gh": {"url": "https://x", "headers": {"Authorization": format!("Bearer ${{{variable}}}")}}}});
         self.write(".piton/mcp.json", &server.to_string());
     }
@@ -2387,7 +2417,7 @@ impl Place {
         list(&context, &at(&self.repo), List::Recent).await
     }
 
-    fn context<'a>(
+    pub fn context<'a>(
         &'a self,
         trust: &'a (
                 dyn Fn(&CheckoutPlace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> + Send + Sync
@@ -2403,6 +2433,8 @@ impl Place {
             workers,
             standing,
             launch_trust: &never_asked,
+            project: &one_project,
+            tokens: &self.tokens,
         }
     }
 
@@ -2453,7 +2485,7 @@ esac
     }
 
     /// What the user's login shell runs, in their home folder.
-    fn profile(&self, text: &str) {
+    pub fn profile(&self, text: &str) {
         for name in [".zprofile", ".bash_profile", ".profile"] {
             std::fs::write(self.root.join(name), text).unwrap();
         }
@@ -2462,19 +2494,24 @@ esac
     /// The value sent to an agreed Enterprise server.
     async fn own(&self, variable: &str) -> Result<String, CredentialError> {
         let access = Access::GitHub(Agreed::for_tests("ghe.acme.com", variable));
-        Ok(self.secret(&access).await?.expose().to_string())
+        Ok(self.token(&access).await?.secret().expose().to_string())
     }
 
-    async fn secret(&self, access: &Access) -> Result<credential::Secret, CredentialError> {
+    /// As a request that reads it anew finds it.
+    async fn token(&self, access: &Access) -> Result<Arc<Token>, CredentialError> {
+        self.tokens.forget();
         let trust = |_: &CheckoutPlace| Ok(crate::trust::WorkspaceTrust::nothing());
         let workers = |_: &CheckoutPlace| Vec::new();
         let context = self.context(&trust, &workers, &undecided);
-        let lookups = credential::Lookups::of(crate::trust::WorkspaceTrust::nothing());
-        credential::resolve(&context, &at(&self.repo), &lookups, access).await
+        let lookups = lookups(&context, crate::trust::WorkspaceTrust::nothing());
+        Ok(read(
+            credential::resolve(&context, &at(&self.repo), &lookups, ListedRole::Forge, access).await?,
+        ))
     }
 }
 
-const FORGE: &str = "provider = \"github\"\nmcp_server = \"gh\"\nrepository = { owner = \"o\", repo = \"r\" }\n";
+pub(super) const FORGE: &str =
+    "provider = \"github\"\nmcp_server = \"gh\"\nrepository = { owner = \"o\", repo = \"r\" }\n";
 
 /// Without a yes, not even the secret's helper runs, whichever file names the server and whatever the remote says.
 #[tokio::test]
@@ -2557,7 +2594,7 @@ async fn the_forge_needs_neither_tracker_nor_workflows() {
         let workers = |_: &CheckoutPlace| Vec::new();
         let context = place.context(&trust, &workers, &undecided);
         let place = at(&place.repo);
-        match target(&context, &place, &mut Timings::default()).await.unwrap() {
+        match found(&context, &place).await {
             Target::WorkflowsOff(_) => "workflows off",
             Target::NoTracker(_) => "no tracker",
             Target::Roles(roles) => match (roles.tracker, roles.forge) {
@@ -2694,15 +2731,15 @@ esac"#,
         };
         for (host, value) in [("github.com", sessions), ("ghe.acme.com", "value-of-MINE")] {
             let access = Access::GitHub(Agreed::for_tests(host, "TOKEN"));
-            let lookups = credential::Lookups::of(follows.clone());
-            let found = credential::resolve(&context, &checkout, &lookups, &access).await;
-            let found = found.unwrap();
-            assert_eq!(found.expose(), value, "{host}");
+            place.tokens.forget();
+            let lookups = lookups(&context, follows.clone());
+            let found = credential::resolve(&context, &checkout, &lookups, ListedRole::Forge, &access).await;
+            assert_eq!(read(found.unwrap()).secret().expose(), value, "{host}");
         }
     }
 }
 
-/// A request's two roles take one look at the settings' trust, and one at what each needs besides: on an agreed server the
+/// A round's two roles take one look at the settings' trust, and one at what each needs besides: on an agreed server the
 /// login shell, whose files can be slow, and on github.com what a launch follows, which fnox is asked for.
 #[tokio::test]
 async fn two_roles_look_once() {
@@ -2749,20 +2786,27 @@ esac"#,
             ..place.context(&trust, &workers, &allowed)
         };
         let checkout = at(&place.repo);
-        let Target::Roles(roles) = target(&context, &checkout, &mut Timings::default()).await.unwrap() else {
-            panic!("both roles are on")
-        };
-        let problems = [
-            roles.tracker.as_ref().and_then(|role| role.as_ref().err()),
-            roles.forge.as_ref().and_then(|role| role.as_ref().err()),
-        ];
-        assert!(
-            roles.tracker.is_some() && roles.forge.is_some() && problems.iter().all(Option::is_none),
-            "{problems:?}"
-        );
-        assert_eq!((looked.load(Relaxed), launched.load(Relaxed)), (1, launches), "{host}");
-        let started = std::fs::read_to_string(place.root.join("shells")).unwrap_or_default();
-        assert_eq!(started.lines().count(), shells, "{host}: {started}");
+        // The first request reads the token, and looks once more after that. The next ones find it kept.
+        for (request, looks) in [(1, 2), (2, 3), (3, 4)] {
+            let Target::Roles(roles) = found(&context, &checkout).await else {
+                panic!("both roles are on")
+            };
+            let problems = [
+                roles.tracker.as_ref().and_then(|role| role.as_ref().err()),
+                roles.forge.as_ref().and_then(|role| role.as_ref().err()),
+            ];
+            assert!(
+                roles.tracker.is_some() && roles.forge.is_some() && problems.iter().all(Option::is_none),
+                "{problems:?}"
+            );
+            assert_eq!(
+                (looked.load(Relaxed), launched.load(Relaxed)),
+                (looks, launches * looks),
+                "{host}, request {request}"
+            );
+            let started = std::fs::read_to_string(place.root.join("shells")).unwrap_or_default();
+            assert_eq!(started.lines().count(), shells, "{host}: {started}");
+        }
     }
 }
 
@@ -2832,7 +2876,7 @@ async fn a_projects_lists_go_by_its_own_workers() {
             launch_trust: &as_read,
             ..place.context(&trust, &workers, &undecided)
         };
-        let Target::Roles(mut roles) = target(&context, &at(&repo), &mut Timings::default()).await.unwrap() else {
+        let Target::Roles(mut roles) = found(&context, &at(&repo)).await else {
             panic!("the tracker is on")
         };
         let connection = match roles.tracker.as_mut().unwrap() {

@@ -180,8 +180,8 @@ struct RenderTests {
 
     /// The groups of screens.
     private static let groups = [
-        "window", "previews", "sessions", "session", "question", "search", "settings", "setup", "trust", "widgets",
-        "components",
+        "window", "previews", "sessions", "session", "question", "search", "settings", "setup", "trust", "credentials",
+        "widgets", "components",
     ]
 
     /// Spread neighboring screens (often the same, expensive window) across processes. Balance by pictures,

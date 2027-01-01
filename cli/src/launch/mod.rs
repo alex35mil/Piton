@@ -364,7 +364,11 @@ pub async fn prepare(
     Ok(match runtime {
         SessionRuntime::Host => {
             let (mut env, origins) = host_env(tools, base, workspace, basis).await?;
-            let fnox::Found { proxy, closed } = proxy_for(config, tools, resolved, base, workspace, &mut env).await?;
+            let fnox::Found {
+                proxy,
+                closed,
+                loads: _,
+            } = proxy_for(config, tools, resolved, base, workspace, &mut env).await?;
             Prepared::Host {
                 env,
                 origins,
@@ -515,7 +519,11 @@ pub async fn prepare_sandbox(
         ClaudeSockets::None => None,
     };
     // fnox's checks run with the base environment only, so the proxy is known before any policy.
-    let fnox::Found { proxy, closed } = match all_tools.fnox.optional()? {
+    let fnox::Found {
+        proxy,
+        closed,
+        loads: _,
+    } = match all_tools.fnox.optional()? {
         Some(program) => {
             let place = fnox_files::Place {
                 workspace,

@@ -912,12 +912,53 @@ the credential your sessions use there: the variable the tracker's MCP server na
   project's mise environment). A missing variable fails with its name.
 
 The daemon itself connects to the tracker's API (`api.github.com`, `api.linear.app`, or your [own server](#the-forge-and-github-enterprise)): a network filter such as
-Little Snitch must allow `piton` to reach it, or each request fails after the connection is reset. The value is used
-for the request only; it's never cached, stored, or logged. Behind fnox, every list and search
-waits for fnox to read the secret: about 2 s from 1Password, against tens of milliseconds from the keychain. To pay
-that once per session of fnox's own daemon instead, turn it on in your fnox config (`[daemon] enabled = true`); it
-keeps read secrets in its memory until it stops (8 h idle by default). The daemon's log names each request's steps
-with their times (`tracker priority list in <project>: 10 items in …ms (config …, workers …, credential …, tracker …)`).
+Little Snitch must allow `piton` to reach it, or each request fails after the connection is reset. The daemon's log names each
+request's steps with their times (`tracker priority list in <project>: 10 items in …ms (config …, workers …, credential …,
+tracker …)`).
+
+#### Piton keeps its tokens in memory
+
+Piton reads a tracker's or forge's token once and keeps it in its memory, so your password manager isn't asked for each
+request. It's never written to a file, the database, or the log, and no agent can ask Piton for it.
+
+**What we recommend:** keep the token in a password manager or the keychain, read through your own fnox configuration
+([Credential proxy](#credential-proxy-fnox-experimental)), and run agents in the [sandbox](#sandbox). Then agents only ever have a
+placeholder.
+
+**What Piton does:**
+
+- **It uses a token only for what it was read for:** the same project, the same repository in its folder, the same server and
+  repository there, and the same variable. Each request still checks your settings, your answers, and fnox's files. When one of
+  them changed, the token is read again, or not used at all.
+- **It forgets a token** after 8 hours without use, when the service says it isn't valid, when you run Refresh Credentials, when
+  you answer about trust, another server, or a tracker's connection, when your global settings change, and when Piton stops.
+- **When a service refuses a token Piton kept,** it reads it once more from where it comes from and tries again. So a token you
+  replaced in your password manager, the keychain, or the project's mise files works by itself once the old one is no longer
+  valid. When the project's other token failed in the same request, the next request does that instead.
+
+Two cases need you:
+
+- **A token in your login shell's files for github.com or Linear:** restart Piton.
+- **fnox's own daemon gives Piton the old token,** such as right after Piton started, and the request fails: run Refresh
+  Credentials, and try again.
+
+**Replace an expired token soon.** Until then, each request may ask your password manager once for the tracker's token and once
+for the forge's, also with fnox's own daemon on. Two requests at the same moment can ask once more.
+
+**After you change a token while the old one still works,** Piton goes on with the old one until you tell it:
+
+- **In your password manager or the keychain, behind fnox:** run Refresh Credentials (command palette). It works without a running
+  session too.
+- **In your login shell's files:** restart Piton, which reads its environment when it starts. For a GitHub Enterprise server,
+  Refresh Credentials is enough.
+- **In the project's mise files,** or in a file or command that your fnox configuration only names: run Refresh Credentials.
+
+**What Piton doesn't do:**
+
+- **A token in your login shell or a project's mise environment isn't hidden from agents:** each session gets that environment.
+  Use fnox when agents shouldn't have it.
+- **An agent that runs on the host, without the sandbox,** can do what you can. Use the sandbox.
+- **A request that's already on its way** ends, also when you take an answer back meanwhile.
 
 ### The forge and GitHub Enterprise
 
@@ -1674,7 +1715,8 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
 - **Refresh credentials after changing a secret.** fnox reads secrets when it starts a session, so a running session
   keeps the old value, and fnox's daemon (when you turn it on) keeps serving it until it's cleared. Run Refresh
   Credentials from the command palette (⌘P; no default key, `refresh_credentials` binds one): it lists the secrets the running sessions use, clears the ones you
-  check (or all) from fnox's daemon, and restarts the sessions that use them. A restart keeps the conversation, and
+  check (or all) from fnox's daemon, and restarts the sessions that use them. Piton's own tracker and forge tokens are read
+  again too, also when no session runs. A restart keeps the conversation, and
   pi.nvim reconnects to it. When some of those sessions are in a turn or waiting for an answer, it asks first, then
   waits until all of them are idle and restarts them together; nothing restarts before, and you can cancel while it
   waits. Its progress shows on every device.
@@ -1764,7 +1806,7 @@ Limits:
 - fnox's daemon socket is closed by the folders Piton's environment gives fnox and by its file name. A daemon whose
   socket fnox names differently (a future version) or puts in a folder only another environment picks isn't covered
   by the folder rule; the name rule covers fnox 1.50's `<hex>-fnoxd.sock` anywhere.
-- Refresh Credentials restarts only sessions. A process that resolved a secret itself, outside a session (`fnox exec`
+- Refresh Credentials restarts only sessions, and has Piton read its own tokens again. A process that resolved a secret itself, outside a session (`fnox exec`
   in a terminal, an MCP server running on its own), keeps its value. MCP servers pi starts restart with the session.
 - A turn pi or an extension starts on its own in the instant between Refresh Credentials seeing every session idle
   and stopping it is lost; prompts you send meanwhile are refused ("send again in a moment"), not lost.

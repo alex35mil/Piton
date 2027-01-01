@@ -12,9 +12,16 @@
 //!
 //! For a server the user agreed to, the value is found only in their own setup ([`own`]): the project's files could make
 //! the variable they agreed to stand for another secret.
+//!
+//! All of that is decided for each request. Only the last step, the value itself, is left out when the daemon keeps what it
+//! read the same way for the same purpose ([`super::tokens`]).
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
+use super::{
+    ListedRole,
+    tokens::{FnoxSecret, OwnWay, Purpose, Since, Token, Way},
+};
 use crate::{
     agreements::Agreed,
     config::{Approval, ResolvedMcp},
@@ -22,10 +29,13 @@ use crate::{
     launch::{
         self, Prepared, SessionRuntime,
         basis::Basis,
-        fnox::{FnoxError, ProxyRule, RuleSource},
+        fnox::{self, FnoxError, Proxy, ProxyRule, RuleSource},
+        fnox_daemon::Cache,
+        fnox_files,
         folder_check::FolderCheck,
     },
     project::place::CheckoutPlace,
+    session::now_ms,
     trust::WorkspaceTrust,
 };
 
@@ -200,42 +210,83 @@ fn source<'a>(rules: &'a [ProxyRule], variable: &str, host: &str) -> Source<'a> 
     }
 }
 
-/// The value of `access`'s variable: a session's in `place` for github.com and Linear, else the user's own.
+/// Where a token came from in this round.
+#[derive(Debug)]
+pub enum Found {
+    /// The daemon kept it: nothing was waited for.
+    Kept(Arc<Token>),
+    /// It was read, which can take long: what was checked before that says nothing any more.
+    Read(Arc<Token>),
+}
+
+/// The token in `access`'s variable, for `role`: a session's in `place` for github.com and Linear, else the user's own.
 pub async fn resolve(
     context: &super::Context<'_>,
     place: &CheckoutPlace,
     lookups: &Lookups,
+    role: ListedRole,
     access: &Access,
-) -> Result<Secret, CredentialError> {
+) -> Result<Found, CredentialError> {
+    let (host, repository, variable) = match access {
+        Access::Linear { variable } => (super::linear::HOST.to_string(), None, variable.clone()),
+        Access::GitHub(agreed) => (
+            agreed.host().api_host(),
+            Some(agreed.repository().clone()),
+            agreed.variable().to_string(),
+        ),
+    };
+    let purpose = Purpose {
+        role,
+        project: (context.project)(place)?,
+        checkout: place.repository().clone(),
+        host,
+        repository,
+        variable,
+    };
     match access {
-        Access::Linear { variable } => sessions(context, place, lookups, variable, super::linear::HOST).await,
+        Access::Linear { .. } => sessions(context, place, lookups, purpose).await,
         Access::GitHub(agreed) => match agreed.host().is_github_com() {
-            true => {
-                let host = agreed.host().api_host();
-                sessions(context, place, lookups, agreed.variable(), &host).await
-            }
-            false => own(context, lookups, agreed).await,
+            true => sessions(context, place, lookups, purpose).await,
+            false => own(context, lookups, purpose).await,
         },
     }
 }
 
-/// What a request's two roles look up once between them, when one first needs it: each starts programs.
+/// What a round's two roles look up once between them, when one first needs it: each starts programs.
 pub struct Lookups {
-    /// The trust in the workspace's settings files, as the request read it.
+    /// The trust in the workspace's settings files, as the round read it.
     files: WorkspaceTrust,
     /// What a launch there follows, which fnox is asked for.
     launch: std::sync::OnceLock<WorkspaceTrust>,
     /// The environment of the user's own login shell, whose files can take a second.
-    shell: tokio::sync::OnceCell<Option<launch::Env>>,
+    shell: tokio::sync::OnceCell<Option<Arc<launch::Env>>>,
+    /// Whether a secret may be one that fnox's daemon kept.
+    cache: Cache,
+    since: Since,
 }
 
 impl Lookups {
-    pub fn of(files: WorkspaceTrust) -> Self {
+    /// For a round that begins now, whose look at the settings files found `files`.
+    pub fn of(files: WorkspaceTrust, cache: Cache, since: Since) -> Self {
         Self {
             files,
             launch: std::sync::OnceLock::new(),
             shell: tokio::sync::OnceCell::new(),
+            cache,
+            since,
         }
+    }
+
+    /// Keeps `value`, which was read for `purpose` in this `way`.
+    fn read(&self, context: &super::Context<'_>, purpose: Purpose, way: Way, value: String) -> Found {
+        crate::log!(
+            "tracker: read {} for {}; kept in memory",
+            purpose.variable,
+            purpose.host
+        );
+        let token = Token::new(Secret(value));
+        context.tokens.keep(purpose, way, token.clone(), self.since, now_ms());
+        Found::Read(token)
     }
 
     fn launch(
@@ -250,85 +301,123 @@ impl Lookups {
         Ok(self.launch.get_or_init(|| follows))
     }
 
-    async fn shell(&self, home: &std::path::Path) -> Option<&launch::Env> {
-        self.shell.get_or_init(|| launch::own_shell_env(home)).await.as_ref()
+    async fn shell(&self, home: &std::path::Path) -> Option<&Arc<launch::Env>> {
+        let read = async || launch::own_shell_env(home).await.map(Arc::new);
+        self.shell.get_or_init(read).await.as_ref()
     }
+}
+
+/// The secret `name` of `proxy`, as the files fnox loads are now: taken before it's read.
+fn named(name: &str, proxy: &Proxy, found: &fnox::Found) -> Box<FnoxSecret> {
+    Box::new(FnoxSecret {
+        proxy: proxy.clone(),
+        name: name.to_string(),
+        files: fnox_files::hash(&found.loads),
+    })
 }
 
 /// The value the user's own setup has for the variable they agreed to: their fnox configuration's or their login shell's,
 /// both read in their home folder, with nothing of a project.
-async fn own(context: &super::Context<'_>, lookups: &Lookups, agreed: &Agreed) -> Result<Secret, CredentialError> {
-    let (variable, host) = (agreed.variable().to_string(), agreed.host().api_host());
-    let home = &context.config.paths.home;
-    let shell = match context.config.env.login_shell {
-        true => Some(
-            lookups
-                .shell(home)
-                .await
-                .ok_or_else(|| CredentialError::NoShell { host: host.clone() })?,
-        ),
+///
+/// A token that's kept goes with the environment it was found with: everything is looked at again in that one. When it isn't
+/// found so any more, the shell is started, as for a token that isn't kept.
+async fn own(context: &super::Context<'_>, lookups: &Lookups, purpose: Purpose) -> Result<Found, CredentialError> {
+    if let Some(env) = context.tokens.found_with(&purpose, now_ms()) {
+        if let Ok(way) = own_way(context, &purpose, env).await
+            && let Some(kept) = context.tokens.find(&purpose, &Way::Own(way), now_ms())
+        {
+            return Ok(Found::Kept(kept));
+        }
+        context.tokens.drop_own(&purpose);
+    }
+    let host = purpose.host.clone();
+    let env = match context.config.env.login_shell {
+        true => lookups
+            .shell(&context.config.paths.home)
+            .await
+            .ok_or_else(|| CredentialError::NoShell { host: host.clone() })?
+            .clone(),
         // The user turned it off: only fnox can say.
-        false => None,
+        false => Arc::new(launch::bare_env(&context.config.paths.home)),
     };
-    let env = shell.cloned().unwrap_or_else(|| launch::bare_env(home));
+    let way = own_way(context, &purpose, env).await?;
+    let value = match &way {
+        OwnWay::Fnox { secret } => match secret.proxy.get_own(&secret.name, lookups.cache).await {
+            Ok(value) => value,
+            Err(FnoxError::NotAlone { file, .. }) => return Err(CredentialError::NotOwnFile { file, host }),
+            Err(e) => return Err(e.into()),
+        },
+        OwnWay::Shell { env } => env.get(&purpose.variable).cloned().unwrap_or_default(),
+    };
+    Ok(lookups.read(context, purpose, Way::Own(way), value))
+}
+
+/// How the user's own setup has the token, with the environment `env` of their login shell.
+async fn own_way(
+    context: &super::Context<'_>,
+    purpose: &Purpose,
+    env: Arc<launch::Env>,
+) -> Result<OwnWay, CredentialError> {
+    let (variable, host) = (purpose.variable.clone(), purpose.host.clone());
+    let home = &context.config.paths.home;
     // The program too is the one the user's own shell finds.
     let fnox = integrations::resolve(Integration::Fnox, context.config, &env);
-    let proxy = match fnox.optional()? {
+    let found = match fnox.optional()? {
         Some(program) => {
-            let place = launch::fnox_files::Place {
+            let place = fnox_files::Place {
                 workspace: home,
                 checkout: home,
                 home,
             };
             // A yes to a repository's fnox files is for its sessions, never for this token.
             let daemon = &context.integrations.fnox_daemon;
-            match launch::fnox::prepare(program, daemon, &env, place, &Approval::Own).await {
-                Ok(found) => found.proxy,
+            match fnox::prepare(program, daemon, &env, place, &Approval::Own).await {
+                Ok(found) => found,
                 Err(FnoxError::NotAlone { file, .. }) => return Err(CredentialError::NotOwnFile { file, host }),
                 Err(e) => return Err(e.into()),
             }
         }
-        None => None,
+        None => fnox::Found::default(),
     };
-    let rules = proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
-    match (source(rules, &variable, &host), &proxy) {
-        (Source::Fnox { secret }, Some(proxy)) => match proxy.get_own(secret).await {
-            Ok(value) => Ok(Secret(value)),
-            Err(FnoxError::NotAlone { file, .. }) => Err(CredentialError::NotOwnFile { file, host }),
-            Err(e) => Err(e.into()),
-        },
+    let rules = found.proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
+    match (source(rules, &variable, &host), &found.proxy) {
+        (Source::Fnox { secret }, Some(proxy)) => Ok(OwnWay::Fnox {
+            secret: named(secret, proxy, &found),
+        }),
         (Source::PlaceholderOnly, _) => Err(CredentialError::NoRuleForHost { variable, host }),
-        (Source::Environment, _) | (Source::Fnox { .. }, None) => shell
-            .and_then(|env| env.get(&variable))
-            .filter(|value| !value.trim().is_empty())
-            .map(|value| Secret(value.clone()))
-            .ok_or(CredentialError::NotOwn { variable, host }),
+        (Source::Environment, _) | (Source::Fnox { .. }, None) => {
+            let has =
+                context.config.env.login_shell && env.get(&variable).is_some_and(|value| !value.trim().is_empty());
+            match has {
+                true => Ok(OwnWay::Shell { env }),
+                false => Err(CredentialError::NotOwn { variable, host }),
+            }
+        }
     }
 }
 
-/// The value a session in `place` would send to `host`, under the trust read for it. Refused once another repository is
-/// there: its files would decide it.
+/// The token a session in `place` would send to `purpose`'s host, under the trust read for it. Refused once another
+/// repository is there: its files would decide it.
 async fn sessions(
     context: &super::Context<'_>,
     place: &CheckoutPlace,
     lookups: &Lookups,
-    variable: &str,
-    host: &str,
-) -> Result<Secret, CredentialError> {
-    let (variable, workspace) = (variable.to_string(), &place.workspace());
+    purpose: Purpose,
+) -> Result<Found, CredentialError> {
+    let (variable, host, workspace) = (purpose.variable.clone(), purpose.host.clone(), &place.workspace());
     launch::check_workspace_links(&workspace.path)?;
     let trust = lookups.launch(context, place)?;
     let filter = &trust.filter();
     let folder = FolderCheck::of(place, trust, &context.config.paths.home).map_err(launch::LaunchError::from)?;
     // fnox's rules first (milliseconds): a rule that supplies the variable needs no environment preparation.
-    let proxy = match context.integrations.fnox.optional()? {
+    let found = match context.integrations.fnox.optional()? {
         Some(program) => {
-            let place = launch::fnox_files::Place {
+            let place = fnox_files::Place {
                 workspace: &workspace.path,
                 checkout: &workspace.checkout,
                 home: &context.config.paths.home,
             };
-            launch::fnox::prepare(
+            fnox::prepare(
                 program,
                 &context.integrations.fnox_daemon,
                 context.base_env,
@@ -336,22 +425,36 @@ async fn sessions(
                 &filter.fnox,
             )
             .await?
-            .proxy
         }
-        None => None,
+        None => fnox::Found::default(),
     };
-    let rules = proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
-    match (source(rules, &variable, host), &proxy) {
+    let rules = found.proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
+    match (source(rules, &variable, &host), &found.proxy) {
         (Source::Fnox { secret }, Some(proxy)) => {
             let basis = Basis::of(place, trust, folder, Some(proxy.clone()));
-            Ok(Secret(proxy.get(secret, &basis).await?))
+            let way = Way::SessionFnox {
+                secret: named(secret, proxy, &found),
+                trust: Box::new(trust.clone()),
+            };
+            if let Some(kept) = context.tokens.find(&purpose, &way, now_ms()) {
+                basis.may_start()?;
+                return Ok(Found::Kept(kept));
+            }
+            let value = proxy.get(secret, &basis, lookups.cache).await?;
+            Ok(lookups.read(context, purpose, way, value))
         }
-        (Source::PlaceholderOnly, _) => Err(CredentialError::NoRuleForHost {
-            variable,
-            host: host.into(),
-        }),
+        (Source::PlaceholderOnly, _) => Err(CredentialError::NoRuleForHost { variable, host }),
         (Source::Environment, _) | (Source::Fnox { .. }, None) => {
             let launch_config = launch::resolve_config(context.config, workspace, filter)?;
+            let way = Way::SessionEnvironment {
+                settings: Box::new(launch_config.clone()),
+                trust: Box::new(trust.clone()),
+            };
+            let basis = Basis::of(place, trust, folder, found.proxy.clone());
+            if let Some(kept) = context.tokens.find(&purpose, &way, now_ms()) {
+                basis.stands()?;
+                return Ok(Found::Kept(kept));
+            }
             let prepared = launch::prepare(
                 context.config,
                 context.integrations,
@@ -362,18 +465,19 @@ async fn sessions(
                 &Basis::before_fnox(place, trust, &context.config.paths.home)?,
             )
             .await?;
-            Basis::of(place, trust, folder, proxy).stands()?;
+            basis.stands()?;
             let env = match prepared {
                 Prepared::Sandbox(sandboxed) => sandboxed.env,
                 Prepared::Host { env, .. } => env,
             };
-            env.get(&variable)
-                .filter(|v| !v.trim().is_empty())
-                .map(|v| Secret(v.clone()))
-                .ok_or_else(|| CredentialError::Missing {
-                    variable,
-                    workspace: workspace.path.display().to_string(),
-                })
+            let value =
+                env.get(&variable)
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| CredentialError::Missing {
+                        variable,
+                        workspace: workspace.path.display().to_string(),
+                    })?;
+            Ok(lookups.read(context, purpose, way, value.clone()))
         }
     }
 }
