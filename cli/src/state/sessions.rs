@@ -239,11 +239,13 @@ impl State {
         self.sql(rows)?.into_iter().map(|row| self.decode(row)).collect()
     }
 
-    /// Forgets a session, its draft, its flag, its previews, its conversations, and the items it took up. pi's files are the
-    /// caller's to remove.
-    pub fn delete_session(&self, key: SessionKey) -> Result<(), StateError> {
+    /// Forgets a session, its draft, its flag, its previews, its conversations, the items it took up, and that it's unread:
+    /// returns when its newest unread thing happened, if there was one, since devices may still show its notification. pi's
+    /// files are the caller's to remove.
+    pub fn delete_session(&self, key: SessionKey) -> Result<Option<u64>, StateError> {
         self.whole(|| {
             let folder = self.session_folder(key)?;
+            let unread = self.take_unread(key)?;
             for table in [
                 "drafts WHERE session = ?1",
                 "session_tracker_items WHERE session = ?1",
@@ -257,10 +259,10 @@ impl State {
             }
             self.delete_conversations(key)?;
             self.sql(self.conn().execute("DELETE FROM sessions WHERE id = ?1", [key as i64]))?;
-            match folder {
-                Some(folder) => self.drop_planned(folder),
-                None => Ok(()),
+            if let Some(folder) = folder {
+                self.drop_planned(folder)?;
             }
+            Ok(unread)
         })
     }
 

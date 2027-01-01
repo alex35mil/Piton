@@ -2981,7 +2981,8 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   connected app takes the number from the daemon's state (`DaemonState.badge`) and from each registration's answer, since
   a push may have changed the icon while it was away; otherwise each push carries it, a silent
   one in Piton's own data, since Apple allows no badge there. A session that's deleted, or archived with its worker, has
-  its notification taken back, so it doesn't count forever.
+  its notification taken back, and doesn't count any more. A mark refers to its session and is deleted with it, so
+  `State::delete_session` answers with the mark's time, which the daemon keeps in memory until it has told the devices.
 - **Push is opt-in,** since its text leaves the user's devices: off until the user turns it on (`[notifications.push]
   enabled`, Settings › General › Notifications), which also takes a relay's address (`relay`). The config gives one
   `PushDelivery`: off, on with no relay yet, or a relay. Off keeps the address. The apps read it as
