@@ -38,6 +38,17 @@ Applies to planning, implementing, and reviewing every Task of these Epics, and 
 
 Some work Piton does again and again: building the session list, handling a watched file's change, or anything done for every message or key. A Task that adds to such work measures it before and after the change, in the same way and on the same data, and its result has both numbers. A final review without both numbers blocks.
 
+## Security findings stay private (all work)
+
+This repository is public. A suspected security issue, in the released Piton or in work that isn't merged yet, never goes where others can read it: issues, comments, pull requests, reviews, commits and their messages, branch names, tests, or documents in the repository.
+
+- **Tell the user** in the session, and write the details in the work's `scratch/report-private.md`, which is never committed.
+- **In public text,** write only "one point is handled privately". Don't name the area, the file, or how it's triggered.
+- **When unsure** whether something is a security issue, treat it as one and ask the user.
+- **Before publishing,** read the whole text once for this, including review findings and plan sections copied into it.
+- **A fix for the released Piton** isn't pushed before the user says so, since the change itself can show the issue.
+- **Already published?** Tell the user at once. Editing isn't enough: old revisions stay readable, and only the user can delete them.
+
 ## Labels (intake and label corrections)
 
 Adds Area and Provider selection rules to the label step of Epic, Task, Gig, Backlog, and Todo intake.
