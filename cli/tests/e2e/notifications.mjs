@@ -31,7 +31,7 @@ async function pushService() {
         stream.on("data", (chunk) => (body += chunk));
         stream.on("end", () => {
             const token = headers[":path"].split("/").at(-1);
-            service.pushes.push({ token, headers, body: JSON.parse(body) });
+            service.pushes.push({ token, headers, body: JSON.parse(body), at: Date.now() });
             const { status, reason } = service.answers[token] ?? { status: 200 };
             stream.respond({ ":status": status });
             stream.end(reason ? JSON.stringify({ reason }) : "");
@@ -268,8 +268,35 @@ async function epicChat(ctx, c) {
         return session?.state === "live" && session.status === "idle" ? session.key : undefined;
     }, "the Epic's chat");
     const epic = await until(() => asPi(c, key).catch(() => undefined), "the chat's channel");
-    return { recorder: { key: recorder.key, pi }, epic };
+    return { recorder: { key: recorder.key, pi }, epic, chat: { chat, key } };
 }
+
+/// Stops the daemon, runs `between`, and starts it again. Its clients have to connect again.
+async function restart(ctx, between = () => {}) {
+    ctx.daemon.kill("SIGTERM");
+    await ctx.daemon.exited;
+    await between();
+    ctx.daemon = await startDaemon(ctx);
+}
+
+/// Requests as the pi that session `key` runs in since a restart: its channel is a new one. `say` sends it a prompt.
+async function resumedPi(c, key, say) {
+    await until(() => say({ message_id: `m${++messages}`, text: "env" }).then(() => true, () => false), "it takes a prompt");
+    return until(async () => {
+        const pi = await asPi(c, key).catch(() => undefined);
+        // The channel it had before is closed.
+        const answer = await pi?.({ type: "session_retry", session: 999_999 }).catch(() => undefined);
+        return answer?.refusal?.kind === "not_yours" ? pi : undefined;
+    }, "its channel since the restart");
+}
+const resumedChat = (c, { chat, key }) => resumedPi(c, key, (said) => c.req("chat.send", { chat, ...said }));
+const resumedThread = (c, key) => resumedPi(c, key, (said) => c.req("session.send", { session: key, ...said }));
+
+/// What's kept about session `key`'s failed start: its state's name, or nothing.
+const keptStart = (ctx, key) => sql(ctx, `SELECT json_extract(start, '$.state') FROM failed_starts WHERE session = ${key}`);
+/// Moves the time the user is told of session `key`'s failed start, while the daemon is down.
+const tellAt = (ctx, key, at) =>
+    sql(ctx, `UPDATE failed_starts SET start = json_set(start, '$.tell_at', ${at}) WHERE session = ${key}`);
 
 /// Epic #40's agent starts a session in a new worker.
 async function startChild(epic, title) {
@@ -433,6 +460,203 @@ const tests = {
         sql(ctx, `UPDATE failed_starts SET start = json_set(start, '$.tell_at', 1) WHERE session = ${child}`);
         ctx.daemon = await startDaemon(ctx);
         assert.match((await service.wait(shows(child))).body.aps.alert.body, /^Couldn't start: /);
+    },
+    // What's kept about a failed start, with the daemon restarted in each state it can be in.
+    async "a failed start its agent still has survives a restart: told when it's due and not before, or retried"(ctx, service) {
+        let phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { epic, chat } = await epicChat(ctx, phone);
+        originGone(ctx);
+        const left = await startChild(epic, "Left");
+        const lucky = await startChild(epic, "Lucky");
+        for (const key of [left, lucky]) {
+            await failedStart(phone, key);
+            await until(() => notices(ctx, key).length === 1, "the chat is told");
+            assert.equal(keptStart(ctx, key), "with_agent");
+        }
+        phone.close();
+        let due;
+        await restart(ctx, () => {
+            due = Date.now() + 9000;
+            tellAt(ctx, left, due);
+        });
+        originBack(ctx);
+        phone = viewClient(ctx, "phone", "iphone");
+        const again = await resumedChat(phone, chat);
+        assert.deepEqual(await again({ type: "session_retry", session: lucky }), { type: "session_retried" });
+        await until(async () => (await entryOf(phone, lucky)).state === "live", "it starts");
+        await until(() => keptStart(ctx, lucky) === "", "nothing is kept about it any more");
+        const push = await service.wait(shows(left));
+        assert.ok(push.at >= due, `told ${due - push.at} ms too early`);
+        assert.equal(keptStart(ctx, left), "with_user");
+        assert.equal(notices(ctx, left).length, 1, "its agent isn't told twice");
+        phone.close();
+        // The one that runs just resumes.
+        await restart(ctx);
+        phone = viewClient(ctx, "phone", "iphone");
+        await until(async () => (await entryOf(phone, lucky)).state === "live", "it resumes");
+        await sleep(QUIET);
+        assert.equal(keptStart(ctx, lucky), "");
+        assert.equal(notices(ctx, lucky).filter((text) => /^Couldn't start: /.test(text)).length, 1, "only the first failure");
+        assert.deepEqual(service.pushes.filter(shows(lucky)), []);
+        phone.close();
+    },
+    async "a failed start the user was told of isn't told again after a restart, and its agent's one retry stays one"(ctx, service) {
+        let phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { epic, chat } = await epicChat(ctx, phone);
+        originGone(ctx);
+        const child = await startChild(epic, "Child");
+        await failedStart(phone, child);
+        await until(() => notices(ctx, child).length === 1, "the chat is told");
+        phone.close();
+        const told = () => service.pushes.filter(shows(child)).length;
+        await restart(ctx, () => tellAt(ctx, child, 1));
+        await service.wait(shows(child));
+        // Told to the user.
+        assert.equal(keptStart(ctx, child), "with_user");
+        await restart(ctx);
+        phone = viewClient(ctx, "phone", "iphone");
+        let again = await resumedChat(phone, chat);
+        await sleep(QUIET);
+        assert.equal(told(), 1, "not told again");
+        assert.equal(notices(ctx, child).length, 1);
+        assert.deepEqual(await again({ type: "session_retry", session: child }), { type: "session_retried" });
+        await until(() => told() === 2, "the retry failed too");
+        await until(() => notices(ctx, child).length === 2, "the chat is told of it");
+        assert.doesNotMatch(notices(ctx, child)[1], /retry_session/);
+        phone.close();
+        // Retried.
+        assert.equal(keptStart(ctx, child), "retried");
+        await restart(ctx);
+        phone = viewClient(ctx, "phone", "iphone");
+        again = await resumedChat(phone, chat);
+        const second = await again({ type: "session_retry", session: child });
+        assert.equal(second.refusal?.kind, "retried_already", JSON.stringify(second));
+        await sleep(QUIET);
+        assert.equal(told(), 2, "not told again");
+        await phone.req("session.retry", { session: child });
+        await until(() => told() === 3, "the user's own retry failed");
+        assert.equal(keptStart(ctx, child), "retried");
+        phone.close();
+    },
+    "a start a restart interrupts is its agent's, and the retry a restart interrupts is the user's": {
+        // Only in the child's worker: the others resume at every restart.
+        options: { slowPi: SLOW_PI.replace("await", 'if (process.cwd().endsWith("/cut-twice")) await') },
+        async run(ctx, service) {
+            let phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const { epic, chat } = await epicChat(ctx, phone);
+            const child = await startChild(epic, "Cut twice");
+            const launching = () => until(async () => (await entryOf(phone, child))?.step === "launch", "launching");
+            await launching();
+            phone.close();
+            await restart(ctx);
+            phone = viewClient(ctx, "phone", "iphone");
+            await until(() => notices(ctx, child).length === 1, "the chat is told");
+            assert.match(notices(ctx, child)[0], /restarted during the launch step/);
+            assert.match(notices(ctx, child)[0], /retry_session/);
+            assert.equal(keptStart(ctx, child), "with_agent");
+            let again = await resumedChat(phone, chat);
+            assert.deepEqual(service.pushes.filter(shows(child)), [], "the agent has it");
+            assert.deepEqual(await again({ type: "session_retry", session: child }), { type: "session_retried" });
+            await launching();
+            assert.equal(keptStart(ctx, child), "retried");
+            phone.close();
+            await restart(ctx);
+            phone = viewClient(ctx, "phone", "iphone");
+            await service.wait(shows(child));
+            await until(() => notices(ctx, child).length === 2, "the chat is told again");
+            assert.doesNotMatch(notices(ctx, child)[1], /retry_session/);
+            again = await resumedChat(phone, chat);
+            const second = await again({ type: "session_retry", session: child });
+            assert.equal(second.refusal?.kind, "retried_already", JSON.stringify(second));
+            assert.equal(service.pushes.filter(shows(child)).length, 1);
+            phone.close();
+        },
+    },
+    async "a session that ran and can't resume at a restart is its Epic's chat's to retry, not its starter's"(ctx, service) {
+        let phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { recorder, chat } = await epicChat(ctx, phone);
+        const item = { id: "github:o/r#41", reference: "#41", title: "Task 41" };
+        const recorded = await recorder.pi({
+            type: "workflow_entity_started",
+            start: "new",
+            directory: join(ctx.ws, ".piton/.local/epics/40-e/tasks/41-t"),
+            owner: { kind: "tracked", item },
+            shape: { kind: "task", branch: { name: "41-t", start: "main", target: "main" } },
+            parent: "github:o/r#40",
+            workflow: { kind: "task" },
+        });
+        assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+        const started = await recorder.pi({ type: "session_start", work: { kind: "item", item: "#41" } });
+        assert.equal(started.type, "session_started", JSON.stringify(started));
+        const task = started.started.session.key;
+        await until(async () => {
+            const entry = await entryOf(phone, task);
+            return entry?.state === "live" && entry.status === "idle";
+        }, "it ran");
+        const failures = () => notices(ctx, task).filter((text) => /^Couldn't start: /.test(text));
+        assert.deepEqual(failures(), []);
+        phone.close();
+        // A conversation that can't be read isn't resumed.
+        const file = sql(ctx, `SELECT c.path FROM sessions s JOIN conversations c ON c.id = s.conversation WHERE s.id = ${task}`);
+        await restart(ctx, () => chmodSync(file, 0o000));
+        await until(() => failures().length === 1, "the chat is told");
+        assert.match(failures()[0], /retry_session/);
+        assert.equal(keptStart(ctx, task), "with_agent");
+        await restart(ctx);
+        phone = viewClient(ctx, "phone", "iphone");
+        const thread = await resumedThread(phone, recorder.key);
+        const starter = await thread({ type: "session_retry", session: task });
+        assert.equal(starter.refusal?.kind, "not_yours", JSON.stringify(starter));
+        assert.deepEqual(notices(ctx, task, "session"), [], "its starter isn't woken");
+        const manager = await resumedChat(phone, chat);
+        assert.equal((await entryOf(phone, task)).state, "failed");
+        assert.deepEqual(service.pushes.filter(shows(task)), [], "the agent has it");
+        assert.deepEqual(await manager({ type: "session_retry", session: task }), { type: "session_retried" });
+        await service.wait(shows(task));
+        await until(() => failures().length === 2, "the chat is told again");
+        assert.doesNotMatch(failures()[1], /retry_session/);
+        const second = await manager({ type: "session_retry", session: task });
+        assert.equal(second.refusal?.kind, "retried_already", JSON.stringify(second));
+        phone.close();
+    },
+    async "a failed start that can't be kept is told to its agent and, at once, to the user"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { epic } = await epicChat(ctx, phone);
+        originGone(ctx);
+        sql(ctx, "CREATE TRIGGER refused BEFORE INSERT ON failed_starts BEGIN SELECT RAISE (ABORT, 'refused'); END");
+        const child = await startChild(epic, "Not kept");
+        await service.wait(shows(child));
+        assert.equal(notices(ctx, child).length, 1);
+        assert.match(notices(ctx, child)[0], /retry_session/);
+        assert.equal(keptStart(ctx, child), "");
+        assert.equal((await entryOf(phone, child)).unread, true);
+        phone.close();
+    },
+    async "a session deleted as its start fails is told to no one"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { epic } = await epicChat(ctx, phone);
+        originGone(ctx);
+        // The moment is too short to hit: its row goes as it's saved as failed.
+        sql(
+            ctx,
+            "CREATE TRIGGER deleted AFTER UPDATE ON sessions WHEN NEW.state = 'failed' BEGIN " +
+                "DELETE FROM drafts WHERE session = NEW.id; DELETE FROM sessions WHERE id = NEW.id; END",
+        );
+        const child = await startChild(epic, "Deleted");
+        await failedStart(phone, child);
+        await sleep(QUIET);
+        assert.equal(sql(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ${child}`), "0");
+        assert.equal(keptStart(ctx, child), "");
+        assert.deepEqual(notices(ctx, child), []);
+        assert.equal(sql(ctx, `SELECT COUNT(*) FROM unread_sessions WHERE session = ${child}`), "0");
+        assert.deepEqual(service.pushes.filter((p) => p.body.piton.session === child), [], "nothing shown or taken back");
+        phone.close();
     },
     "a start the user stops isn't told; one the daemon's restart interrupts is, at the next start": {
         options: { slowPi: SLOW_PI },

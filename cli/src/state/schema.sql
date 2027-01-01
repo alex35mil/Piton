@@ -472,7 +472,7 @@ CREATE TABLE surviving_processes (
 ) STRICT;
 
 -- The sessions whose start failed and that don't run yet (`failed_starts.rs`): JSON `session::failed_start::FailedStart`.
-CREATE TABLE failed_starts (session INTEGER PRIMARY KEY, start TEXT NOT NULL);
+CREATE TABLE failed_starts (session INTEGER PRIMARY KEY REFERENCES sessions (id), start TEXT NOT NULL) STRICT;
 
 -- The worker deletions that aren't over (`worker_deletions.rs`), each by where its clone is moved: JSON
 -- `project::deletion::WorkerDeletion`.
