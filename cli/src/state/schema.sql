@@ -475,24 +475,29 @@ CREATE TABLE session_flags (session INTEGER PRIMARY KEY, kind TEXT NOT NULL, not
 -- What sessions' agents showed the user (`previews.rs`, `crate::previews`), each by its session and title.
 CREATE TABLE previews (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session INTEGER NOT NULL,
+    project INTEGER REFERENCES projects (id),                -- its session's; NULL: the Assistant's
+    item INTEGER,                                            -- the work it's for; NULL until sessions start from items (#1133)
+    session INTEGER NOT NULL REFERENCES sessions (id),
     title TEXT NOT NULL,
     seen INTEGER NOT NULL DEFAULT 0,                         -- the newest revision the user opened
     changes INTEGER NOT NULL DEFAULT 0,                      -- how often its comments changed
-    UNIQUE (session, title)
-);
+    UNIQUE (session, title),
+    FOREIGN KEY (item, project) REFERENCES items (id, project),
+    FOREIGN KEY (session, project) REFERENCES sessions (id, project),
+    CHECK (item IS NULL OR project IS NOT NULL)
+) STRICT;
 CREATE TABLE preview_revisions (
-    preview INTEGER NOT NULL,
+    preview INTEGER NOT NULL REFERENCES previews (id) ON DELETE CASCADE,
     number INTEGER NOT NULL,
     at INTEGER NOT NULL,
     variants TEXT NOT NULL,                                  -- JSON
     folder TEXT NOT NULL,                                    -- its pages' folder, in the state folder's `previews/`
     PRIMARY KEY (preview, number)
-);
+) STRICT;
 
 -- The user's comments on previews (`preview_comments.rs`, `crate::previews::comments`).
 CREATE TABLE preview_comments (
-    preview INTEGER NOT NULL,
+    preview INTEGER NOT NULL REFERENCES previews (id) ON DELETE CASCADE,
     number INTEGER NOT NULL,
     key TEXT NOT NULL,                                       -- the app's own for it
     revision INTEGER NOT NULL,
@@ -507,7 +512,7 @@ CREATE TABLE preview_comments (
     answer TEXT,
     PRIMARY KEY (preview, number),
     UNIQUE (preview, key)
-);
+) STRICT;
 CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with);
 
 -- The live project apps (`project_apps.rs`).
