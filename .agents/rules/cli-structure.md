@@ -62,14 +62,19 @@ every new file.
   A type read by a custom deserializer writes its schema next to it (`described!`).
 - **Git on the host** is started only by `project/git.rs`, whoever needs it: its rules decide what runs and what's read (a
   test fails for another file that starts it). Git that may run a checkout's code goes through the sandbox (`launch/git.rs`).
-  Uncommitted work inside submodules is `project/submodules.rs`.
+  Uncommitted work inside submodules is `project/submodules.rs`. The only Git that signs in to a remote runs in a project's
+  depot, `project/depot/` (the repository and moving commits; `address.rs`, `settings.rs`, `setups.rs` (the one list of login setups, and what a refusal says), `ssh.rs`, and `login.rs` what it may sign in
+  with and where; `remembered.rs`, `programs.rs` (finding the programs it runs, and who may change them), `submodules.rs`, `large_files.rs`, `partial.rs`, `push.rs`); `daemon/depots.rs` opens it.
+  Which of the daemon's variables any Git gets is `project/variables.rs`; what's passed on by name, settings and variables, is sorted by what it names with `project/passed_on.rs`. What runs in a clone meanwhile has no login: `launch/sandbox/git_login.rs`.
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the
-  work it would lose), `project/deletion.rs` (its states, and what's done to the clone), `daemon/worker_deletions.rs`, `state/worker_deletions.rs`. What a project and
+  work it would lose), `project/only_here.rs` (the commits only a clone has), `project/linked_worktrees.rs` (what its linked worktrees keep in it), `project/deletion.rs` (its states, what the user was shown and
+  agreed to, and what's done to the clone), `daemon/worker_deletions.rs`, `daemon/clone_members.rs` (who is in a clone, the one answer for everything a
+  deletion does, and the order the daemon's locks are taken in), `state/worker_deletions.rs`. What a project and
   its folders are, by number: `project/identity.rs` (the numbers, and a project as the apps get it), `state/projects.rs` (the tables, and the only place
   that turns a path into a number), `daemon/projects.rs`. What's kept of a session: `state/sessions.rs` (its row, and how a placement is stored),
-  `state/conversations.rs` (the pi files it's on or left, and whose each is). Whose checkout is at a path: `project/place.rs` (`CheckoutPlace`, made only by looking) and
+  `state/conversations.rs` (the pi files it's on or left, and whose each is). Who else has a pi file, and the only removal of one: `daemon/pi_files.rs`. Whose checkout is at a path: `project/place.rs` (`CheckoutPlace`, made only by looking) and
   `daemon/places.rs` (how each caller's path is read), the only places in the daemon that resolve one: anything that launches,
   reads trust or settings, or records a folder takes a `CheckoutPlace`, and no caller compares or canonicalizes a path to
   find a project. What Git must never pick up (work files in `.piton/.local/`, local settings): `project/private_files.rs`, the

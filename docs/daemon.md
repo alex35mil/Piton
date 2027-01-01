@@ -35,12 +35,52 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with the sessions its confirmation lists.
+file, and can delete a worker with the sessions its confirmation lists. A conversation's file stays while another session or chat
+is on it too.
+
+**Before you delete a worker:** let its agent finish or stop it, save your files, and commit and push what you want to keep. Copy a
+prompt you typed in an Epic's or parent Task's chat and didn't send: the chat moves to History, which doesn't show it. Let Piton delete
+the worker instead of removing its folder yourself: Piton looks for work first, and puts the conversations away.
+
+**Before a worker is deleted, you're shown what would be lost:** changed and new files, commits and stashes that only the worker
+has, work like that in its submodules and linked worktrees, and prompts you typed but never sent. Three things aren't shown, so look
+yourself when they matter to you:
+
+- files Git ignores, and files you told Git not to look at (`skip-worktree`, `assume-unchanged`). In a new folder, or a submodule with
+  changes, they aren't named either, but Piton asks again when one is added or changes there, such as build output;
+- commits you left behind, such as amended ones or a dropped stash, which only Git's log of old states still has;
+- messages still waiting in a session's queue, which are deleted with its worker: look at the queue first.
+
+A repository you cloned by hand inside a worker, or inside a linked worktree there, is best pushed first: not everything in it is listed.
+
+A worker with an unfinished review of a pull request (`/pr`) shows the pull request's files as uncommitted changes, also when you
+changed nothing. Once the review is finished or restored, they're gone from the list.
+
+**Your yes is for what you were shown.** When something else is in the worker by then, such as a new file, a new commit, or more
+changes in a listed file, nothing is deleted and you're asked again. While an agent is still working in the worker, its further
+changes to the files you were shown go too; the question says so. `piton worker delete --force` deletes whatever is there. A
+file saved right before the worker goes may be missed, so save first.
+
+**A deletion is refused, or fails, when Piton can't tell that it would delete what you meant.** The message says why:
+
+- *"is another folder now"*, or *"isn't at … any more"*: the worker's folder was moved or replaced. Keep Worker takes the
+  deletion back. To delete a folder you moved, remove it yourself. The conversations stay.
+- *"there's work in it that you weren't shown"*: it appeared after you said yes. The worker's sessions are stopped, and you can
+  resume them. Retry shows you what's there now.
+- *"runs in …, but isn't this worker's"*: you removed the worker's folder by hand and made it again, and a session of the first one
+  still runs. Stop that session, then retry.
+- *"is still running and can't be ended"*: a process that a session started won't stop, and may still write there. End it, with
+  `sudo` if it runs as another user, then retry.
+- *"can't save"*: Piton couldn't write its database, for example because the disk is full. Make room, then retry.
 
 The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
-of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
-the session, which shows why, with Keep Worker and Retry. When only some files couldn't be removed, the sessions show
-"Files not removed": the worker can't be kept any more, and Retry removes what's left. See "Sessions" in [design.md](design.md).
+of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
+session, which shows why. Keep Worker leaves everything there, and you can resume the sessions. Retry shows you again what would be
+lost. With a parent's worker, its children's workers go first, and the ones that went before the failure are gone: the message names
+them, and the ones that were kept. After a restart of Piton in between, it only says that some are gone.
+
+When only some files couldn't be removed, the sessions show "Files not removed": the worker can't be kept any more, and Retry removes
+what's left. See "Sessions" in [design.md](design.md).
 
 Every live session, idle ones included, keeps a few files open in the daemon, so it raises its own limit of open files when it
 starts, whether launchd, a terminal, or the dev instance started it; there's nothing to set. Its log says how many it has room
@@ -60,6 +100,7 @@ piton worker create "Fix login" --source ~/p/app  # from another checkout (or an
 piton worker ls [--source <checkout>]
 piton worker info [<path>]                         # the worker whose clone contains a path; works without the daemon
 piton worker delete ../<repo>.workers/fix-login [--force] [--with-children]  # a parent's: its children's workers too
+piton worker delete <path> --force --seen <seen>   # for scripts: only if it's still what an earlier refusal (--json) showed
 ```
 
 Each repository's workers have their clones in one folder beside it, `<repo>.workers/`, created with the first worker and
@@ -161,10 +202,37 @@ fast-forwards it when you're on it and clean, moves it when you're on another br
 don't have it. Uncommitted changes on it, or local commits the remote lacks, leave it as it is, and the session says
 so. Only your default branch and the branches Piton's workflow records name as a base are updated; a pull request you
 merge yourself on GitHub updates nothing. The
-fetch, checkout, and fast-forward run in the sandbox a session in that checkout gets, with your hooks on; nothing of
-them runs outside the sandbox. Moving or creating a branch you don't have checked out changes no files. The fetch authenticates the way an agent's Git does: over SSH through your
-SSH agent with `~/.ssh/config` and `~/.ssh/known_hosts` readable (the `standard` profile's entries), over HTTPS with
-the keychain readable (`"~/Library/Keychains" = "read"` in `[sandbox.filesystem]`). When it can't, creating a worker
+checkout and fast-forward run in the sandbox a session in that checkout gets, with your hooks on, and without your Git
+login: a hook that signs in to a remote itself fails there. Of your shell's variables, hooks there get only common ones
+that hold no login (`PATH`, `LANG`, `CI`, `HUSKY`); what the project's own mise files set is there as usual. Moving or creating a branch you don't have checked out changes no files.
+
+Piton itself fetches with the login your own Git uses: your SSH agent and keys, or your credential helper (the keychain,
+`gh`). It does so outside the sandbox, from a repository of its own in its state folder, so the checkout doesn't
+need the login, and the keychain can stay closed to agents. Which logins it can use, and what to do about the others, is
+in [Git logins Piton can use](#git-logins-piton-can-use). Besides:
+
+- **Only your global and system Git settings sign in,** `includeIf` for the project's folder included. `core.sshCommand`,
+  `credential.*`, and `http.*` in the checkout's own `.git/config` don't.
+- **The address is your checkout's own `origin`.** Piton remembers it, and a submodule's or Git LFS's address, the first
+  time it sees the project. Later it refuses another one, also when you changed it yourself: an agent's command you
+  approved could have. The message shows the old and the new address, and the file to remove when they're yours. A changed
+  or new submodule address matters only once Piton would fetch that submodule.
+  The first look counts as yours, so check the addresses before you open a project in Piton for the first time, and after
+  you add a remote or move the project to another folder:
+  `git remote -v`, and the submodules' and Git LFS's where you use them
+  (`git config --local --get-regexp 'submodule.*url|lfs.*url'`).
+- **Submodules** use the address you initialized them with. When a checkout needs a new commit of a submodule inside
+  another, Piton has no address it can trust, and says so. In your checkout, look at where each submodule is fetched from:
+  `git submodule foreach --recursive --quiet 'echo "$displaypath $(git remote get-url origin)"'`. Correct a wrong one with
+  `git remote set-url origin <address>` in that submodule. When it stays wrong, an `insteadOf` setting rewrites it:
+  `git config --show-origin --get-regexp '^url[.]'` there shows where, and it has to go. Once all are right, run
+  `git fetch --recurse-submodules=yes` in your checkout, and try again. One that isn't there yet needs `git submodule update --init --recursive` first.
+- **Git LFS** files are downloaded the same way. When the project's `.lfsconfig` names another address, confirm it once
+  with `git config lfs.url <address>` in your checkout, and remove the file the message names: it has the addresses
+  Piton remembered before.
+
+Each project's history is in Piton's state folder a second time; you can delete `git/` there at any time while Piton isn't
+running, but then it remembers the addresses anew. When fetching fails, creating a worker
 fails naming that; after shipping, your checkout stays as it is and the session says why. The same happens when the
 connection keeps failing: Piton drops one that sends nothing for 30 seconds and tries up to three times in all.
 
@@ -188,6 +256,92 @@ for the first. A deletion waits for neither. A deleted worker's folder is moved 
 files removed from there, which can take half a minute; `piton worker delete` returns once it's moved. Until the files
 are gone, no new worker gets that name. What can't be removed is listed by `piton worker ls` with why;
 `piton worker delete` on the same path tries again, and so does the daemon when it next starts.
+
+### Git logins Piton can use
+
+Piton signs in to your remotes itself, and uses only logins it knows. Anything else is refused with a message that says
+which setting it is, where it is, and what to do.
+
+**Recommended.** In a new worker's checkout and a source update, the project's code (hooks, filters, mise) runs in the sandbox,
+and Piton closes these logins to it:
+
+- **Over HTTPS:** keep the login in the macOS keychain, with Git's `osxkeychain` or with `gh auth login`.
+- **Over SSH:** keep the key in an SSH agent, or as a file in `~/.ssh`. Piton closes the agent `$SSH_AUTH_SOCK` names, and the
+  one your `ssh` uses for the project. Don't open `~/.ssh`, or the socket of another agent, in your `[sandbox]` settings.
+
+Git's and `gh`'s usual login files are closed there too, and so are the files of the login Piton uses for the project.
+
+**Not protected by Piton:**
+
+- **Login files anywhere else,** such as a key in `~/keys`, also when your settings name them for another project. By default,
+  the sandbox can read most of your home folder. Move them to one of the places above, or close them with a `"deny"` entry.
+- **A login written into your Git settings,** or into a command there. Use a credential helper, which keeps it elsewhere.
+
+This is about what Piton runs in a checkout itself. In a session, agents can't read the keychain or the keys in `~/.ssh` by
+default. They can read login files kept elsewhere, unless you close them, and they can use a loaded SSH agent, for example to
+push: see [Sandbox](#sandbox).
+
+**These work:**
+
+- **Over HTTPS:** the macOS keychain (`osxkeychain`), GitHub's `gh` after `gh auth login`, and Git's own `store` and
+  `cache`. Settings for one server or one path, and several accounts on a server, work as in Git. So does a client
+  certificate (`http.sslCert`, `http.sslKey`).
+- **Over SSH:** a key in an SSH agent, macOS's or another, and a key file without a passphrase.
+- **Your `~/.ssh/config`,** with `Include`, `Host`, and `Match`, as macOS's or Homebrew's `ssh` reads it. `ProxyJump`, the way
+  to a server over another SSH host, works too.
+- **`core.sshCommand`** as `ssh` with the usual options, such as `ssh -i ~/.ssh/work`.
+
+**These are meant to work, and weren't tried:**
+
+- **1Password and Secretive.** Both are SSH agents. When the agent asks for Touch ID, somebody has to be at the Mac
+  within 30 seconds.
+- **Hardware keys** whose agent signs.
+
+**Refused, and what to do instead:**
+
+- **Another credential helper.** Git Credential Manager, the helpers of password managers, GitLab's `glab`, and scripts
+  of your own: Piton can't tell what they do with a login. Use the keychain (`git config --global credential.helper
+  osxkeychain`) or GitHub's own tool (`gh auth setup-git`). Git's `store` and `cache` work too.
+- **A helper that answers agents too.** Piton asks the helper inside the sandbox too, and refuses it when it gives a
+  login there. Use the keychain, which is closed to agents, or close the file the helper reads with a `"deny"` entry in
+  `[sandbox.filesystem]`.
+- **A login in a Git setting.** `http.extraHeader`, `http.cookieFile`, and a proxy with a password. Take it out, and let
+  a credential helper keep the login. A proxy has to work without one.
+- **A login in the remote's address.** Such as `https://me:token@example.com/app.git`. Take it out with `git remote
+  set-url origin <address>`, and let a credential helper keep it. Piton may then ask you to confirm the changed address.
+- **Another kind of address.** `codecommit::`, `gcrypt::`, `git://`, and any other for which Git runs another program.
+  Use `https://`, `http://`, `ssh://` (or `git@host:path`), or a folder on this Mac, with `git remote set-url origin
+  <address>`. Piton then asks you to confirm the changed address.
+- **A transfer program for Git LFS.** `lfs.customtransfer` and `lfs.standaloneTransferAgent`. Remove the setting for
+  this project's server, so Git LFS downloads by itself.
+- **`ProxyCommand`.** Often a company's own way in, such as Cloudflare Access or AWS Session Manager. Use `ProxyJump`
+  when the way is through another SSH host. Otherwise use HTTPS, if the server offers it.
+- **`Match exec`.** Only where the rest of its conditions fits the server. Every other `Match` works. Use a condition
+  that runs nothing, such as `Match host` or `Match tagged`.
+- **A hardware key without an agent.** `PKCS11Provider` and `SecurityKeyProvider`. Add the key to an agent, which then
+  signs with it.
+- **Another `ssh` setting.** One that runs a program, or that Piton hasn't heard of. In a section for other servers it
+  doesn't matter. Remove it, or leave this server out of its section: `Host * !<server>` applies to all others.
+- **`ssh` settings Piton can't read.** An `Include` with a variable, a line `ssh` wouldn't take, or a file that others
+  may write. Write `Include` with a plain path, and check the file with `ssh -G <server>`. Only you may be able to
+  change it.
+- **Another `ssh` command.** A script in `core.sshCommand` or `GIT_SSH_COMMAND`, or an unusual option there. Use `ssh`
+  with `-i`, `-F`, `-p`, `-l`, `-4`, `-6`, or `-o`, and put the rest into `~/.ssh/config`.
+- **Another `ssh` program.** Such as one from Nix. Have `/usr/bin/ssh` or Homebrew's come first in your `PATH`.
+- **Settings or programs agents can change.** Your Git or `ssh` settings, or a program you sign in with, in a folder
+  this project's agents work in. Close the file to them with a `"read"` entry in `[sandbox.filesystem]`. For a program,
+  close the folder it's in that way, and the folder of each link to it, or install it where agents can't write.
+- **A version manager's stand-in.** A `git`, `git-lfs`, or `gh` that's a shim or a script, such as mise's or asdf's. Have
+  the program itself come first in your `PATH`, such as Homebrew's, and not a shim or a script for it.
+- **A server that asks a question.** A one-time code, for example. A connection you opened yourself and share
+  (`ControlMaster`) isn't used. Use HTTPS with a credential helper, if the server offers it, or a key it accepts alone.
+- **No login that works by itself.** The server said no, or nothing on your Mac had a login for it. Check it with `git
+  ls-remote` in a new terminal. A key with a passphrase, or on a hardware key, has to be in your SSH agent (`ssh-add`),
+  and the server in `~/.ssh/known_hosts`. Over HTTPS, a credential helper has to have the login: one in a variable such
+  as `GH_TOKEN` isn't used. Only your own Git settings count for this, not the checkout's `.git/config`.
+
+Until then, Piton makes no new worker for this project, and doesn't update your checkout after a merge. Sessions that
+run already go on, and so does your own Git.
 
 ## pi.nvim
 
@@ -1581,8 +1735,8 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
 > `~/Library/Keychains` (and any folder containing it, like `~/Library`) from `"read"` and `"write"` entries in your
 > configuration (the global `config.toml` or a `config.local.toml`; `piton config check` lists the files), and the
 > `pi-claude-code` preset's `login = "keychain"`; the refusal names what opened it. With the Claude token behind the
-> proxy, the sandbox doesn't need it. Git over HTTPS authenticates through the keychain, so
-> with it closed, the sandbox's Git (an agent's, and worker updates) fetches over SSH.
+> proxy, the sandbox doesn't need it. An agent's Git over HTTPS
+> authenticates through the keychain, so with it closed, it fetches over SSH. Piton's own fetches aren't affected.
 
 > [!WARNING]
 > **Raise fnox's request size cap.** fnox holds every request to a host with a rule in memory and refuses one larger

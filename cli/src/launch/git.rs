@@ -1,56 +1,129 @@
-//! The daemon's Git on a checkout (a new worker's reset, a source's fast-forward): inside the sandbox a launch there
-//! gets, hooks on. See `project/update.rs`.
+//! The daemon's Git on a checkout (a new worker's reset, a source's fast-forward, the checkout's end of a transfer): inside
+//! the sandbox a launch there gets, hooks on, without the user's Git logins. The Git that signs in runs in the project's
+//! depot instead (`project/depot`). See `project/update.rs`.
 
 use std::{path::Path, process::Command, time::Duration};
 
 use super::{
-    ClaudeSockets, Env, LaunchError, helper, prepare_sandbox, resolve_config, resolve_program,
-    sandbox::{Containment, Policy, contained, containment},
+    ClaudeSockets, Env, GitLoginsIn, LaunchError,
+    env::{Origin, ToolSource},
+    helper, prepare_sandbox, resolve_config, resolve_program,
+    sandbox::{Access, Containment, GitLogins, Policy, contained, containment},
 };
 use crate::{
+    agent::canonical_target,
     config::DaemonConfig,
     processes::{
         open_files::explain,
         quiet::{self, RunError},
     },
-    project::{Workspace, remote::CommandFailure, update::GitRunner},
+    project::{
+        Workspace,
+        depot::{CloneEnd, Login, Reachable, for_the_project, with_the_tools},
+        remote::CommandFailure,
+        update::{Fed, GitRunner},
+    },
 };
 
-/// Git for one checkout: the policy and environment a sandboxed launch there gets, resolved once.
+/// Git for one checkout, with the user's Git logins closed to it and to everything the project has run there, its
+/// environment tools included.
 pub struct CheckoutGit {
-    /// pi's environment for a sandboxed launch in the checkout: what Git runs with.
+    /// pi's environment for a sandboxed launch in the checkout, without a login.
     env: Env,
     policy: Policy,
     containment: Containment,
     helper: std::path::PathBuf,
-    /// A filtered network's gate for Git's fetches, while this lives: the policy's entries decide, with nobody to ask.
+    /// A filtered network's gate for what Git runs there, while this lives: the policy's entries decide, with nobody to ask.
     _gate: Option<crate::launch::sandbox::network::Gate>,
 }
 
+/// The policy a launch in `workspace` starts from, before the project's own tools ran: what an agent there may write.
+pub fn policy_before_tools(
+    config: &DaemonConfig,
+    base: &Env,
+    workspace: &Workspace,
+    filter: &crate::config::KeptGrants,
+) -> Result<Policy, LaunchError> {
+    let resolved = resolve_config(config, workspace, filter)?;
+    let env = super::env::SandboxEnv::daemon(base);
+    let fnox = super::FnoxClosed::default();
+    super::sandbox_policy(config, &resolved, base, &env, &workspace.checkout, &fnox, None).map(|r| r.policy)
+}
+
 impl CheckoutGit {
+    /// Git there before the project's tools ran: for asking whether a login is in reach before anything of the project is.
+    pub fn before_tools(
+        config: &DaemonConfig,
+        base: &Env,
+        workspace: &Workspace,
+        filter: &crate::config::KeptGrants,
+        login: &Login,
+    ) -> Result<Self, LaunchError> {
+        let policy = policy_before_tools(config, base, workspace, filter)?;
+        let logins = GitLogins::of(&config.paths.home, &[base], &login.sockets, &login.files);
+        Ok(Self {
+            env: for_the_project(base, login),
+            policy: logins.close(&policy),
+            containment: containment(),
+            helper: helper()?,
+            _gate: None,
+        })
+    }
+
     /// Resolves the sandbox of a launch in `workspace` (a source checkout or a worker of one), as [`prepare_sandbox`]
-    /// does for pi (environment tools included). `filter` is the source's trust decision.
+    /// does for pi (environment tools included), with `login` and the usual places of a Git login closed from the start.
+    /// `filter` is the source's trust decision.
     pub async fn for_workspace(
         config: &DaemonConfig,
         tools: &crate::integrations::Integrations,
         base: &Env,
         workspace: &Workspace,
         filter: &crate::config::KeptGrants,
+        login: &Login,
     ) -> Result<Self, LaunchError> {
         let checkout = workspace.checkout.as_path();
         let resolved = resolve_config(config, workspace, filter)?;
+        let home = &config.paths.home;
+        let logins = GitLogins::of(home, &[base], &login.sockets, &login.files);
+        let closed = GitLoginsIn::Closed { logins: &logins, login };
         // A credential proxy that applies here is checked against this sandbox too (no keychain, no writable fnox
         // files), so the user's hooks don't run where launches are refused. Git itself doesn't run behind the proxy.
-        let sandboxed = prepare_sandbox(config, tools, &resolved, base, checkout, ClaudeSockets::None).await?;
+        let sandboxed = prepare_sandbox(config, tools, &resolved, base, checkout, ClaudeSockets::None, closed).await?;
+        // The project's tools may name other places (`XDG_CONFIG_HOME`).
+        let logins = GitLogins::of(home, &[base, &sandboxed.env], &login.sockets, &login.files);
         // A command's policy: the hooks are code the agent can write, so pi's credentials stay closed to them.
-        let mut policy = sandboxed.commands.session;
+        let mut policy = logins.close(&sandboxed.commands.session);
         let gate = gate_for(&mut policy, config, checkout)?;
+        let set_by_tools = |name: &str| match sandboxed.origins.get(name) {
+            Some(Origin::Tool { source, .. }) => match source {
+                // The user's own file, outside the checkout, may hold a login.
+                ToolSource::File(file) => canonical_target(file).starts_with(checkout),
+                // What the tool sets itself: `PATH`, and where its programs are.
+                ToolSource::Unknown => true,
+            },
+            Some(Origin::Daemon) | None => false,
+        };
+        let mut tools = sandboxed.env.clone();
+        tools.retain(|name, _| set_by_tools(name));
         Ok(Self {
-            env: sandboxed.env,
+            env: with_the_tools(for_the_project(base, login), &tools, login),
             policy,
             containment: containment(),
             helper: helper()?,
             _gate: gate,
+        })
+    }
+
+    /// Whether what runs here may write `path`.
+    pub fn writable(&self, path: &Path) -> bool {
+        self.policy.decide(path, Access::Write).allowed
+    }
+
+    /// Refuses when the user's credential helper gives `login` here too. Blocking: the helper.
+    pub fn check_login(&self, login: &Login) -> Result<(), Reachable> {
+        login.check_closed(&|program, args, env| {
+            let args = args.iter().map(std::ffi::OsString::from).collect();
+            self.start(program.to_string_lossy().into_owned(), args, env)
         })
     }
 }
@@ -116,14 +189,12 @@ impl CheckoutGit {
         let program = resolve_program("git", &self.env);
         let mut git_args: Vec<std::ffi::OsString> = vec!["-C".into(), checkout.as_os_str().to_os_string()];
         git_args.extend(args.iter().map(std::ffi::OsString::from));
-        let call = contained(
-            &self.helper,
-            &self.policy,
-            self.containment,
-            program,
-            git_args,
-            &self.env,
-        )?;
+        self.start(program, git_args, &self.env)
+    }
+
+    /// `program` inside the sandbox, with the environment `env` alone.
+    fn start(&self, program: String, args: Vec<std::ffi::OsString>, env: &Env) -> Result<Command, String> {
+        let call = contained(&self.helper, &self.policy, self.containment, program, args, env)?;
         let mut command = crate::processes::command(&call.program);
         command
             .args(&call.args)
@@ -145,10 +216,37 @@ impl GitRunner for CheckoutGit {
         result(out.status, &out.stdout, &out.stderr)
     }
 
-    fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
-        let command = self
-            .command(checkout, args)
-            .map_err(|stderr| CommandFailure::Failed { stderr })?;
+    fn fed(&self, checkout: &Path, args: &[&str], fed: Fed) -> Result<String, String> {
+        let mut command = self.command(checkout, args)?;
+        fed.to(&mut command);
+        let out = command
+            .output()
+            .map_err(|e| format!("can't run git: {}", explain(&e)))?;
+        result(out.status, &out.stdout, &out.stderr)
+    }
+
+    fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+        let program = resolve_program("git", &self.env);
+        let args = vec![service.into()];
+        let call = contained(&self.helper, &self.policy, self.containment, program, args, &self.env)?;
+        // The depot's own settings are for the Git that starts this, not for the checkout's.
+        let mut words: Vec<String> = vec!["/usr/bin/env".into()];
+        for name in crate::project::depot::OWN_VARIABLES {
+            words.extend(["-u".into(), name.into()]);
+        }
+        words.push(call.program);
+        words.extend(call.args.iter().map(|arg| arg.to_string_lossy().into_owned()));
+        let quoted: Vec<String> = words
+            .iter()
+            .map(|word| format!("'{}'", word.replace('\'', "'\\''")))
+            .collect();
+        Ok(CloneEnd {
+            command: quoted.join(" "),
+            env: call.env,
+        })
+    }
+
+    fn remote(&self, command: Command, silence: Duration) -> Result<String, CommandFailure> {
         run_remote(&mut command.into(), silence)
     }
 }

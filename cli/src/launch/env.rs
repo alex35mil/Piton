@@ -341,6 +341,7 @@ pub async fn host(tools: &[Enabled], base: &Env, workspace: &Path) -> Result<(En
 pub async fn sandboxed(
     tools: &[Enabled],
     base: &Env,
+    given: &Env,
     workspace: &Path,
     policy: &Policy,
     containment: Containment,
@@ -353,7 +354,7 @@ pub async fn sandboxed(
         containment,
     };
     for tool in tools {
-        for (name, value, source) in run(tool, base, workspace, &runner).await? {
+        for (name, value, source) in run(tool, given, workspace, &runner).await? {
             env.vars.insert(
                 name,
                 (

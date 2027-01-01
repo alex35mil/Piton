@@ -214,6 +214,7 @@ impl Daemon {
                 })?;
             (project, first_open)
         };
+        self.remember_address(&source);
         Ok(ProjectOpen::Ready {
             project: OpenedProject {
                 defaults,

@@ -267,6 +267,7 @@ async fn policy(
         &base,
         &workspace.path,
         launch::ClaudeSockets::None,
+        launch::GitLoginsIn::AsConfigured,
     )
     .await
     .map(|sandboxed| {

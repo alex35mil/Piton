@@ -169,7 +169,7 @@ impl Daemon {
             })?;
         let record = self.records.get(key).ok_or_else(not_yours)?;
         // The user is deleting its worker, or decides about one whose deletion failed.
-        match self.session_deletion(&record) {
+        match self.place_deletion(&record) {
             Some(DeletionState::Deleting | DeletionState::Clearing) => {
                 return Err(RetryRefusal::NotFailed {
                     session: key,

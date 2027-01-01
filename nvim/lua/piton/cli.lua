@@ -27,8 +27,9 @@
 ---| { kind: "bad_workers_dir", path: string, what: "not_a_folder" | "symlink" | "checkout" }
 ---| { kind: "unknown_default", checkout: string }
 ---| { kind: "not_a_worker", path: string }
----| { kind: "leftovers", path: string, lines: string[], flagged?: string[] }
----| { kind: "has_children", path: string, children: string[] }
+---| { kind: "leftovers", path: string, lines: string[], flagged?: string[], seen: string }
+---| { kind: "has_children", path: string, children: string[], seen: string }
+---| { kind: "changed", path: string }
 ---| { kind: "invalid_configuration", message: string }
 ---| { kind: "fetch", checkout: string, message: string }
 ---| { kind: "protected_files_update", into: PitonUpdateTarget, upstream: string, target: string, files: string[] }
@@ -64,6 +65,7 @@ local REFUSAL_KINDS = {
     not_a_worker = true,
     leftovers = true,
     has_children = true,
+    changed = true,
     invalid_configuration = true,
     fetch = true,
     protected_files_update = true,
@@ -218,18 +220,24 @@ end
 --- Stop the worker's sessions and delete it. Every refusal comes before
 --- anything changes: `has_children` (a parent's worker, whose children's
 --- workers go with it) unless `with_children`, and `leftovers` (uncommitted
---- changes, unpushed commits, or flagged sessions) unless `force`.
+--- changes, unpushed commits, or flagged sessions) unless `force`. Each carries
+--- what it's about: pass it back as `seen` with the user's yes, and the daemon
+--- refuses (`changed`) when that isn't what's there any more.
 ---@param path string
 ---@param force boolean
 ---@param with_children? boolean
+---@param seen? string
 ---@return PitonDeleteResult
-function M.delete(path, force, with_children)
+function M.delete(path, force, with_children, seen)
     local args = { "delete", path }
     if force then
         table.insert(args, "--force")
     end
     if with_children then
         table.insert(args, "--with-children")
+    end
+    if seen then
+        vim.list_extend(args, { "--seen", seen })
     end
     local response = run(args)
     if response.type == "worker_deleted" then
@@ -275,6 +283,8 @@ function M.describe(refusal_value)
         return r.path .. " is not an agent"
     elseif r.kind == "leftovers" then
         return r.path .. M.leftovers(r)
+    elseif r.kind == "changed" then
+        return r.path .. " changed since you were asked; nothing was deleted. Delete it again to see what's there now"
     elseif r.kind == "has_children" then
         return r.path .. " is a parent's agent; its children's agents go with it:\n" .. table.concat(r.children, "\n")
     elseif

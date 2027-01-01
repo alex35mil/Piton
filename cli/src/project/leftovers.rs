@@ -1,18 +1,16 @@
-//! The work a worker holds that nothing else has: files changed since the last commit, commits on no remote, and an
-//! incoming-PR review's unpublished work. Deleting the worker loses it, so every deletion asks first.
+//! The work a worker holds that nothing else has: files changed since the last commit, commits and stashes only its clone
+//! has (`only_here.rs`), and an incoming-PR review's unpublished work. Deleting the worker loses it, so every deletion asks
+//! first. What Git ignores or was told not to look at isn't listed.
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    path::Path,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
 };
 
 use serde::Serialize;
 
-use super::{
-    git,
-    pr_review::{PrReview, pr_review},
-    submodules,
-};
+use super::{deletion::SeenWork, git, linked_worktrees, only_here, pr_review::unpublished_review, submodules};
 
 /// How many changes, and how many commits, are listed for the apps; the rest are only counted.
 const LISTED: usize = 200;
@@ -30,6 +28,9 @@ pub struct Leftovers {
     /// Tells these leftovers from any others, what's only counted included: a confirmation sends it back.
     #[serde(skip)]
     pub fingerprint: String,
+    /// Tells whether one of these files, or of those in a new folder, was written again, or staged another way.
+    #[serde(skip)]
+    pub edits: String,
 }
 
 /// One kind of leftovers, as Git told them.
@@ -77,42 +78,151 @@ pub struct UnpushedCommit {
     pub subject: String,
 }
 
-/// The leftovers of the worker at `path`. A pristine review (see [`PrReview`]) isn't uncommitted work: its staged
-/// contribution and held configuration are the tool's.
-pub fn leftovers(path: &Path) -> Leftovers {
-    let (review, pristine) = match pr_review(path) {
-        Some(PrReview::Pristine { .. }) => (None, true),
-        // The tools keep HEAD detached, so these commits or rebase progress are on no branch.
-        Some(PrReview::Unpublished { number, phase }) => (Some(UnpublishedReview { number, work: phase }), false),
-        Some(PrReview::Changed { .. }) | None => (None, false),
-    };
-    // NUL-separated, so a path is read as it is, never quoted.
-    let changes = git::bytes(path, &["status", "--porcelain", "-z"]).and_then(|out| {
-        let mut changes = match pristine {
-            true => Vec::new(),
-            false => changed_files(&out),
-        };
-        // Work inside a submodule is never the review's.
-        for submodule in submodules::with_work(path, submodules::Counted::Everything)? {
-            // Listed already when it's at another commit too.
-            if !changes.iter().any(|file| file.path == submodule) {
-                changes.push(ChangedFile {
-                    path: submodule,
-                    change: FileChange::Changed,
-                });
-            }
+/// The leftovers of `source`'s worker at `path`. Its files come last: what's saved during the look may be missed, and
+/// reading the commits takes longer.
+pub fn leftovers(path: &Path, source: &Path) -> Leftovers {
+    let commits = only_here::commits(path, source);
+    together(files(path), commits)
+}
+
+/// What's found in a worker's files.
+struct Files {
+    review: Option<UnpublishedReview>,
+    found: Result<Uncommitted, String>,
+}
+
+/// The uncommitted work that goes with a worker.
+struct Uncommitted {
+    changes: Vec<ChangedFile>,
+    written: Written,
+    /// Each index that goes with the worker and is behind `changes`: its own, its submodules', and its inner worktrees'.
+    indexes: Vec<Vec<u8>>,
+    /// What's staged in its linked worktrees elsewhere, as Git names the content.
+    staged: Vec<Vec<u8>>,
+}
+
+/// The files of the checkout at `path` that aren't as its last commit has them, its submodules with such files among them.
+pub(super) fn changes(path: &Path) -> Result<Vec<ChangedFile>, String> {
+    // NUL-separated, so a path is read as it is, never quoted. New files whatever the settings show.
+    let out = git::bytes(path, &["status", "--porcelain", "-z", "--untracked-files=normal"])?;
+    let mut changes = changed_files(&out);
+    for submodule in submodules::with_work(path, submodules::Counted::Everything)? {
+        // Listed already when it's at another commit too.
+        if !changes.iter().any(|file| file.path == submodule) {
+            changes.push(ChangedFile {
+                path: submodule,
+                change: FileChange::Changed,
+            });
         }
-        Ok(changes)
+    }
+    Ok(changes)
+}
+
+impl Uncommitted {
+    /// When Git can't answer one of these, all of it can't be told.
+    fn of(path: &Path) -> Result<Self, String> {
+        let mut changes = changes(path)?;
+        let worker = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+        let own = PathBuf::from(git::read(&worker, &["rev-parse", "--absolute-git-dir"])?);
+        let modules = only_here::module_folders(&worker, &own)?;
+        let linked = linked_worktrees::work(&worker, &own, &modules)?;
+        changes.extend(linked.inside);
+        let indexes = std::iter::once(&own).chain(&modules).chain(&linked.inside_folders);
+        let indexes = indexes
+            .map(|folder| linked_worktrees::index(folder))
+            .collect::<Result<_, _>>()?;
+        let written = Written::of(path, &changes);
+        changes.extend(linked.staged);
+        Ok(Self {
+            changes,
+            written,
+            indexes,
+            staged: linked.content,
+        })
+    }
+}
+
+fn files(path: &Path) -> Files {
+    Files {
+        review: unpublished_review(path),
+        found: Uncommitted::of(path),
+    }
+}
+
+fn together(files: Files, commits: Result<Vec<only_here::OnlyHere>, String>) -> Leftovers {
+    let Files { review, found } = files;
+    let leftovers = fingerprint(|hasher| {
+        let found = found.as_ref().map(|f| (&f.changes, &f.written.names, &f.staged));
+        (review.as_ref().map(|r| (r.number, r.work)), found, &commits).hash(hasher);
     });
-    let commits = git::read(path, &["log", "--branches", "--not", "--remotes", "--format=%h%x09%s"])
-        .map(|out| unpushed_commits(&out));
-    let mut hasher = DefaultHasher::new();
-    (review.as_ref().map(|r| (r.number, r.work)), &changes, &commits).hash(&mut hasher);
+    let edits = fingerprint(|hasher| {
+        let found = found.as_ref().ok();
+        found.map(|f| (&f.written.times, &f.indexes)).hash(hasher);
+    });
     Leftovers {
         review,
-        changes: Found::of(changes),
-        commits: Found::of(commits),
-        fingerprint: format!("{:016x}", hasher.finish()),
+        changes: Found::of(found.map(|found| found.changes)),
+        commits: Found::of(commits.map(|commits| commits.into_iter().map(|here| here.commit).collect())),
+        fingerprint: leftovers,
+        edits,
+    }
+}
+
+fn fingerprint(of: impl FnOnce(&mut DefaultHasher)) -> String {
+    let mut hasher = DefaultHasher::new();
+    of(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// The files behind a list of changes: each one listed, and everything in the folders and submodules among them, which Git
+/// names without what's inside.
+#[derive(Default)]
+struct Written {
+    /// Which files there are: a new one in a listed folder is new work.
+    names: Vec<PathBuf>,
+    /// When each was written. Not what they have: reading it would take as long as they're large, and a write always moves a
+    /// file's change time.
+    times: Vec<FileTime>,
+}
+
+#[derive(Hash)]
+enum FileTime {
+    /// Its inode, size, and the seconds and nanoseconds of its last write and its last change.
+    File(u64, u64, [i64; 4]),
+    Folder,
+    /// A deleted file, or one that can't be looked at.
+    Unknown(std::io::ErrorKind),
+}
+
+impl Written {
+    fn of(checkout: &Path, changes: &[ChangedFile]) -> Self {
+        let mut written = Written::default();
+        for change in changes {
+            written.add(&checkout.join(&change.path));
+        }
+        written
+    }
+
+    /// Adds what's at `path`; no link is followed.
+    fn add(&mut self, path: &Path) {
+        self.names.push(path.to_path_buf());
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) => return self.times.push(FileTime::Unknown(e.kind())),
+        };
+        if !meta.is_dir() {
+            let times = [meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec()];
+            return self.times.push(FileTime::File(meta.ino(), meta.len(), times));
+        }
+        match std::fs::read_dir(path) {
+            Ok(entries) => {
+                self.times.push(FileTime::Folder);
+                let mut inside: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+                inside.sort();
+                inside.iter().for_each(|path| self.add(path));
+            }
+            Err(e) => self.times.push(FileTime::Unknown(e.kind())),
+        }
     }
 }
 
@@ -157,6 +267,15 @@ impl Leftovers {
         self.review.is_none() && self.changes.is_none() && self.commits.is_none()
     }
 
+    /// What a confirmation that shows them sends back, with whether it shows an agent at work there.
+    pub fn seen(&self, working: bool) -> SeenWork {
+        SeenWork {
+            leftovers: self.fingerprint.clone(),
+            edits: self.edits.clone(),
+            working,
+        }
+    }
+
     /// As lines to show in a terminal or an agent's question.
     pub fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
@@ -186,7 +305,7 @@ impl Leftovers {
 }
 
 /// `git status --porcelain -z`: `XY path`, and for a rename or a copy the path it's from as the next entry.
-fn changed_files(out: &[u8]) -> Vec<ChangedFile> {
+pub(super) fn changed_files(out: &[u8]) -> Vec<ChangedFile> {
     let mut entries = out.split(|b| *b == 0).filter(|entry| !entry.is_empty());
     let mut files = Vec::new();
     while let Some(entry) = entries.next() {
@@ -213,22 +332,15 @@ fn changed_files(out: &[u8]) -> Vec<ChangedFile> {
     files
 }
 
-/// `git log --format=%h%x09%s`: a commit a line.
-fn unpushed_commits(out: &str) -> Vec<UnpushedCommit> {
-    out.lines()
-        .map(|line| {
-            let (hash, subject) = line.split_once('\t').unwrap_or((line, ""));
-            UnpushedCommit {
-                hash: hash.into(),
-                subject: subject.into(),
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::deletion::Agreed;
+
+    /// Without a source: what only the repository has.
+    fn leftovers(path: &Path) -> Leftovers {
+        super::leftovers(path, Path::new("/nowhere"))
+    }
 
     fn file(path: &str, change: FileChange) -> ChangedFile {
         ChangedFile {
@@ -388,12 +500,96 @@ mod tests {
                 None => std::fs::remove_file(app.join(path)).unwrap(),
             }
         }
+        // The list names the submodule only: a second new file in it is told apart all the same.
+        std::fs::write(app.join("library/new"), "work").unwrap();
+        let one = leftovers(&app);
+        std::fs::write(app.join("library/newer"), "work").unwrap();
+        let two = leftovers(&app);
+        assert_eq!(one.changes, two.changes);
+        assert!(
+            !Agreed::Shown(one.seen(true)).covers(&two),
+            "a new file, also while an agent works"
+        );
+        std::fs::write(app.join("library/newer"), "more").unwrap();
+        assert!(Agreed::Shown(two.seen(true)).covers(&leftovers(&app)), "an edit");
+        for name in ["new", "newer"] {
+            std::fs::remove_file(app.join("library").join(name)).unwrap();
+        }
         assert!(!ran.exists());
         // Staged only: the file on disk is as it was committed.
         std::fs::write(app.join("library/file"), "staged").unwrap();
         run(&app.join("library"), &["add", "file"]);
         std::fs::write(app.join("library/file"), "1").unwrap();
         assert_eq!(leftovers(&app).changes, listed(&[file("library", FileChange::Changed)]));
+    }
+
+    /// A file in a listed folder is new work, as one beside it is; writing a listed one again is an edit.
+    #[test]
+    fn new_files_are_told_from_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git::read(repo, &["init", "-q"]).unwrap();
+        // Whatever the settings show.
+        git::read(repo, &["config", "status.showUntrackedFiles", "no"]).unwrap();
+        std::fs::create_dir(repo.join("drafts")).unwrap();
+        std::fs::write(repo.join("drafts/a"), "1").unwrap();
+        std::fs::write(repo.join("notes"), "1").unwrap();
+        let shown = leftovers(repo);
+        let listed = vec![file("drafts/", FileChange::NewFolder), file("notes", FileChange::New)];
+        assert_eq!(
+            shown.changes,
+            Found::Listed {
+                first: listed,
+                total: 2
+            }
+        );
+        for edited in ["drafts/a", "notes"] {
+            let before = leftovers(repo);
+            std::fs::write(repo.join(edited), "2").unwrap();
+            let after = leftovers(repo);
+            assert_eq!(after.fingerprint, before.fingerprint, "{edited}");
+            assert_ne!(after.edits, before.edits, "{edited}");
+        }
+        // Shown with an agent at work: its edits go too, a new file doesn't.
+        let working = Agreed::Shown(shown.seen(true));
+        assert!(working.covers(&leftovers(repo)) && !Agreed::Shown(shown.seen(false)).covers(&leftovers(repo)));
+        std::fs::write(repo.join("drafts/b"), "").unwrap();
+        let after = leftovers(repo);
+        assert!(!working.covers(&after));
+        assert_eq!(after.changes, shown.changes, "Git names the folder only");
+        assert_ne!(after.fingerprint, shown.fingerprint);
+    }
+
+    /// What's ignored, or what Git was told not to look at, isn't listed.
+    #[test]
+    fn what_git_leaves_out_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let git = |args: &[&str]| git::read(repo, args).unwrap();
+        git(&["init", "-q"]);
+        for name in ["skipped", "unchanged"] {
+            std::fs::write(repo.join(name), "1").unwrap();
+        }
+        std::fs::write(repo.join(".gitignore"), "build\n").unwrap();
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "one",
+        ]);
+        let clean = leftovers(repo);
+        git(&["update-index", "--skip-worktree", "skipped"]);
+        git(&["update-index", "--assume-unchanged", "unchanged"]);
+        for name in ["skipped", "unchanged", "build"] {
+            std::fs::write(repo.join(name), "22").unwrap();
+        }
+        assert_eq!(leftovers(repo), clean);
     }
 
     #[test]

@@ -7,12 +7,16 @@
 
 pub mod changes;
 pub mod deletion;
+pub mod depot;
 pub mod diff;
 pub mod files;
 pub mod git;
 pub mod identity;
 mod leftovers;
+mod linked_worktrees;
 pub mod name;
+mod only_here;
+mod passed_on;
 pub mod place;
 mod pr_review;
 pub mod private_files;
@@ -21,6 +25,7 @@ pub mod shipped;
 mod submodules;
 pub mod tools;
 pub mod update;
+mod variables;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -32,7 +37,7 @@ pub use self::{
     worker::{
         Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerPhase, WorkerRefusal, check_removable,
         clone as clone_worker, containing as worker_containing, default_branch, info as worker_info,
-        items as worker_items, list as list_workers, protected_files_rule, refuse_leftovers,
+        items as worker_items, list as list_workers, protected_files_rule,
     },
 };
 
@@ -71,6 +76,31 @@ impl Workspace {
             Relation::Worker { source, .. } => source,
         }
     }
+}
+
+/// The text of a small file at a place an agent may write; none when nothing is there. Anything may have been put in its
+/// place, so it's never waited for, no link is followed, and only a regular file of at most `limit` bytes is read.
+fn untrusted_text(path: &Path, limit: u64) -> std::io::Result<Option<String>> {
+    use std::{
+        io::{Error, ErrorKind, Read},
+        os::unix::fs::OpenOptionsExt,
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path);
+    let file = match file {
+        Ok(file) => file,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(Error::other("it isn't the small file that belongs there"));
+    }
+    let mut text = String::new();
+    file.take(limit).read_to_string(&mut text)?;
+    Ok(Some(text))
 }
 
 #[derive(Debug, thiserror::Error)]

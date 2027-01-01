@@ -375,6 +375,21 @@ impl State {
             .map_err(|source| sqlite(self.path(), source))
     }
 
+    /// Every pi file of every chat's chain, with its chat.
+    pub fn chats_files(&self) -> Result<Vec<(ChatId, PathBuf)>, StateError> {
+        let files = self
+            .conn()
+            .prepare("SELECT chat, file FROM chat_links")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        Ok((row.get::<_, i64>(0)? as ChatId, PathBuf::from(row.get::<_, String>(1)?)))
+                    })?
+                    .collect()
+            });
+        self.sql(files)
+    }
+
     /// Puts `turns` of `chat`'s `file` in the archive (replacing what it had of the file) and marks the link indexed.
     pub fn archive_turns(&self, chat: ChatId, file: &Path, turns: &[Turn]) -> Result<(), StateError> {
         let conn = self.conn();

@@ -489,7 +489,7 @@ impl Daemon {
         };
         let Some(record) = self.records.get(key) else { return };
         // Its worker is being deleted, or the user decides about one whose deletion failed: a message doesn't wake it.
-        if self.session_deletion(&record).is_some() {
+        if self.place_deletion(&record).is_some() {
             return;
         }
         let stopped = match record.placement.lifecycle() {

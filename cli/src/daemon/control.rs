@@ -136,11 +136,12 @@ impl Daemon {
                 path,
                 force,
                 with_children,
+                seen,
             } => {
-                let consent = super::DeleteConsent::Leftovers {
-                    folder: super::AskedFolder::Any,
-                    force,
+                let consent = super::DeleteConsent::Flags {
                     with_children,
+                    force,
+                    seen,
                 };
                 match self.delete_worker(path, consent).await {
                     Ok(super::Deleted { stopped }) => ControlResponse::WorkerDeleted { stopped },

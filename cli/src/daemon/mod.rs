@@ -12,12 +12,14 @@ mod awake;
 mod blockers;
 mod browser;
 mod chats;
+mod clone_members;
 mod commands;
 mod context;
 mod control;
 mod conversation;
 mod credentials;
 mod defaults;
+mod depots;
 mod project_apps;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
@@ -31,6 +33,7 @@ mod merge_queue;
 mod messages;
 mod models;
 mod notifications;
+mod pi_files;
 mod places;
 mod preview_comments;
 mod previews;
@@ -75,6 +78,7 @@ pub use self::{
     chats::{ChatEntry, ChatRequestError, ChatState},
     conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
+    depots::folder as depot_folder,
     drafts::TargetRequest as DraftTargetRequest,
     failed_starts::RetryRefusal,
     merge_queue::MergeTurn,
@@ -92,12 +96,11 @@ pub use self::{
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
     tracker_connections::{Named, Said, Stands, TrackerStatus},
-    worker_deletions::{
-        Accepted as DeletionAccepted, AskedFolder, DeleteConsent, DeleteSeen, Deleted, NotCleared, folder_at,
-    },
+    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, Deleted, NotCleared},
 };
 #[cfg(test)]
 pub use self::{
+    clone_members::ChatFate,
     conversation::Match,
     credentials::{
         Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
@@ -113,7 +116,7 @@ pub use self::{
     search::{FoundSession, ResultPlace, SearchResult, SearchResults},
     worker_deletions::{
         DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
-        SeenContents, SeenWorker, SessionFate, SessionNow,
+        SessionFate, SessionNow,
     },
 };
 use crate::{
@@ -404,6 +407,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.follow_processes();
     daemon.load_deletions()?;
     let interrupted = daemon.load_sessions()?;
+    daemon.load_deletion_sessions()?;
     daemon.sweep_previews();
     daemon.end_left_project_apps().await;
     daemon.resume_restored();

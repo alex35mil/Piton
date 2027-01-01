@@ -19,8 +19,8 @@ use super::{
 };
 use crate::{
     config::{PermissionMode, SessionPermission},
-    daemon::{AskedFolder, Daemon, Deleted, WorkerEntry},
-    project::{WorkerInfo, WorkerRefusal},
+    daemon::{Daemon, DeleteConsent, Deleted, WorkerEntry},
+    project::{WorkerInfo, WorkerRefusal, deletion::DeleteSeen},
     session::{
         SessionCmd, SessionKey,
         question::{
@@ -333,17 +333,18 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
         },
         // Deleted already: nothing to ask. What couldn't be removed of it is tried again.
         WorkerRequest::Delete { path } if crate::daemon::deleted_workers_source(&path).as_ref() == Some(&source) => {
-            detached(delete(daemon.clone(), session, source, path, AskedFolder::Gone)).await
+            detached(async move {
+                match daemon.finish_deletion(path).await {
+                    Ok(Deleted { stopped }) => WorkerResponse::WorkerDeleted { stopped },
+                    Err(refusal) => WorkerResponse::WorkerRefused { refusal },
+                }
+            })
+            .await
         }
         WorkerRequest::Delete { path } => {
-            // The folder too: the user's answer is about this one, whatever is at its path by then.
-            let (worker, folder) = match tokio::task::spawn_blocking({
+            let worker = match tokio::task::spawn_blocking({
                 let daemon = daemon.clone();
-                move || {
-                    let worker = daemon.found_worker(&path)?;
-                    let folder = crate::daemon::folder_at(&worker.path)?;
-                    Ok((worker, folder))
-                }
+                move || daemon.found_worker(&path)
             })
             .await
             {
@@ -359,13 +360,17 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
                     },
                 };
             }
+            // The user's answer is about what's there now, whatever is at its path by then.
+            let seen = match daemon.seen_in_worker(worker.clone()).await {
+                Ok(seen) => seen,
+                Err(refusal) => return WorkerResponse::WorkerRefused { refusal },
+            };
             let lines = delete_lines(&daemon, &worker, &workspace);
             let named = format!("{} ({})", worker.path.display(), worker.label);
             if let Some(response) = approve(&daemon, session, &source, named, lines).await {
                 return response;
             }
-            let asked = AskedFolder::Only(folder);
-            detached(delete(daemon.clone(), session, source, worker.path, asked)).await
+            detached(delete(daemon.clone(), session, source, worker.path, seen)).await
         }
     }
 }
@@ -472,13 +477,14 @@ async fn ask<T>(
 }
 
 /// Deletes the worker, asking about a parent's children's workers, then about leftovers and flagged sessions ("Delete
-/// anyway", once). Only `folder`, the one the user was asked about, is deleted.
+/// anyway", once). Each answer is for what its question showed: `seen` is the first one's, and each refusal brings the
+/// next one's.
 async fn delete(
     daemon: std::sync::Arc<Daemon>,
     session: SessionKey,
     source: PathBuf,
     path: PathBuf,
-    folder: AskedFolder,
+    mut seen: DeleteSeen,
 ) -> WorkerResponse {
     let mut force = false;
     let mut with_children = false;
@@ -486,10 +492,10 @@ async fn delete(
         match daemon
             .delete_worker(
                 path.clone(),
-                crate::daemon::DeleteConsent::Leftovers {
-                    folder,
-                    force,
+                DeleteConsent::Flags {
                     with_children,
+                    force,
+                    seen: Some(seen.clone()),
                 },
             )
             .await
@@ -502,7 +508,15 @@ async fn delete(
                 );
                 return WorkerResponse::WorkerDeleted { stopped };
             }
-            Err(WorkerRefusal::HasChildren { path: at, children }) if !with_children => {
+            Err(WorkerRefusal::HasChildren {
+                path: at,
+                children,
+                seen: shown,
+            }) if !with_children => {
+                seen = match DeleteSeen::decode(&shown) {
+                    Ok(seen) => seen,
+                    Err(e) => return not_done(e),
+                };
                 let (reply, answer) = oneshot::channel();
                 match ask(
                     &daemon,
@@ -527,7 +541,12 @@ async fn delete(
                 path: at,
                 lines,
                 flagged,
+                seen: shown,
             }) if !force => {
+                seen = match DeleteSeen::decode(&shown) {
+                    Ok(seen) => seen,
+                    Err(e) => return not_done(e),
+                };
                 let (reply, answer) = oneshot::channel();
                 let asked = Asked::Leftovers {
                     path: at,

@@ -19,6 +19,7 @@ use crate::{
     launch::Env,
     project::{
         self, ProjectError, Relation, SHARED_PATH,
+        depot::{Depot, DepotRefusal},
         remote::{self, RemoteRetry},
         update::{self, Blocked, GitRunner, ProtectedFilesAnswer, UpdateError, UpdateTarget},
     },
@@ -242,12 +243,20 @@ pub enum WorkerRefusal {
         lines: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         flagged: Vec<String>,
+        /// What this is about (`deletion::DeleteSeen`, encoded): sent back with a yes, so it covers that and no more.
+        seen: String,
     },
     /// A parent's worker (an Epic's, a parent Task's) whose children have workers: they're deleted with it, so the
     /// caller asks first and sends the deletion again saying so. Each line names one child's worker.
     #[error("{} is a parent's worker: its children's workers are deleted with it", path.display())]
-    HasChildren { path: PathBuf, children: Vec<String> },
-    /// A confirmed deletion's worker changed since the user saw it (a session or leftovers came or went): check again.
+    HasChildren {
+        path: PathBuf,
+        children: Vec<String>,
+        /// As in `Leftovers`.
+        seen: String,
+    },
+    /// The worker, or one that goes with it, isn't as the user saw it (a session, a child's worker, or work came or went):
+    /// check again.
     #[error("{} changed since the deletion was confirmed; check again", path.display())]
     Changed { path: PathBuf },
     /// A session asked about a checkout outside its own project (its source and that source's workers).
@@ -365,6 +374,12 @@ impl From<project::place::PlaceRefusal> for WorkerRefusal {
                 message: refusal.to_string(),
             },
         }
+    }
+}
+
+impl From<DepotRefusal> for WorkerRefusal {
+    fn from(e: DepotRefusal) -> Self {
+        Self::Failed { message: e.to_string() }
     }
 }
 
@@ -565,12 +580,15 @@ impl Cloned {
 
     /// Brings the clone to its base branch at the remote's commit (`remote::branch_tip`, `update::reset_worker`), telling
     /// `phase` what it does; a refusal or failure discards it.
-    pub fn reset(self, git: &dyn GitRunner, phase: &dyn Fn(WorkerPhase)) -> Result<WorkerInfo> {
+    pub fn reset(self, git: &dyn GitRunner, depot: &Depot, phase: &dyn Fn(WorkerPhase)) -> Result<WorkerInfo> {
         let worker = &self.worker;
         let branch = worker.base.branch();
         phase(WorkerPhase::Remote { retry: None });
         let retrying = |retry| phase(WorkerPhase::Remote { retry: Some(retry) });
-        let tip = remote::branch_tip(git, &worker.path, branch, &retrying);
+        let tip = remote::branch_tip(git, depot, &worker.path, branch, &retrying).and_then(|tip| {
+            remote::prepare_checkout(git, depot, &worker.path, &tip, &retrying)?;
+            Ok(tip)
+        });
         phase(WorkerPhase::Local);
         let reset = tip.and_then(|tip| {
             update::reset_worker(git, &worker.source, &worker.path, branch, &tip, &self.update, self.rule)
@@ -620,7 +638,9 @@ pub fn create(
     filter: &crate::config::KeptGrants,
     git: &dyn GitRunner,
 ) -> Result<WorkerInfo> {
-    clone(request, found, mise, paths, filter)?.reset(git, &|_| {})
+    let cloned = clone(request, found, mise, paths, filter)?;
+    let depot = project::depot::tests::of(&cloned.worker.source);
+    cloned.reset(git, &depot, &|_| {})
 }
 
 /// Where a worker of `source` named `slug` lives: `<parent>/<repo>.workers/<slug>`. A source with no parent (the file
@@ -946,28 +966,6 @@ pub fn check_removable(worker: &WorkerInfo) -> Result<()> {
     }
 }
 
-/// Refuses the deletion of `asked` when it would take something the caller hasn't agreed to: the work of any of
-/// `workers` (by name; `asked`'s children's too), or the `flagged` sessions. Everything at once, each worker's work under
-/// its name when there are several: what forces the deletion then answers for nothing that wasn't shown.
-pub fn refuse_leftovers(asked: &Path, workers: &[(String, PathBuf)], flagged: Vec<String>) -> Result<()> {
-    let mut lines = Vec::new();
-    for (name, path) in workers {
-        let found = project::worker_leftovers(path);
-        if !found.is_empty() && workers.len() > 1 {
-            lines.push(format!("In worker {name}:"));
-        }
-        lines.extend(found.lines());
-    }
-    match lines.is_empty() && flagged.is_empty() {
-        true => Ok(()),
-        false => Err(WorkerRefusal::Leftovers {
-            path: asked.to_path_buf(),
-            lines,
-            flagged,
-        }),
-    }
-}
-
 use super::git::read as git_ok;
 
 #[cfg(test)]
@@ -975,10 +973,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::project::{
-        pr_review::{PrReview, pr_review},
-        update::tests::Recorder,
-    };
+    use crate::project::update::tests::Recorder;
 
     /// Local settings that lead to a file in the checkout: no worker, whoever has the file, and nothing is made.
     #[test]
@@ -1128,7 +1123,8 @@ mod tests {
     }
 
     fn leftovers(path: &Path) -> Vec<String> {
-        project::worker_leftovers(path).lines()
+        let source = project::resolve(path).unwrap().source().to_path_buf();
+        project::worker_leftovers(path, &source).lines()
     }
 
     /// `create`, with Git run on the host (sandboxes don't nest in a sandboxed test run).
@@ -1176,12 +1172,20 @@ mod tests {
         use crate::project::deletion;
         check_removable(worker)?;
         if !force {
-            refuse_leftovers(&worker.path, &[("w".into(), worker.path.clone())], Vec::new())?;
+            let lines = leftovers(&worker.path);
+            if !lines.is_empty() {
+                return Err(WorkerRefusal::Leftovers {
+                    path: worker.path.clone(),
+                    lines,
+                    flagged: Vec::new(),
+                    seen: String::new(),
+                });
+            }
         }
         let aside = deletion::aside_of(&worker.path, 1).unwrap();
-        let folder = deletion::FolderId::of(&worker.path).ok();
-        deletion::move_aside(&worker.path, folder, &aside, mise).unwrap();
-        deletion::clear(&aside, folder).unwrap();
+        let clone = deletion::FolderOnDisk::of(&worker.path).unwrap();
+        deletion::move_aside(&worker.path, clone, &aside, mise, || Ok(())).unwrap();
+        deletion::clear(&aside, clone).unwrap();
         deletion::tidy(&aside);
         Ok(())
     }
@@ -1842,8 +1846,8 @@ mod tests {
         let blocked = trusted.path.parent().unwrap().join(".deleted");
         std::fs::write(&blocked, "not a folder").unwrap();
         let aside = crate::project::deletion::aside_of(&trusted.path, 1).unwrap();
-        let folder = crate::project::deletion::FolderId::of(&trusted.path).ok();
-        assert!(crate::project::deletion::move_aside(&trusted.path, folder, &aside, Some(&mise)).is_err());
+        let clone = crate::project::deletion::FolderOnDisk::of(&trusted.path).unwrap();
+        assert!(crate::project::deletion::move_aside(&trusted.path, clone, &aside, Some(&mise), || Ok(())).is_err());
         assert!(trusted.path.is_dir() && mise.trusts(&trusted.path).unwrap());
         std::fs::remove_file(&blocked).unwrap();
 
@@ -1953,10 +1957,10 @@ mod tests {
     }
 
     /// The review state the pi package's `/pr` tools leave a worker in: HEAD at the merge base, the PR in the index,
-    /// and a held configuration file at its base version on disk. Deletion treats it as clean; anything more is a
-    /// leftover.
+    /// and a held configuration file at its base version on disk. Its record adds to what's
+    /// listed, and takes nothing off.
     #[test]
-    fn pristine_pr_review_is_not_a_leftover() {
+    fn a_pr_reviews_record_only_adds_to_the_leftovers() {
         let (_dir, source) = fixture();
         let info = create_with_host(
             &CreateRequest {
@@ -2012,23 +2016,18 @@ mod tests {
         );
 
         let unpublished = |lines: &[String]| lines.iter().any(|l| l.starts_with("Incoming PR #12: unpublished"));
-        let pristine = Some(PrReview::Pristine { number: 12 });
-        let changed = Some(PrReview::Changed { number: 12 });
-
-        std::fs::write(&file, record("contributorReview", w).to_string()).unwrap();
-        assert_eq!(pr_review(w), pristine);
-        assert!(!uncommitted(&leftovers(w)) && !unpublished(&leftovers(w)));
-        // Work inside a submodule isn't the review's.
-        std::fs::write(w.join("library/new"), "work").unwrap();
-        assert_eq!(pr_review(w), pristine);
-        assert!(uncommitted(&leftovers(w)));
-        std::fs::remove_file(w.join("library/new")).unwrap();
-
-        // A record for another checkout or a finished review doesn't apply.
-        std::fs::write(&file, record("contributorReview", &source).to_string()).unwrap();
-        assert_eq!(pr_review(w), None);
-        std::fs::write(&file, record("restored", w).to_string()).unwrap();
-        assert_eq!(pr_review(w), None);
+        let without = leftovers(w);
+        for phase in ["prepared", "contributorReview", "fixes", "restored"] {
+            std::fs::write(&file, record(phase, w).to_string()).unwrap();
+            assert_eq!(leftovers(w), without, "{phase} changes nothing");
+        }
+        // A record for another checkout doesn't apply, and something else in its place is never waited for.
+        std::fs::write(&file, record("rebasing", &source).to_string()).unwrap();
+        assert_eq!(leftovers(w), without);
+        std::fs::remove_file(&file).unwrap();
+        nix::unistd::mkfifo(&file, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        assert_eq!(leftovers(w), without);
+        std::fs::remove_file(&file).unwrap();
 
         // Unpublished commits or rebase progress sit on no branch: they're leftovers even with a clean status.
         git(w, &["reset", "-q", "--hard", &pr]);
@@ -2038,25 +2037,6 @@ mod tests {
             std::fs::write(&file, record(phase, w).to_string()).unwrap();
             assert!(unpublished(&leftovers(w)), "{phase} must be a leftover");
         }
-
-        // Edits, untracked files, and staging changes in review or fixes are leftovers.
-        git(w, &["read-tree", &pr]);
-        git(w, &["checkout", "-q", &base, "--", "mise.toml"]);
-        git(w, &["read-tree", &pr]);
-        git(w, &["update-ref", "--no-deref", "HEAD", &base]);
-        std::fs::write(&file, record("fixes", w).to_string()).unwrap();
-        assert_eq!(pr_review(w), pristine);
-        std::fs::write(w.join("README"), "edited").unwrap();
-        assert_eq!(pr_review(w), changed);
-        assert!(uncommitted(&leftovers(w)));
-        std::fs::write(w.join("README"), "pr").unwrap();
-        assert_eq!(pr_review(w), pristine);
-        std::fs::write(w.join("new.txt"), "x").unwrap();
-        assert_eq!(pr_review(w), changed);
-        std::fs::remove_file(w.join("new.txt")).unwrap();
-        git(w, &["reset", "-q", "--", "README"]);
-        assert_eq!(pr_review(w), changed);
-        assert!(uncommitted(&leftovers(w)));
     }
 
     /// An integration a worker needs that isn't installed: clients get the daemon's message, which names the setting.

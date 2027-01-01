@@ -838,16 +838,17 @@ fn every_place_that_changes_files_is_known() {
     /// A checkout's files as Git has them, when it's updated.
     const AS_GIT_HAS_THEM: [(&str, usize); 1] = [("project/update.rs", 4)];
     /// Files of Piton's own, in its folders, pi's, or the temporary one.
-    const NEVER_A_PROJECTS: [(&str, usize); 27] = [
+    const NEVER_A_PROJECTS: [(&str, usize); 33] = [
         ("agent/lift.rs", 2),
         ("agent/socket.rs", 1),
         ("browser/install.rs", 4),
         ("browser/mod.rs", 3),
         ("browser/process.rs", 2),
         ("chat/memory.rs", 2),
-        ("daemon/chats/parents.rs", 2),
+        ("daemon/chats/parents.rs", 1),
         ("daemon/mod.rs", 3),
-        ("daemon/route.rs", 1),
+        // A conversation's file, in pi's folder.
+        ("daemon/pi_files.rs", 1),
         ("dev/conversation.rs", 1),
         ("dev/instance.rs", 3),
         // A seed's made-up project: its exclude file is written first.
@@ -859,11 +860,18 @@ fn every_place_that_changes_files_is_known() {
         ("previews/files.rs", 5),
         // A whole worker, moved aside and removed; its link to the source's work files goes first, as a link.
         ("project/deletion.rs", 4),
-        // Opens Git's settings to read them.
-        ("project/mod.rs", 1),
+        // The daemon's own repositories, and what's remembered beside them, in its state folder.
+        ("project/depot/large_files.rs", 3),
+        ("project/depot/login.rs", 1),
+        ("project/depot/mod.rs", 1),
+        ("project/depot/partial.rs", 4),
+        ("project/depot/push.rs", 3),
+        ("project/depot/remembered.rs", 3),
+        ("project/depot/ssh.rs", 1),
+        // Opens Git's settings, and a review's record, to read them.
+        ("project/mod.rs", 2),
         // Copies of ignore files, in a temporary folder.
         ("project/private_files/trial.rs", 4),
-        ("project/pr_review.rs", 1),
         ("search/index.rs", 1),
         ("session/attachments.rs", 5),
         ("setup/mod.rs", 2),

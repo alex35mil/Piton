@@ -239,7 +239,60 @@ enum Fixtures {
     /// `app`, with a long draft in the working session's prompt box.
     static let longDraft = draft([:])
 
-    /// The same, with two images: their data isn't there, so they're empty tiles.
+    /// `app`, with what deleting the working session's worker takes: files its agent goes on changing, and a stash.
+    static let deletingWorker: FixtureData = {
+        var data = app()
+        data.replies["worker.delete_check"] = [
+            "state": "ready",
+            "worker": ["name": "title-colors", "path": "/Users/me/app.workers/title-colors", "label": "Title colors"],
+            "sessions": [
+                [
+                    "key": .integer(Int64(Session.working)), "title": "Paint titles by state", "now": "working",
+                    "fate": "archived", "unsent": false,
+                ],
+                ["key": 90, "title": "Name the colors", "now": "stopped", "fate": "removed", "unsent": true],
+            ],
+            "leftovers": [
+                "changes": [
+                    "state": "listed", "total": 2,
+                    "first": [
+                        ["path": "Sources/SessionList/Row.swift", "change": "changed"],
+                        ["path": "notes.md", "change": "new"],
+                    ],
+                ],
+                "commits": [
+                    "state": "listed", "total": 1,
+                    "first": [["hash": "a328e06", "subject": "stash: WIP on main: first colors"]],
+                ],
+            ],
+            "children": [], "seen": [:],
+        ]
+        return data
+    }()
+
+    /// `app`, with what deleting a worker that Piton has no record of takes: a chat runs in it, and stays in the list.
+    static let deletingUnknownWorker: FixtureData = {
+        var data = app()
+        data.replies["worker.delete_check"] = [
+            "state": "ready",
+            "worker": ["name": "title-colors", "path": "/Users/me/app.workers/title-colors", "label": "Title colors"],
+            "chat": ["chat": 3, "name": "Epic: Session list", "now": "idle", "fate": "stays"],
+            "sessions": [
+                [
+                    "key": .integer(Int64(Session.working)), "title": "Paint titles by state", "now": "idle",
+                    "fate": "archived", "unsent": false,
+                ]
+            ],
+            "leftovers": [
+                "changes": ["state": "listed", "total": 0, "first": []],
+                "commits": ["state": "listed", "total": 0, "first": []],
+            ],
+            "children": [], "seen": [:],
+        ]
+        return data
+    }()
+
+    /// `longDraft`, with two images: their data isn't there, so they're empty tiles.
     static let longDraftWithImages = draft([
         "images": [
             ["id": "a", "mime_type": "image/png", "size": 1], ["id": "b", "mime_type": "image/png", "size": 1],

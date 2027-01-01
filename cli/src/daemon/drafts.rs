@@ -567,6 +567,11 @@ impl Daemon {
         self.answer_beside(answer)
     }
 
+    /// Whether session `key`'s box has text or images that weren't sent.
+    pub(super) fn has_unsent(&self, key: SessionKey) -> bool {
+        self.drafts.of_session(key).is_some_and(|draft| !draft.is_empty())
+    }
+
     /// The drafts' revision ([`Drafts::revision`]).
     pub fn draft_revision(&self) -> u64 {
         self.drafts.revision()

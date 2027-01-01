@@ -319,13 +319,6 @@ impl super::Daemon {
             crate::log!("worker {}: can't record it: {e}", worker.path.display());
         }
     }
-
-    /// A worker was deleted: its row says so, and stays. A failed write is logged; the worker is gone either way.
-    pub(super) fn worker_deleted(&self, path: &Path) {
-        if let Err(e) = lock(&self.state).worker_deleted(path, now_ms()) {
-            crate::log!("worker {}: can't record its deletion: {e}", path.display());
-        }
-    }
 }
 
 fn logged<T>(source: &Path, what: &str, result: Result<Option<T>>) -> Option<T> {

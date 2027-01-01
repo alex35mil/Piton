@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
 import { liveSession, projectID } from "./config.mjs";
-import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const socket = (ctx) => join(ctx.dir, "state/piton.sock");
 /// The rows `query` gives, each its columns joined with `|`.
@@ -110,8 +110,10 @@ await runCases({
         assert.deepEqual(rows(ctx, "SELECT coalesce(item, 'none'), coalesce(base, 'none') FROM project_folders WHERE kind = 'clone'"), ["none|none"]);
         const check = await c.req("worker.delete_check", { path: worker.path });
         assert.equal(check.state, "ready", JSON.stringify(check));
+        assert.deepEqual([check.chat?.name, check.chat?.fate], ["Epic 9", "stays"], "the chat that runs there is named");
         assert.deepEqual(await c.req("worker.delete", { path: worker.path, seen: check.seen }), { state: "deleting" });
         await until(async () => !existsSync(worker.path) && (await list()).length === 0, "it wasn't deleted");
+        assert.ok((await c.req("sessions.list")).chats.some((chat) => chat.chat === check.chat.chat), "the chat stays: the worker was nobody's");
         c.close();
     },
 
@@ -158,20 +160,20 @@ await runCases({
         c.close();
     },
 
-    // The remote takes its time: the clone is there and listed before it's on its base branch and recorded.
+    // Its checkout waits: the clone is there and listed before it's done and recorded.
     async "a clone listed while it's being made keeps its number"(ctx) {
         await trust(ctx);
-        const slow = join(ctx.dir, "slow-upload-pack");
-        writeFileSync(slow, '#!/bin/sh\nsleep 3\nexec git-upload-pack "$@"\n', { mode: 0o755 });
-        git(ctx.source, "config", "remote.origin.uploadpack", slow);
+        const checkout = pausedCheckout(ctx);
         const c = viewClient(socket(ctx));
         const project = await projectID(c, ctx.source);
         const list = async () => (await c.req("project.workers", { project })).workers;
         let done = false;
         const making = create(ctx, "slow", "github:o/r#1").finally(() => (done = true));
+        await until(async () => checkout.reached(), "it didn't get to its checkout");
         let listed;
         await until(async () => ([listed] = await list()) && listed !== undefined, "it isn't listed");
         assert.deepEqual([done, listed.item_id, listed.base.kind], [false, undefined, "default"], "before it's done");
+        checkout.release();
         await making;
         const [made] = await list();
         assert.deepEqual([made.id, made.item_id, made.base], [listed.id, "github:o/r#1", { kind: "recorded", branch: "main" }]);

@@ -11,22 +11,21 @@ use std::{path::Path, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    depot::{Bringing, Depot, Failed, is_partial},
     git,
     update::{GitRunner, Sha, UpdateError},
 };
 
 /// How often a read is tried in all.
-const ATTEMPTS: u32 = 3;
+pub(super) const ATTEMPTS: u32 = 3;
 /// How long to wait before trying again.
 #[cfg(not(test))]
-const PAUSE: Duration = Duration::from_secs(2);
+pub(super) const PAUSE: Duration = Duration::from_secs(2);
 #[cfg(test)]
-const PAUSE: Duration = Duration::ZERO;
+pub(super) const PAUSE: Duration = Duration::ZERO;
 /// How long Git may print nothing before its connection counts as stalled. Received data shows in blocks of about 64 KB,
 /// so this also is the slowest connection that works: about 2 KB/s.
 pub(super) const SILENCE: Duration = Duration::from_secs(30);
-/// The same while Git fetches submodules, whose progress it doesn't show.
-const SUBMODULES_SILENCE: Duration = Duration::from_secs(300);
 
 /// A read being tried again after the connection failed, as the apps show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,13 +48,16 @@ pub enum CommandFailure {
 
 /// What a failed command says about trying again.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Failure {
+pub(super) enum Failure {
     /// The connection couldn't be made, dropped, or stalled: worth trying again.
     Connection {
+        /// The server it was with, for the user: a submodule, large files, and a push may each have another one.
+        host: String,
         reason: String,
     },
     /// The remote refused the login, or isn't the host the user knows.
     Authentication {
+        host: String,
         stderr: String,
     },
     Other {
@@ -106,11 +108,22 @@ const CONNECTION: [&str; 25] = [
     "connect tunnel failed, response 502",
 ];
 
-impl From<CommandFailure> for Failure {
-    fn from(failure: CommandFailure) -> Self {
+impl From<Failed> for Failure {
+    fn from(failed: Failed) -> Self {
+        match failed {
+            Failed::Remote { host, failure } => Failure::of(failure, host),
+            Failed::Other(stderr) => Failure::Other { stderr },
+        }
+    }
+}
+
+impl Failure {
+    /// What `failure` of a command that talked to `host` says.
+    pub(super) fn of(failure: CommandFailure, host: String) -> Self {
         let stderr = match failure {
             CommandFailure::Silent { after } => {
                 return Failure::Connection {
+                    host,
                     reason: format!("no data for {}s", after.as_secs()),
                 };
             }
@@ -121,9 +134,9 @@ impl From<CommandFailure> for Failure {
         if says(&[REFUSED_BY_GATE]) {
             Failure::Other { stderr }
         } else if says(&AUTHENTICATION) {
-            Failure::Authentication { stderr }
+            Failure::Authentication { host, stderr }
         } else if says(&CONNECTION) {
-            Failure::Connection { reason: stderr }
+            Failure::Connection { host, reason: stderr }
         } else {
             Failure::Other { stderr }
         }
@@ -151,32 +164,71 @@ fn without_progress(stderr: &str) -> String {
         .join("\n")
 }
 
-/// Fetches `branch` into `checkout` inside the sandbox and returns the commit the remote has for it, never what an agent
-/// may have written in `refs/remotes/`. `retrying` is told before each further attempt.
+/// Brings the remote's `branch` into `checkout` through the project's `depot`, and returns the commit the remote has for it,
+/// never what an agent may have written in `refs/remotes/`. `retrying` is told before each further attempt.
 pub fn branch_tip(
     runner: &dyn GitRunner,
+    depot: &Depot,
     checkout: &Path,
     branch: &str,
     retrying: &dyn Fn(RemoteRetry),
 ) -> Result<Sha, UpdateError> {
-    let host = || host(checkout).unwrap_or_else(|| "the remote".into());
+    let mut repaired = false;
+    let read = || match read_branch(runner, depot, checkout, branch) {
+        Err(Failure::Other { .. }) if !repaired && depot.repaired() => {
+            repaired = true;
+            read_branch(runner, depot, checkout, branch)
+        }
+        read => read,
+    };
+    attempts(depot, checkout, retrying, read)?.ok_or_else(|| UpdateError::NoBranch {
+        checkout: checkout.to_path_buf(),
+        branch: branch.to_string(),
+    })
+}
+
+/// Gives `checkout` what checking out `target` needs besides the commits, which [`branch_tip`] brought: submodule commits, a
+/// partial clone's content, and large files. Not for a branch that only moves.
+pub fn prepare_checkout(
+    runner: &dyn GitRunner,
+    depot: &Depot,
+    checkout: &Path,
+    target: &Sha,
+    retrying: &dyn Fn(RemoteRetry),
+) -> Result<(), UpdateError> {
+    let with = Bringing {
+        runner,
+        checkout,
+        silence: SILENCE,
+    };
+    attempts(depot, checkout, retrying, || {
+        depot.check_submodules(&with, target.as_str())?;
+        depot
+            .complete(&with, target.as_str())
+            .map_err(|stderr| Failure::Other { stderr })?;
+        // Last: the clone's Git LFS reads their attributes.
+        Ok(depot.bring_large_files(&with, target.as_str())?)
+    })
+}
+
+/// Runs `once` again while the connection is what failed.
+fn attempts<T>(
+    depot: &Depot,
+    checkout: &Path,
+    retrying: &dyn Fn(RemoteRetry),
+    mut once: impl FnMut() -> Result<T, Failure>,
+) -> Result<T, UpdateError> {
     let mut attempt = 1;
     loop {
-        let failure = match read_branch(runner, checkout, branch) {
-            Ok(Some(tip)) => return Ok(tip),
-            Ok(None) => {
-                return Err(UpdateError::NoBranch {
-                    checkout: checkout.to_path_buf(),
-                    branch: branch.to_string(),
-                });
-            }
+        let failure = match once() {
+            Ok(done) => return Ok(done),
             Err(failure) => failure,
         };
         match failure {
-            Failure::Connection { reason } if attempt < ATTEMPTS => {
+            Failure::Connection { host, reason } if attempt < ATTEMPTS => {
                 attempt += 1;
                 let retry = RemoteRetry {
-                    host: host(),
+                    host,
                     attempt,
                     attempts: ATTEMPTS,
                 };
@@ -189,17 +241,18 @@ pub fn branch_tip(
                 retrying(retry);
                 std::thread::sleep(PAUSE);
             }
-            Failure::Connection { reason } => {
+            Failure::Connection { host, reason } => {
                 return Err(UpdateError::Connection {
                     checkout: checkout.to_path_buf(),
-                    host: host(),
+                    host,
                     attempts: attempt,
                     reason,
                 });
             }
-            Failure::Authentication { stderr } => {
+            Failure::Authentication { host, stderr } => {
                 return Err(UpdateError::Authentication {
                     checkout: checkout.to_path_buf(),
+                    advice: depot.advice(&host, &stderr),
                     stderr,
                 });
             }
@@ -213,82 +266,98 @@ pub fn branch_tip(
     }
 }
 
-/// One attempt: the remote's commit for `branch`, fetched; `None` when it has no such branch.
-fn read_branch(runner: &dyn GitRunner, checkout: &Path, branch: &str) -> Result<Option<Sha>, Failure> {
-    // The remote's commit first: a branch it doesn't have isn't a failed fetch.
-    let Some(target) = listed_tip(runner, checkout, branch)? else {
-        return Ok(None);
+/// One attempt: the remote's commit for `branch`, brought into `checkout`; `None` when it has no such branch.
+fn read_branch(runner: &dyn GitRunner, depot: &Depot, checkout: &Path, branch: &str) -> Result<Option<Sha>, Failure> {
+    let other = |stderr: String| Failure::Other { stderr };
+    let remote = |command| {
+        let done = runner.remote(command, SILENCE);
+        done.map_err(|failure| Failure::of(failure, depot.server()))
     };
-    fetch(runner, checkout, branch)?;
-    if !has_commit(checkout, &target) {
-        // The remote moved between the fetch and the read: fetch once more.
-        fetch(runner, checkout, branch)?;
-        if !has_commit(checkout, &target) {
-            return Err(Failure::Other {
-                stderr: format!("the fetch didn't bring {target}"),
-            });
-        }
-    }
-    Ok(Some(target))
-}
-
-fn listed_tip(runner: &dyn GitRunner, checkout: &Path, branch: &str) -> Result<Option<Sha>, Failure> {
+    let sends = runner.clone_end("upload-pack").map_err(other)?;
     let remote_ref = format!("refs/heads/{branch}");
-    let listed = runner.remote(checkout, &["ls-remote", "origin", &remote_ref], SILENCE)?;
-    listed
+    // The remote's commit first: a branch it doesn't have isn't a failed fetch.
+    let listed = remote(depot.list(&sends, branch))?;
+    let Some((target, _)) = listed
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .find(|(_, name)| *name == remote_ref)
-        .map(|(sha, _)| Sha::try_from(sha.to_string()).map_err(|stderr| Failure::Other { stderr }))
-        .transpose()
-}
-
-fn fetch(runner: &dyn GitRunner, checkout: &Path, branch: &str) -> Result<(), Failure> {
-    let theirs = format!("refs/heads/{branch}");
-    let tracked = format!("+{theirs}:refs/remotes/origin/{branch}");
-    let shown = [
-        "-c",
-        "fetch.unpackLimit=1",
-        "fetch",
-        "--progress",
-        "--no-recurse-submodules",
-    ];
-    if has_submodules(checkout) {
-        // The checkout's own commits first, where a stall shows, then the submodules those commits changed. Git tells
-        // which changed from what its refs already have, so the tracking ref moves only after both: an attempt that
-        // failed in between leaves the next one the same submodules to fetch.
-        let untracked = ["--refmap=", "origin", &theirs];
-        runner.remote(checkout, &[&shown[..], &untracked].concat(), SILENCE)?;
-        runner.remote(checkout, &[&["fetch"], &untracked[..]].concat(), SUBMODULES_SILENCE)?;
+    else {
+        return Ok(None);
+    };
+    let target = Sha::try_from(target.to_string()).map_err(other)?;
+    if let Err(reason) = depot.seed(checkout, &sends) {
+        crate::log!(
+            "{}: its history can't be reused, so all of it is fetched: {reason}",
+            checkout.display()
+        );
     }
-    runner.remote(checkout, &[&shown[..], &["origin", &tracked]].concat(), SILENCE)?;
-    Ok(())
-}
-
-/// Whether Git keeps a submodule's repository for `checkout`: only those are fetched with it.
-fn has_submodules(checkout: &Path) -> bool {
-    git::read(checkout, &["rev-parse", "--git-path", "modules"])
-        .ok()
-        .and_then(|modules| std::fs::read_dir(checkout.join(modules)).ok())
-        .is_some_and(|mut entries| entries.next().is_some())
+    depot.forget_tags().map_err(other)?;
+    remote(depot.fetch(&sends, branch))?;
+    if !depot.has_commit(target.as_str()) {
+        // The remote moved between the fetch and the read: fetch once more.
+        remote(depot.fetch(&sends, branch))?;
+        if !depot.has_commit(target.as_str()) {
+            return Err(other(format!("the fetch didn't bring {target}")));
+        }
+    }
+    // Before the clone's record of the branch moves, so another attempt still sees which submodules changed.
+    let known = git::read(
+        checkout,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/remotes/origin/{branch}"),
+        ],
+    )
+    .ok();
+    let with = Bringing {
+        runner,
+        checkout,
+        silence: SILENCE,
+    };
+    depot.bring_submodules(&with, known.as_deref(), target.as_str())?;
+    let give = || depot.give(runner, checkout, branch, target.as_str());
+    match give() {
+        // What the clone's Git says before any hook runs there.
+        Err(said) if said.contains("missing necessary objects") && is_partial(checkout) => {
+            depot.complete_new_commits(&with, target.as_str()).map_err(other)?;
+            give()
+        }
+        given => given,
+    }
+    .map_err(other)?;
+    match has_commit(checkout, &target) {
+        true => Ok(Some(target)),
+        false => Err(other(format!("{target} didn't reach {}", checkout.display()))),
+    }
 }
 
 fn has_commit(checkout: &Path, sha: &Sha) -> bool {
     git::read(checkout, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_ok()
 }
 
-/// The host of `checkout`'s remote; `None` for a remote on this Mac.
-fn host(checkout: &Path) -> Option<String> {
-    host_of(&git::read(checkout, &["remote", "get-url", "origin"]).ok()?)
+/// The parts of the short SSH form, `user@host` and the path, split as Git does: an IPv6 address in brackets has colons of
+/// its own, and brackets in a path mean nothing.
+pub(super) fn short_ssh(url: &str) -> Option<(&str, &str)> {
+    let host = url.find("@[").map_or(0, |at| at + 1);
+    let from = match url[host..].starts_with('[') {
+        true => host + url[host..].find(']')?,
+        false => 0,
+    };
+    let colon = from + url[from..].find(':')?;
+    Some((&url[..colon], &url[colon + 1..]))
 }
 
 /// The host in a remote's URL (`https://host/…`, `ssh://user@host:22/…`) or its short SSH form (`user@host:path`).
-fn host_of(url: &str) -> Option<String> {
+pub(super) fn host_of(url: &str) -> Option<String> {
     let authority = match url.split_once("://") {
         Some(("file", _)) => return None,
         Some((_, rest)) => rest.split('/').next()?,
         // Git takes a colon before any slash for the short form.
-        None => url.split_once(':').map(|(host, _)| host).filter(|h| !h.contains('/'))?,
+        None => short_ssh(url)
+            .map(|(host, _)| host)
+            .filter(|host| !host.contains('/'))?,
     };
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     let host = match host.strip_prefix('[') {
@@ -303,6 +372,10 @@ mod tests {
     use std::{cell::RefCell, path::PathBuf, process::Command, sync::Mutex};
 
     use super::*;
+    use crate::project::{
+        depot::{CloneEnd, tests::of as depot_of},
+        update::Fed,
+    };
 
     const TIP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -327,6 +400,14 @@ mod tests {
         CommandFailure::Failed { stderr: stderr.into() }
     }
 
+    /// The checkout's end, with nothing around it.
+    fn end(service: &str) -> CloneEnd {
+        CloneEnd {
+            command: format!("git {service}"),
+            env: std::env::vars().collect(),
+        }
+    }
+
     /// Answers each remote command with the next of `answers`.
     struct Scripted(Mutex<Vec<Result<String, CommandFailure>>>);
 
@@ -335,7 +416,15 @@ mod tests {
             panic!("{args:?} doesn't talk to the remote");
         }
 
-        fn remote(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, CommandFailure> {
+        fn fed(&self, _: &Path, args: &[&str], _: Fed) -> Result<String, String> {
+            panic!("{args:?} doesn't talk to the remote");
+        }
+
+        fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+            Ok(end(service))
+        }
+
+        fn remote(&self, _: Command, _: Duration) -> Result<String, CommandFailure> {
             self.0.lock().unwrap().remove(0)
         }
     }
@@ -343,11 +432,16 @@ mod tests {
     /// Reads `main` of a GitHub checkout with `answers`: the result, the retries told, and the answers left.
     fn read(answers: Vec<Result<String, CommandFailure>>) -> (Result<Sha, UpdateError>, Vec<RemoteRetry>, usize) {
         let dir = tempfile::tempdir().unwrap();
-        git(dir.path(), &["init", "-q"]);
-        git(dir.path(), &["remote", "add", "origin", "git@github.com:me/app.git"]);
+        let checkout = std::fs::canonicalize(dir.path()).unwrap().join("app");
+        std::fs::create_dir(&checkout).unwrap();
+        git(&checkout, &["init", "-q"]);
+        git(&checkout, &["remote", "add", "origin", "git@github.com:me/app.git"]);
+        let depot = depot_of(&checkout);
         let runner = Scripted(Mutex::new(answers));
         let told = RefCell::new(Vec::new());
-        let tip = branch_tip(&runner, dir.path(), "main", &|retry| told.borrow_mut().push(retry));
+        let tip = branch_tip(&runner, &depot, &checkout, "main", &|retry| {
+            told.borrow_mut().push(retry)
+        });
         let left = runner.0.lock().unwrap().len();
         (tip, told.into_inner(), left)
     }
@@ -380,7 +474,7 @@ mod tests {
         );
         let said = error.to_string();
         assert!(said.contains("github.com") && said.contains("3 times"), "{said}");
-        assert!(!said.contains("SSH_AUTH_SOCK"), "{said}");
+        assert!(!said.contains("known_hosts"), "{said}");
     }
 
     /// What another attempt can't change isn't tried again.
@@ -394,7 +488,7 @@ mod tests {
         assert!(matches!(once(Ok(String::new())), UpdateError::NoBranch { .. }));
         let refused = once(Err(failed("git@github.com: Permission denied (publickey).")));
         assert!(
-            matches!(refused, UpdateError::Authentication { .. }) && refused.to_string().contains("SSH_AUTH_SOCK"),
+            matches!(refused, UpdateError::Authentication { .. }) && refused.to_string().contains("known_hosts"),
             "{refused}"
         );
         let gate = "Forbidden: Piton's sandbox refused github.com:22: no entry in [sandbox.network.connections] \
@@ -402,7 +496,7 @@ mod tests {
         for other in [gate, "ERROR: Repository not found.", "fatal: bad object"] {
             let error = once(Err(failed(other)));
             assert!(matches!(error, UpdateError::Fetch { .. }), "{error:?}");
-            assert!(!error.to_string().contains("SSH_AUTH_SOCK"), "{error}");
+            assert!(!error.to_string().contains("known_hosts"), "{error}");
         }
     }
 
@@ -423,7 +517,7 @@ mod tests {
             "error: RPC failed; curl 56 Recv failure: Operation timed out\nfatal: early EOF",
         ] {
             assert!(
-                matches!(Failure::from(failed(connection)), Failure::Connection { .. }),
+                matches!(Failure::of(failed(connection), "a".into()), Failure::Connection { .. }),
                 "{connection}"
             );
         }
@@ -435,7 +529,10 @@ mod tests {
             "fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 403",
         ] {
             assert!(
-                matches!(Failure::from(failed(authentication)), Failure::Authentication { .. }),
+                matches!(
+                    Failure::of(failed(authentication), "a".into()),
+                    Failure::Authentication { .. }
+                ),
                 "{authentication}"
             );
         }
@@ -443,7 +540,10 @@ mod tests {
             "fatal: unable to access 'https://github.com/a/b/': CONNECT tunnel failed, response 403",
             "fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 500",
         ] {
-            assert!(matches!(Failure::from(failed(other)), Failure::Other { .. }), "{other}");
+            assert!(
+                matches!(Failure::of(failed(other), "a".into()), Failure::Other { .. }),
+                "{other}"
+            );
         }
     }
 
@@ -464,6 +564,10 @@ mod tests {
                 Some("git.example.com"),
             ),
             ("ssh://git@[::1]:22/me/app.git", Some("::1")),
+            ("git@[2001:db8::1]:me/app.git", Some("2001:db8::1")),
+            ("[2001:db8::1]:app.git", Some("2001:db8::1")),
+            ("work:odd]name", Some("work")),
+            ("work:a[b]:c", Some("work")),
             ("/Users/me/app.git", None),
             ("./odd:name", None),
             ("file:///Users/me/app.git", None),
@@ -483,14 +587,17 @@ mod tests {
             panic!("{args:?} doesn't talk to the remote");
         }
 
-        fn remote(&self, checkout: &Path, args: &[&str], _: Duration) -> Result<String, CommandFailure> {
-            let mut command = tokio::process::Command::new("git");
-            command
-                .arg("-C")
-                .arg(checkout)
-                .args(args)
-                .env("GIT_SSH_COMMAND", &self.ssh)
-                .env("GIT_SSH_VARIANT", "ssh");
+        fn fed(&self, _: &Path, args: &[&str], _: Fed) -> Result<String, String> {
+            panic!("{args:?} doesn't talk to the remote");
+        }
+
+        fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+            Ok(end(service))
+        }
+
+        fn remote(&self, command: Command, _: Duration) -> Result<String, CommandFailure> {
+            let mut command: tokio::process::Command = command.into();
+            command.env("GIT_SSH_COMMAND", &self.ssh).env("GIT_SSH_VARIANT", "ssh");
             crate::launch::git::run_remote(&mut command, self.silence)
         }
     }
@@ -535,7 +642,9 @@ mod tests {
         };
         let (read, told) = tokio::task::spawn_blocking(move || {
             let told = RefCell::new(Vec::new());
-            let read = branch_tip(&runner, &checkout, "main", &|retry| told.borrow_mut().push(retry));
+            let read = branch_tip(&runner, &depot_of(&checkout), &checkout, "main", &|retry| {
+                told.borrow_mut().push(retry)
+            });
             (read, told.into_inner())
         })
         .await
@@ -554,10 +663,13 @@ mod tests {
         let silence = Duration::from_secs(3);
         let runner = OverSsh { ssh, silence };
         let started = std::time::Instant::now();
-        let read =
-            tokio::task::spawn_blocking(move || branch_tip(&runner, &checkout, "main", &|retry| panic!("{retry:?}")))
-                .await
-                .unwrap();
+        let read = tokio::task::spawn_blocking(move || {
+            branch_tip(&runner, &depot_of(&checkout), &checkout, "main", &|retry| {
+                panic!("{retry:?}")
+            })
+        })
+        .await
+        .unwrap();
         assert_eq!(read.unwrap().as_str(), tip);
         assert!(started.elapsed() > silence * 2, "took {:?}", started.elapsed());
     }

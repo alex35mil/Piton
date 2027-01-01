@@ -96,6 +96,9 @@ pub enum ControlRequest {
         /// Delete a parent's worker with its children's workers (refused with their names without it).
         #[serde(default)]
         with_children: bool,
+        /// What an earlier refusal was about, which the user answered with the flags: refused when it isn't that any more.
+        #[serde(default)]
+        seen: Option<crate::project::deletion::DeleteSeen>,
     },
     /// A workspace's trust state (`piton trust status`).
     TrustStatus {

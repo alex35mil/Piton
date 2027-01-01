@@ -346,7 +346,16 @@ pub async fn prepare(
             }
         }
         SessionRuntime::Sandbox => Prepared::Sandbox(Box::new(
-            prepare_sandbox(config, tools, resolved, base, workspace, ClaudeSockets::Session).await?,
+            prepare_sandbox(
+                config,
+                tools,
+                resolved,
+                base,
+                workspace,
+                ClaudeSockets::Session,
+                GitLoginsIn::AsConfigured,
+            )
+            .await?,
         )),
     })
 }
@@ -447,6 +456,7 @@ pub async fn prepare_sandbox(
     base: &Env,
     workspace: &Path,
     sockets: ClaudeSockets,
+    logins: GitLoginsIn<'_>,
 ) -> Result<Sandboxed, LaunchError> {
     let tools = env::enabled(all_tools)?;
     // Picked once, so every resolution of this launch (the command grants' too) names the same folder.
@@ -480,11 +490,19 @@ pub async fn prepare_sandbox(
         false => {
             // The tools run the workspace's code (`mise.toml` templates), which the agent can write: a command's policy,
             // pi's credentials closed.
+            let (policy, given) = match logins {
+                GitLoginsIn::AsConfigured => (bootstrap.command_policy(), base.clone()),
+                GitLoginsIn::Closed { logins, login } => (
+                    logins.close(&bootstrap.command_policy()),
+                    crate::project::depot::for_the_project(base, login),
+                ),
+            };
             env::sandboxed(
                 &tools,
                 base,
+                &given,
                 workspace,
-                &bootstrap.command_policy(),
+                &policy,
                 sandbox::containment(),
                 &helper()?,
             )
@@ -557,6 +575,18 @@ fn with_claude_sockets(env: &mut Env, resolution: &sandbox::Resolution) -> Optio
         }
         Some(sandbox::ClaudeCodeSockets::Users { .. } | sandbox::ClaudeCodeSockets::Refused { .. }) | None => None,
     }
+}
+
+/// Whether the environment tools of a sandbox may reach the user's Git logins, as what then runs in it.
+#[derive(Clone, Copy)]
+pub enum GitLoginsIn<'a> {
+    /// A session's: what the configuration opens.
+    AsConfigured,
+    /// The daemon's Git in a clone: closed, before anything of the project runs.
+    Closed {
+        logins: &'a sandbox::GitLogins,
+        login: &'a crate::project::depot::Login,
+    },
 }
 
 /// Whether a sandboxed launch gets a socket folder of its own for the `pi-claude-code` preset.
@@ -721,7 +751,7 @@ pub fn helper() -> Result<PathBuf, LaunchError> {
 
 /// What a launch closes for fnox: the files fnox uses, its own or another session's, and where its daemon listens when
 /// the launch is behind its proxy.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct FnoxClosed {
     files: Vec<PathBuf>,
     daemon: Option<fnox::DaemonSocket>,

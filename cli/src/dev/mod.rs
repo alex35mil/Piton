@@ -27,7 +27,13 @@ use crate::{
     daemon::{ControlRequest, ControlResponse, DraftTargetRequest, SessionCreate},
     launch::Env,
     pi::models::{ModelChoice, ModelRef, SessionModel, ThinkingLevel},
-    project::{self, git, remote::CommandFailure, update::GitRunner},
+    project::{
+        self,
+        depot::{CloneEnd, Origin},
+        git,
+        remote::CommandFailure,
+        update::{Fed, GitRunner},
+    },
     session::{Lifecycle, NewCheckout, Owner, Placement, Record, StartedBy, WorkerPlacement, now_ms},
 };
 
@@ -258,9 +264,21 @@ impl GitRunner for ScratchGit {
         git::read(checkout, args)
     }
 
+    /// Only for content a clone lacks, and a scratch project's clones are whole.
+    fn fed(&self, _checkout: &Path, args: &[&str], _fed: Fed) -> Result<String, String> {
+        Err(format!("git {args:?} isn't run in a scratch project"))
+    }
+
+    fn clone_end(&self, service: &str) -> Result<CloneEnd, String> {
+        Ok(CloneEnd {
+            command: format!("git -c core.hooksPath=/dev/null {service}"),
+            env: std::env::vars().collect(),
+        })
+    }
+
     /// A scratch project's remote is a folder on this Mac: it doesn't stall.
-    fn remote(&self, checkout: &Path, args: &[&str], _silence: Duration) -> Result<String, CommandFailure> {
-        git::read(checkout, args).map_err(|stderr| CommandFailure::Failed { stderr })
+    fn remote(&self, command: Command, _silence: Duration) -> Result<String, CommandFailure> {
+        project::depot::output(command).map_err(|stderr| CommandFailure::Failed { stderr })
     }
 }
 
@@ -276,6 +294,17 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
         };
         let source = plant_project(instance, project).map_err(failed)?;
         state.use_project(&source, now)?;
+        let id = state
+            .project_at(&source)?
+            .ok_or_else(|| failed("it has no number".into()))?
+            .id;
+        let env: Env = std::env::vars().collect();
+        let origin = Origin {
+            source: &source,
+            home: &crate::daemon::depot_folder(&instance.state(), id),
+            env: &env,
+            writable: &|_| false,
+        };
         let mut workers = std::collections::BTreeSet::new();
         for session in &project.sessions {
             let workspace = match &session.checkout {
@@ -291,7 +320,13 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                     if workers.insert(name) {
                         let worker =
                             project::clone_worker(&request, None, None, &instance.paths(), &KeptGrants::none())
-                                .and_then(|cloned| cloned.reset(&ScratchGit, &|_| {}))
+                                .and_then(|cloned| match origin.open() {
+                                    Ok(depot) => cloned.reset(&ScratchGit, &depot, &|_| {}),
+                                    Err(refusal) => {
+                                        cloned.discard();
+                                        Err(refusal.into())
+                                    }
+                                })
                                 .map_err(|e| failed(format!("worker {name}: {e}")))?;
                         state.worker_made(&worker, now)?;
                     }

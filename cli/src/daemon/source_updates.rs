@@ -7,8 +7,8 @@ use serde::Serialize;
 
 use super::Daemon;
 use crate::{
-    launch::git::CheckoutGit,
     project::{
+        depot::Depot,
         place::CheckoutPlace,
         update::{self, Blocked, GitRunner, Sha, SourceAnswer, SourcePlan, UpdateError},
     },
@@ -92,11 +92,12 @@ impl Daemon {
         }
         let _held = self.source_lock(source).await.map_err(failed)?;
         let place = CheckoutPlace::kept_source(source).map_err(failed)?;
-        let git: CheckoutGit = self.checkout_git(&place).await.map_err(failed)?;
+        let opened = self.open_depot(&place).await.map_err(failed)?;
+        let (git, depot) = self.checkout_git(&place, opened).await.map_err(failed)?;
         let filter = self.source_filter(source);
         let rule = crate::project::protected_files_rule(source, &self.config().paths, &filter).map_err(failed)?;
         let (source, branch) = (source.to_path_buf(), branch.to_string());
-        tokio::task::spawn_blocking(move || bring_up(&git, &source, &branch, &answer, rule))
+        tokio::task::spawn_blocking(move || bring_up(&git, &depot, &source, &branch, &answer, rule))
             .await
             .map_err(failed)?
     }
@@ -115,12 +116,13 @@ impl Daemon {
 /// Plans and applies one update. Blocking: Git.
 fn bring_up(
     git: &dyn GitRunner,
+    depot: &Depot,
     source: &Path,
     branch: &str,
     answer: &SourceAnswer,
     rule: crate::config::PermissionMode,
 ) -> Result<SourceUpdated, SourceUpdateError> {
-    let plan = match update::plan_source(git, source, branch, answer, rule) {
+    let plan = match update::plan_source(git, depot, source, branch, answer, rule) {
         Ok(plan) => plan,
         Err(UpdateError::Blocked(blocked)) => return Err(SourceUpdateError::Blocked(blocked)),
         // The user's own rule, not a failure.
@@ -156,7 +158,8 @@ mod tests {
     };
 
     fn update(source: &Path, answer: SourceAnswer, rule: PermissionMode) -> Result<SourceUpdated, SourceUpdateError> {
-        bring_up(&Recorder::default(), source, "main", &answer, rule)
+        let depot = crate::project::depot::tests::of(source);
+        bring_up(&Recorder::default(), &depot, source, "main", &answer, rule)
     }
 
     #[test]
