@@ -871,6 +871,68 @@ const tests = {
         phone.close();
         mac.close();
     },
+    "a worker that vanished while the daemon was down has its sessions' notifications taken back": {
+        // Keeps one session at its launch, before pi names a file.
+        options: { slowPi: SLOW_PI },
+        async run(ctx, service) {
+            const restart = async (phone, meanwhile) => {
+                phone.close();
+                ctx.daemon.kill("SIGTERM");
+                await ctx.daemon.exited;
+                meanwhile();
+                ctx.daemon = await startDaemon(ctx);
+            };
+            const phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const talked = await liveSession(phone, ctx.ws, { title: "Talked", checkout: "new_worker" });
+            assert.ok(talked.key, talked.error);
+            const talkedShown = await service.wait(shows(talked.key));
+            const target = newSession(ctx.ws, "new_worker");
+            const cut = (await phone.req("session.create", { target, text: "hi", title: "Cut" })).session.key;
+            const { workspace } = await until(async () => {
+                const entry = await entryOf(phone, cut);
+                return entry?.step === "launch" ? entry : undefined;
+            }, "launching");
+            await restart(phone, () => {});
+            const cutShown = await service.wait(shows(cut));
+            assert.equal(sql(ctx, "SELECT group_concat(session) FROM unread_sessions"), `${talked.key},${cut}`);
+            const from = service.pushes.length;
+            await restart(viewClient(ctx, "phone", "iphone"), () => {
+                for (const worker of [talked.workspace, workspace]) renameSync(worker, `${worker}.gone`);
+            });
+            for (const [key, shown] of [[talked.key, talkedShown], [cut, cutShown]]) {
+                const back = await service.wait(handled(key), from);
+                assert.equal(back.body.piton.at, shown.body.piton.at);
+            }
+            await sleep(QUIET);
+            const pushes = service.pushes.slice(from);
+            assert.equal(pushes.length, 2, JSON.stringify(pushes.map((p) => p.body)));
+            // The one with a conversation is archived, the other is gone.
+            const kept = `SELECT id, state_detail FROM sessions WHERE id IN (${talked.key}, ${cut})`;
+            assert.equal(sql(ctx, kept), `${talked.key}|{"archived":true}`);
+            assert.equal(sql(ctx, "SELECT COUNT(*) FROM unread_sessions"), "0");
+            const again = viewClient(ctx, "phone", "iphone");
+            assert.deepEqual(await register(again, "phone", "aa01"), { open: [], badge: 0 });
+            again.close();
+        },
+    },
+    async "what happens in a session that was just deleted marks nothing, and no device hears of it"(ctx, service) {
+        const { phone, key } = await told(ctx, service, "Deleted");
+        const mac = viewClient(ctx, "mac", "mac");
+        await mac.req("presence", { user: { at: key } });
+        await service.wait(handled(key));
+        await mac.req("presence", { user: { left: { idle_ms: 0 } } });
+        const from = service.pushes.length;
+        // An exit is told only after 10 s.
+        process.kill(Number(/launched pid (\d+)/.exec(ctx.daemon.err())[1]), "SIGKILL");
+        await until(async () => (await entryOf(phone, key)).state === "stopped", "stopped");
+        await phone.req("session.delete", { session: key });
+        await sleep(10_000 + QUIET);
+        assert.deepEqual(service.pushes.slice(from).map((p) => p.body), []);
+        assert.equal(sql(ctx, "SELECT COUNT(*) FROM unread_sessions"), "0");
+        phone.close();
+        mac.close();
+    },
     "a session is unread until it's opened on any device, with push off too": {
         options: { push: {} },
         async run(ctx, service) {
@@ -912,12 +974,27 @@ const tests = {
         assert.equal(await badge(), 1);
         await sleep(QUIET);
         assert.equal(service.pushes.length, from, "nothing is sent");
-        await mac.req("presence", { user: { at: key } });
-        assert.equal(await unread(), false, "opened again");
+        // Marked again, it keeps its time: a notification on its way is known by it.
+        const marked = () => sql(ctx, `SELECT at FROM unread_sessions WHERE session = ${key}`);
+        const at = marked();
+        await mac.req("session.mark_unread", { session: key });
+        assert.equal(marked(), at);
         const unknown = await mac.reqRaw("session.mark_unread", { session: key + 1000 });
         assert.match(unknown.error, /no session/);
         phone.close();
         mac.close();
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        ctx.daemon = await startDaemon(ctx);
+        const again = viewClient(ctx, "mac", "mac");
+        assert.equal((await entryOf(again, key)).unread, true, "after a restart too");
+        assert.equal((await again.req("daemon.state")).state.badge, 1);
+        await sleep(QUIET);
+        assert.equal(service.pushes.length, from, "nothing is sent");
+        await again.req("presence", { user: { at: key } });
+        assert.ok(!(await entryOf(again, key)).unread, "opened again");
+        assert.equal(marked(), "");
+        again.close();
     },
     async "a question is told, and opens in the app"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Asks");

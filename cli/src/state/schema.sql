@@ -455,10 +455,10 @@ CREATE TABLE devices (
     id TEXT PRIMARY KEY,
     address TEXT NOT NULL,                                   -- where to reach it: JSON `notifications::relay::Address`
     registered_at INTEGER NOT NULL
-);
+) STRICT;
 
 -- The sessions where something happened the user hasn't seen, with when the newest did (`unread.rs`).
-CREATE TABLE unread_sessions (session INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE unread_sessions (session INTEGER PRIMARY KEY REFERENCES sessions (id), at INTEGER NOT NULL) STRICT;
 
 -- The processes a session's command started that wouldn't end (`processes.rs`).
 CREATE TABLE surviving_processes (

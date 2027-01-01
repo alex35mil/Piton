@@ -77,7 +77,8 @@ mod tests {
     #[test]
     fn devices_are_put_replaced_and_removed() {
         let dir = tempfile::tempdir().unwrap();
-        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let path = dir.path().join("piton.db");
+        let state = State::open(&path).unwrap();
         let device = |id: &str, token: &str| NotifiedDevice {
             id: id.into(),
             address: Address {
@@ -97,5 +98,8 @@ mod tests {
             "installed again: one push, not two"
         );
         assert!(state.delete_device("a").unwrap() && !state.delete_device("a").unwrap());
+        drop(state);
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.devices().unwrap(), [device("c", "02")], "after a restart");
     }
 }
