@@ -15,9 +15,11 @@
       },
       "workspace": "/Users/me/Projects/app.workers/fix-login",
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -79,9 +81,11 @@
         "kind": "new_worker"
       },
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -123,9 +127,11 @@
       },
       "workspace": "/Users/me/Projects/app",
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -144,9 +150,11 @@
           "id": "claude-sonnet-4"
         },
         "thinking": "high",
-        "reviewer": {
-          "kind": "follow"
-        }
+        "reviewers": [
+          {
+            "kind": "follow"
+          }
+        ]
       },
       "draft": {
         "key": "first-9",
@@ -172,9 +180,11 @@
         "kind": "new_worker"
       },
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -230,9 +240,11 @@
       },
       "workspace": "/Users/me/Projects/app.workers/done",
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -260,9 +272,11 @@
       },
       "workspace": "/Users/me/Projects/app",
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -298,9 +312,11 @@
       },
       "workspace": "/Users/me/Projects/app.workers/going",
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -328,9 +344,11 @@
       },
       "workspace": "/Users/me/Projects/app.workers/kept",
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -359,9 +377,11 @@
       },
       "workspace": "/Users/me/Projects/app.workers/left",
       "runtime": "sandbox",
-      "reviewer": {
-        "kind": "follow"
-      },
+      "reviewers": [
+        {
+          "kind": "follow"
+        }
+      ],
       "gates": {
         "plan": false,
         "submit": true,
@@ -485,9 +505,11 @@
           "kind": "default"
         },
         "default": {
-          "reviewer": {
-            "kind": "follow"
-          }
+          "reviewers": [
+            {
+              "kind": "follow"
+            }
+          ]
         }
       }
     },
@@ -515,9 +537,11 @@
         },
         "workspace": "/Users/me/Projects/app",
         "runtime": "sandbox",
-        "reviewer": {
-          "kind": "follow"
-        },
+        "reviewers": [
+          {
+            "kind": "follow"
+          }
+        ],
         "gates": {
           "plan": false,
           "submit": true,
@@ -544,16 +568,20 @@
           "kind": "own",
           "choice": {
             "thinking": "high",
-            "reviewer": {
-              "kind": "follow"
-            }
+            "reviewers": [
+              {
+                "kind": "follow"
+              }
+            ]
           }
         },
         "default": {
           "thinking": "low",
-          "reviewer": {
-            "kind": "follow"
-          }
+          "reviewers": [
+            {
+              "kind": "follow"
+            }
+          ]
         }
       }
     },
@@ -587,9 +615,11 @@
         },
         "default": {
           "thinking": "low",
-          "reviewer": {
-            "kind": "follow"
-          }
+          "reviewers": [
+            {
+              "kind": "follow"
+            }
+          ]
         }
       }
     }

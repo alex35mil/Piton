@@ -700,7 +700,7 @@ mod tests {
         let state = open(&dir);
         assert_eq!(state.project_at(Path::new("/p/app")).unwrap(), Some(app.clone()));
         assert_eq!(state.project(ProjectId(99)).unwrap(), None);
-        let session = "INSERT INTO sessions (project, folder, runtime, state, started_by, gates, reviewer, created_at, updated_at) \
+        let session = "INSERT INTO sessions (project, folder, runtime, state, started_by, gates, reviewers, created_at, updated_at) \
                        VALUES (?1, ?2, 'host', 'stopped', 'user', '{}', '{}', 1, 1)";
         state
             .conn()

@@ -2913,7 +2913,7 @@ pub(super) mod tests {
             owner: Default::default(),
             project: SOURCE.into(),
             runtime: crate::launch::SessionRuntime::Host,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: Default::default(),
             title: Some("Task".into()),

@@ -102,7 +102,7 @@ pub(super) mod tests {
             owner,
             project: "/p/app".into(),
             runtime: crate::launch::SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: crate::session::StartedBy::User,
             title: None,

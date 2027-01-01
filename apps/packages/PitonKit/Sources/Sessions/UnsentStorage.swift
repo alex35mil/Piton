@@ -76,9 +76,7 @@ actor UnsentWriter {
         } catch {
             return .failed(code: (error as NSError).code)
         }
-        if let file = try? JSONDecoder().decode(UnsentFile.self, from: data), file.version == UnsentFile.version {
-            return .work(UnsentWork(entries: file.entries))
-        }
+        if let work = Self.work(in: data) ?? Self.converted(data).flatMap(Self.work(in:)) { return .work(work) }
         // Unique, so a folder set aside earlier is never in the way.
         let stamp = "\(Int64(now.timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(8))"
         let aside = folder.deletingLastPathComponent().appending(
@@ -89,6 +87,40 @@ actor UnsentWriter {
         } catch {
             return .failed(code: (error as NSError).code)
         }
+    }
+
+    private static func work(in data: Data) -> UnsentWork? {
+        guard let file = try? JSONDecoder().decode(UnsentFile.self, from: data), file.version == UnsentFile.version
+        else { return nil }
+        return UnsentWork(entries: file.entries)
+    }
+
+    /// A queue an earlier app left, in today's form, so the user's unsent text outlives a change of it. Only used when the
+    /// file doesn't decode as it is; an entry this doesn't know how to convert stays as it was, and so the whole queue is
+    /// set aside. It goes once the user keeps the Piton with the new database (#1191).
+    private static func converted(_ data: Data) -> Data? {
+        guard case .object(var file)? = try? JSONDecoder().decode(JSON.self, from: data),
+            case .array(let entries)? = file["entries"]
+        else { return nil }
+        file["entries"] = .array(entries.map(converted(entry:)))
+        return try? JSONEncoder().encode(JSON.object(file))
+    }
+
+    /// The entries with a target: a new session's had one `reviewer` in its choice, now the list `reviewers`.
+    private static func converted(entry: JSON) -> JSON {
+        guard case .object(let named) = entry else { return entry }
+        return .object(
+            named.mapValues { value in
+                guard case .object(var value) = value, case .object(var made)? = value["_0"],
+                    case .object(var target)? = made["target"], case .object(var choice)? = target["choice"],
+                    let reviewer = choice.removeValue(forKey: "reviewer")
+                else { return value }
+                choice["reviewers"] = .array([reviewer])
+                target["choice"] = .object(choice)
+                made["target"] = .object(target)
+                value["_0"] = .object(made)
+                return .object(value)
+            })
     }
 
     /// An image's data, written before its entry is.

@@ -154,14 +154,14 @@ impl State {
             };
             let saved = self.conn().execute(
                 "INSERT INTO sessions (id, project, folder, chat, item, title, runtime, state, state_detail, started_by, \
-                 started_by_chat, started_by_session, model, gates, reviewer, created_at, updated_at, message_at) \
+                 started_by_chat, started_by_session, model, gates, reviewers, created_at, updated_at, message_at) \
                  VALUES (?1, (SELECT project FROM project_folders WHERE id = ?2), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
                  ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
                  ON CONFLICT (id) DO UPDATE SET project = excluded.project, folder = excluded.folder, \
                  chat = excluded.chat, item = excluded.item, title = excluded.title, runtime = excluded.runtime, \
                  state = excluded.state, state_detail = excluded.state_detail, started_by = excluded.started_by, \
                  started_by_chat = excluded.started_by_chat, started_by_session = excluded.started_by_session, \
-                 model = excluded.model, gates = excluded.gates, reviewer = excluded.reviewer, \
+                 model = excluded.model, gates = excluded.gates, reviewers = excluded.reviewers, \
                  created_at = excluded.created_at, updated_at = excluded.updated_at, message_at = excluded.message_at",
                 params![
                     record.key as i64,
@@ -177,7 +177,7 @@ impl State {
                     by_session,
                     record.model.as_ref().map(|model| self.json(model)).transpose()?,
                     self.json(&record.gates)?,
-                    self.json(&record.reviewer)?,
+                    self.json(&record.reviewers)?,
                     record.created_at as i64,
                     record.updated_at as i64,
                     record.message_at.map(|t| t as i64),
@@ -227,7 +227,7 @@ impl State {
                  CASE f.kind WHEN 'clone' THEN (SELECT path FROM project_folders WHERE project = s.project \
                  AND kind = 'source' ORDER BY state = 'present' DESC, id DESC LIMIT 1) ELSE f.path END, \
                  c.path, s.chat, s.item, s.title, s.runtime, s.state, s.state_detail, s.started_by, s.started_by_chat, \
-                 s.started_by_session, s.model, s.gates, s.reviewer, s.created_at, s.updated_at, s.message_at \
+                 s.started_by_session, s.model, s.gates, s.reviewers, s.created_at, s.updated_at, s.message_at \
                  FROM sessions s JOIN project_folders f ON f.id = s.folder \
                  LEFT JOIN conversations c ON c.id = s.conversation ORDER BY s.id",
             )
@@ -363,7 +363,7 @@ impl State {
             project: PathBuf::from(project),
             runtime,
             title: row.title,
-            reviewer: self.read("reviewer", &row.reviewer)?,
+            reviewers: self.read("reviewers", &row.reviewers)?,
             gates: self.read("gates", &row.gates)?,
             started_by,
             item: row.item.map(|item| self.read("item", &item)).transpose()?,
@@ -478,7 +478,7 @@ struct Row {
     started_by_session: Option<i64>,
     model: Option<String>,
     gates: String,
-    reviewer: String,
+    reviewers: String,
     created_at: i64,
     updated_at: i64,
     message_at: Option<i64>,
@@ -504,7 +504,7 @@ impl Row {
             started_by_session: row.get(14)?,
             model: row.get(15)?,
             gates: row.get(16)?,
-            reviewer: row.get(17)?,
+            reviewers: row.get(17)?,
             created_at: row.get(18)?,
             updated_at: row.get(19)?,
             message_at: row.get(20)?,
@@ -538,7 +538,7 @@ pub(super) mod tests {
             owner: Default::default(),
             project: "/p/app".into(),
             runtime: SessionRuntime::Host,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: Default::default(),
             title: Some("Fix login".into()),
@@ -565,6 +565,41 @@ pub(super) mod tests {
             ..record(key, Placement::Source { lifecycle })
         };
         state.put_session(&record).unwrap();
+    }
+
+    /// A session's reviewers, and a first run's, are kept as a list.
+    #[test]
+    fn reviewers_are_kept_as_a_list() {
+        use crate::pi::models::{Reviewer, ThinkingLevel};
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let choice = ModelChoice {
+            reviewers: Reviewer::Follow {
+                thinking: Some(ThinkingLevel::Low),
+            }
+            .into(),
+            ..ModelChoice::default()
+        };
+        let lifecycle = Lifecycle::Creating {
+            run: Run::first(choice.clone()),
+            step: Step::Title,
+        };
+        let kept = Record {
+            reviewers: choice.reviewers,
+            ..record(1, Placement::Source { lifecycle })
+        };
+        state.put_session(&kept).unwrap();
+        let (own, first): (String, String) = state
+            .conn()
+            .query_row(
+                "SELECT reviewers, state_detail -> '$.run.choice.reviewers' FROM sessions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(own, r#"[{"kind":"follow","thinking":"low"}]"#);
+        assert_eq!(first, own);
+        assert_eq!(state.sessions().unwrap(), [kept]);
     }
 
     #[test]

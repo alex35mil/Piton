@@ -159,7 +159,7 @@ mod tests {
     fn facts(home: &std::path::Path, source: &std::path::Path) -> super::super::facts::Facts {
         super::super::facts::Facts {
             runtime: crate::config::SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             grants: crate::config::GrantFilter::All.into(),
             protected: super::super::Protected::new(&super::super::ProtectedFacts {

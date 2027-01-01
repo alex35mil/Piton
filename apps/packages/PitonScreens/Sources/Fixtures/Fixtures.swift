@@ -391,7 +391,7 @@ enum Fixtures {
                         "chat": .integer(Int64(10 + n)), "name": .string(epic.0), "parent": "epic", "favorite": false,
                         "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": .object(item(n))],
                         "gates": ["plan": false, "submit": false, "ship": true],
-                        "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                        "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
                     ]
                     let own: [String: JSON] =
                         epic.1.isEmpty
@@ -438,7 +438,7 @@ enum Fixtures {
                 "chat": .integer(id), "name": .string(title), "parent": kind, "favorite": false,
                 "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": item],
                 "gates": ["plan": false, "submit": false, "ship": true],
-                "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
                 "message_at": ago(minutes: 2),
                 "session": session(
                     SessionKey(80 + id), title, minutes: 2, live(.working, ["stage": "implementing"])),
@@ -498,7 +498,7 @@ enum Fixtures {
                 "checkout": ["kind": "worker", "name": .string(worker)],
             ]) { $1 }
         }
-        let models: JSON = ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]]
+        let models: JSON = ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]]
         let quiet = [
             "api-gateway", "billing", "blog", "design-tokens", "dotfiles", "homebrew-tap", "infra", "kiddo", "recipes",
             "relay", "site",
@@ -605,7 +605,7 @@ enum Fixtures {
             "chats": [
                 [
                     "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,
-                    "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                    "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
                     "session": inNoProject(session(39, "Assistant", minutes: 0, fields)),
                 ]
             ],
@@ -693,7 +693,7 @@ enum Fixtures {
                 "key": .integer(Int64(key)), "kind": "session", "project": ProjectRef.at(project).json,
                 "workspace": .string("\(project).workers/\(key)"),
                 "checkout": ["kind": "worker", "name": .string("\(key)")], "runtime": "sandbox",
-                "reviewer": ["kind": "follow"], "gates": ["plan": false, "submit": true, "ship": true],
+                "reviewers": [["kind": "follow"]], "gates": ["plan": false, "submit": true, "ship": true],
                 "started_by": ["kind": "user"], "title": .string(title), "created_at": ago(minutes: 600 - Int64(key)),
                 "updated_at": ago(minutes: minutes), "message_at": ago(minutes: minutes),
             ].merging(fields) { $1 })
@@ -742,12 +742,12 @@ enum Fixtures {
         "chats": [
             [
                 "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,
-                "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
             ],
             [
                 "chat": 2, "scope": ["kind": "project", "project": ProjectRef.at(project).json], "name": "app's agent",
                 "favorite": true, "message_at": ago(minutes: 90),
-                "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
             ],
         ],
     ]

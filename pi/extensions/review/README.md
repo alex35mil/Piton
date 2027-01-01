@@ -32,7 +32,8 @@ The engine and the tool never import from `pi/workflows/`.
 
 ## Configuration
 
-Piton stores one reviewer per session. The engine reads fresh agent facts once per round. A correction keeps the
+Piton keeps a session's reviewers as a list, which has one until a review can run several: the daemon refuses another
+length. The engine reads fresh agent facts once per round. A correction keeps the
 same provider and model as the original report. By default
 (`@main`) it follows the invoking context’s model and thinking level, also when pi runs outside Piton. Pin only
 the level with `@main:high` or choose a fixed `provider/id[:thinking]` in a model profile or the prompt.

@@ -632,7 +632,7 @@ private let decoder = JSONDecoder()
             "key": .integer(Int64(key)), "kind": .string(thread ? "thread" : "session"),
             "project": ProjectRef.at(project).json,
             "runtime": .string("sandbox"),
-            "reviewer": .object(["kind": .string("follow")]),
+            "reviewers": .array([.object(["kind": .string("follow")])]),
             "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
             "created_at": .integer(Int64(key)), "updated_at": .integer(Int64(key)),
             "checkout": worker.map { .object(["kind": .string("worker"), "name": .string($0)]) }
@@ -943,7 +943,7 @@ private let decoder = JSONDecoder()
     func session(_ key: SessionKey, createdAt: Int64) throws -> SessionEntry {
         try JSON.object([
             "key": .integer(Int64(key)), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
-            "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
+            "runtime": .string("sandbox"), "reviewers": .array([.object(["kind": .string("follow")])]),
             "gates": Gates.defaults.json,
             "created_at": .integer(createdAt), "updated_at": .integer(createdAt),
             "checkout": .object(["kind": .string("worker"), "name": .string("w\(key)")]), "state": .string("stopped"),
@@ -1238,7 +1238,7 @@ private let decoder = JSONDecoder()
     #expect(save["target"]?["checkout"] == .object(["kind": .string("worker"), "name": .string("fix")]))
     #expect(save["target"]?["runtime"]?.string == "host")
     #expect(save["target"]?["item"]?["reference"]?.string == "#1")
-    #expect(save["target"]?["choice"]?["reviewer"]?["kind"]?.string == "follow")
+    #expect(save["target"]?["choice"]?["reviewers"]?[0]?["kind"]?.string == "follow")
     #expect(save["target"]?["gates"] == Gates.defaults.json)
     // Gates: a session's, the whole set, and a chat's, only the changed ones.
     let unattended = Gates(plan: false, submit: false, ship: false)
@@ -1252,8 +1252,8 @@ private let decoder = JSONDecoder()
     #expect(chatGates["gates"] == .object(["plan": .bool(true)]))
     let reviewer = Reviewer.fixed(.exact(ModelRef(provider: "faux", id: "review")), .high)
     let update = Request.sessionChoose(7, ModelChoice(reviewer: reviewer)).json(id: "review")
-    #expect(update["reviewer"]?["model"]?["id"]?.string == "review")
-    #expect(update["reviewer"]?["thinking"]?.string == "high")
+    #expect(update["reviewers"]?[0]?["model"]?["id"]?.string == "review")
+    #expect(update["reviewers"]?[0]?["thinking"]?.string == "high")
     // A chosen model and level travel with the target, and back.
     var chosen = NewSession(project: "/p/app")
     chosen.choice = ModelChoice(model: .exact(ModelRef(provider: "faux", id: "faux-2")), thinking: .low)
@@ -1289,7 +1289,7 @@ private let decoder = JSONDecoder()
     #expect(chatChoice["type"]?.string == "chat.choose" && chatChoice["chat"] == .integer(4))
     let own = chatChoice["models"]?["choice"]
     #expect(chatChoice["models"]?["kind"]?.string == "own")
-    #expect(own?["thinking"]?.string == "low" && own?["reviewer"]?["kind"]?.string == "follow")
+    #expect(own?["thinking"]?.string == "low" && own?["reviewers"]?[0]?["kind"]?.string == "follow")
     let following = Request.chatChoose(4, .default, over: nil).json(id: "m")
     #expect(following["models"] == .object(["kind": .string("default")]) && following["over"] == nil)
     #expect(

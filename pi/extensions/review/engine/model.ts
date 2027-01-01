@@ -59,8 +59,10 @@ export function reviewerEnvironment(
             switch (current.kind) {
                 case "noSession":
                     return { kind: "follow" }
-                case "session":
-                    return (await facts(current, signal)).reviewer
+                case "session": {
+                    const [reviewer] = (await facts(current, signal)).reviewers
+                    return reviewer
+                }
             }
         },
     }

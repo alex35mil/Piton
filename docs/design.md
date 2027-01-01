@@ -727,7 +727,7 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), who started it (`started_by`: `user`,
   `chat {chat}` for a session a chat's agent started, or `session {session}` for one a standalone session's agent (a
   thread's, or a worker session's) started, "Agents start sessions" below), the project (its
-  source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
+  source checkout), the runtime and reviewers, the title, the tracker item it was created for, its placement, when it was created
   and last changed, its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
   a restart), and the model and thinking level it runs with (`model`, as its pi last reported them: see Models).
   Saved in the state database (`sessions`; how is under "State database"). Keys are never reused: the daemon starts above
@@ -814,7 +814,7 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   existing worker is for the worker's item, whoever asks (#659): a target with no item takes it (as the relations
   record it, else titled by the worker's label), and one naming another item is refused (`item_mismatch`). The draft's
   `choice` goes with the first run (`Run::First`, or a pending worker until it's created) to its launch.
-- **Models** (`pi/models.rs`): a first run's `choice` (`{model?, thinking?, reviewer, titles?}`)
+- **Models** (`pi/models.rs`): a first run's `choice` (`{model?, thinking?, reviewers, titles?}`)
   launches pi with `--provider provider --model id` and `--thinking level`, also on the file a failed first run's pi
   saved (pi takes `--model` over the file's own). A session keeps the model it runs with for its whole life: its
   record holds the model and thinking level its pi last reported (`get_state`, read after every command that can
@@ -828,7 +828,7 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   session takes a complete choice with `session.choose` too (the apps send every pick and profile this way): its pi
   takes Main's model, then its level (pi's `set_model` and `set_thinking_level`, which record the change in the
   session's file and never in pi's settings) from its next turn, resolved as the retry resolves them, and the record
-  takes the reviewer; titles don't apply once it runs. pi refusing the model stops it before the level and reviewer.
+  takes the reviewers; titles don't apply once it runs. pi refusing the model stops it before the level and reviewers.
   `session.set_model` and `session.set_thinking` change one of them.
   Main and fixed reviewer `model` values are either the configured name (string, thinking separate) or an
   exact app selection (`{provider, id}`). A configured name with several slashes needs Pi's longest registered
@@ -837,13 +837,16 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   startup. Before the first prompt, compare the running model with the longest matching prefix in that list:
   a package might have loaded since the offline probe. Stop on disagreement or missing information.
   A single slash already has only one possible split. Never reparse an exact pick.
-  `reviewer` is `{kind: "follow", thinking?}` or `{kind: "fixed", model, thinking?}`. The record keeps it after
+  `reviewers` is a list of `{kind: "follow", thinking?}` and `{kind: "fixed", model, thinking?}`, wherever it's kept and
+  sent. It has exactly one entry until a review can run several (#39): another length is refused where it's set, in a
+  file as in a request, so nobody believes that more than one reviewer looked. The record keeps it after
   launch. Every review reads the current selection over the agent channel and follows the invoking pi context
   unless overridden. For extension providers a separate process runs the shared title lookup in the invoking
   workspace using its trust and extension flags. It returns one entry file, not credentials. The reviewer starts
   with automatic extension loading off. It verifies registration and the selected model and request destination
   (including any URL from authentication) before sending the prompt.
-  A correction keeps the same launch. Multiple reviewers are future work: extend this selection, not the first-run lifecycle.
+  A correction keeps the same launch. To run several, `Reviewers` becomes a longer list; its fixed length makes every
+  place that counts on one stop compiling.
   `models.list` lists what a session can use, with its project's profiles (`[models.profiles]`, for a session as
   for a new one's target): a live session's from its pi (`get_available_models`); otherwise
   the same `providers.mjs` probe loads extensions with the launch's trust and the user's own extension flags, without
@@ -1033,7 +1036,7 @@ The `view` protocol's requests:
     with `NewConversation`; the session task sets them once pi replaced the conversation (pi starts it on its
     launch's model, see Models) and answers only when pi has them, so the prompt that caused the rotation runs on
     them. A resume passes them as `--model` and `--thinking`, which win over the model its file last used, whoever
-    resumes it: a message, another agent's message, a daemon restart. The record takes the reviewer either way.
+    resumes it: a message, another agent's message, a daemon restart. The record takes the reviewers either way.
   - **What the default leaves unset** is as a new session there starts (`list_models`: pi's default model, a named
     model's own level), never what the last conversation ran on. What an own choice leaves unset stays the session's.
   - **A live chat's model list** carries `chat_default`, the default complete as above: the list is the running pi's, whose
@@ -1809,7 +1812,7 @@ arrive out of request order.
 
 | Request | Data |
 | --- | --- |
-| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet, each with its `project` (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
+| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewers, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet, each with its `project` (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
 | `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.clone.skipped_paths`, `models.profiles`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it; a profile's is its model choice), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `command_line` (a command as one line, as typed in a terminal; the daemon splits it, quotes and backslashes only, into the file's list of arguments), `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `integer_or_word` with an `integer`'s fields, `start` (the number a change from the word starts with), `number_title`, and `word` (a choice), `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `models` (its value is `{kind: "profile", name, choice}`, `{kind: "own", choice}`, or null), `model_profiles`, `text_pairs` with `placeholders` (an example of each half), `session_widgets` with `widgets` (each `name`, `description`, and `extends`), `token` with `token_type`; a choice or a value is `{name, title?, description?}`), `applies` (`live`, or `restart` with `pending`), `place` (`section`, `subsection`, `advanced`, and `widget?`: the session widget a subsection is about, on whose own page a phone shows it), `title`, `description?`, `warning?`, `sorted?`: for a list shown by name (`projects.folders`, `projects.favorites`), each shown item's place in `value`, which keeps the file's order), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section. A customization's key (`appearance.tokens."<token>"`, `appearance.overrides.<theme>.tokens."<token>"`, `appearance.overrides.<theme>.palettes.<palette>."<token>"`) is a client setting too, checked against the token catalog (the token exists, fits there: colors only in a palette, and the value parses for its type) |
@@ -1838,8 +1841,8 @@ arrive out of request order.
 | `files.list {session}`, `{chat}`, or `{target}` | `{kind: "files", root, files, truncated}`: the files of the checkout the session has or will have, from its top folder `root`: tracked and untracked, never ignored, at most 50,000; for a worker not made yet, those of the branch it starts from. `{kind: "no_checkout"}` outside Git. What the explorer shows, and the prompt box offers after an `@`. See "Files and sessions in the prompt" |
 | `agents.list {session}`, `{chat}`, or `{target}` | `{agents: [{address, kind, name, item?, worker?, state}]}`: the project's agents a message in that prompt box can reference, its own left out. See "Listing agents" |
 | `agent.find {agent}` | `{found}`: `{session, place, title?, project?}`, where a referenced agent is found, as a search result says it (`place`: `session`, `chat`, or `archived`); null once it was deleted |
-| `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
-| `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
+| `session.choose {session, model?, thinking?, reviewers, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewers (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
+| `session.set_reviewers {session, reviewers}` | `{}`; change the live session’s reviewers for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.mcp_server {session, server, action}` | `{}` once pi took it; `action` is `reconnect`, `sign_in`, `turn_off`, or `turn_on` (for the session only). The `context` line says how it ended. Refused for a session that isn't live and a server it didn't report |
 | `session.project_app {session, name, action}` | `{}`; `action` is `open` (on the daemon's Mac, whichever device asks; refused while the run isn't ready), `reset` (replies as it begins; the `context` line says how it goes on), or `stop` (once nothing of it runs). See "Project apps" |
@@ -4271,7 +4274,9 @@ and each remote address keep their own: `queue.json` (versioned) and each waitin
 and images are written when they're made, before they're sent; text only while the link isn't connected, and when the
 app leaves the foreground (iOS, in a background task) or quits (the Mac app waits for the write). Writes happen off the
 main thread, and the newest always wins. Answered entries leave the file, and an empty queue removes the folder. A
-file that doesn't decode or has another version is moved aside with its images, and the app starts with none. There's
+file that doesn't decode or has another version is moved aside with its images, and the app starts with none. Before
+that, one from before reviewers were a list is converted as it's read, so no unsent text is lost; that goes once the user
+keeps the Piton with the new database (#1191). There's
 no host check: session keys are never reused, so a kept message for a session the host doesn't have is refused and
 stays in its conversation, refused, for Retry or Delete.
 
@@ -4904,7 +4909,7 @@ launch and kept on the session's handle:
   (#340).
 - `owner`: whose session it is, `{"kind": "standalone"}` or a chat's `{"kind": "chat", "chat", "scope"}` ("Chats").
 - `gates`: which workflow gates wait for the user, `{plan, submit, ship}` ("Gates"): the session's, or its chat's. Unlike
-  the rest, read live from the record (as `reviewer` is), so the user's change applies to the agent's next gate
+  the rest, read live from the record (as `reviewers` is), so the user's change applies to the agent's next gate
   decision. The channel has no request that changes them.
 
 Every `piton` command that reads configuration asks for it when it runs in a session (`PITON_AGENT_SOCKET` and

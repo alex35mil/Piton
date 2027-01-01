@@ -138,7 +138,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, stage, draft, choice, reviewer, gates,
+        case key, kind, project, checkout, workspace, runtime, title, item, stage, draft, choice, reviewers, gates,
             unread,
             flag,
             previews
@@ -151,7 +151,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         var launch = try c.decodeIfPresent(ModelChoice.self, forKey: .choice) ?? .defaults
-        launch.reviewer = try c.decode(Reviewer.self, forKey: .reviewer)
+        launch.reviewer = try c.decode(Reviewers.self, forKey: .reviewers).one
         choice = launch
         key = try c.decode(SessionKey.self, forKey: .key)
         kind = try c.decode(SessionKind.self, forKey: .kind)

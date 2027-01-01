@@ -14,8 +14,8 @@ private let profilesList = """
       ],
       "default":{"model":{"provider":"p","id":"a"},"thinking":"high"},
       "profiles":{
-        "work":{"model":{"provider":"p","id":"a"},"thinking":"off","reviewer":{"kind":"follow","thinking":"high"},"titles":"p/title"},
-        "mixed":{"model":"p/a","thinking":"high","reviewer":{"kind":"fixed","model":"p/b","thinking":"xhigh"},"titles":"p/b"}
+        "work":{"model":{"provider":"p","id":"a"},"thinking":"off","reviewers":[{"kind":"follow","thinking":"high"}],"titles":"p/title"},
+        "mixed":{"model":"p/a","thinking":"high","reviewers":[{"kind":"fixed","model":"p/b","thinking":"xhigh"}],"titles":"p/b"}
       }
     }
     """
@@ -123,7 +123,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     let long = ModelOption(provider: "p/team", id: "a", name: "Long", thinking: [.off, .high])
     let list = ModelList(
         providers: ["p", "p/team"], models: [short, long], defaults: .init(model: nil, thinking: .off))
-    let input = #"{"model":"p/team/a","reviewer":{"kind":"fixed","model":"P/team/a","thinking":"high"}}"#
+    let input = #"{"model":"p/team/a","reviewers":[{"kind":"fixed","model":"P/team/a","thinking":"high"}]}"#
     let choice = try JSONDecoder().decode(ModelChoice.self, from: Data(input.utf8))
     #expect(list.effective(choice).model == long)
     let signedOut = ModelList(providers: ["p", "p/team"], models: [short], defaults: list.defaults)

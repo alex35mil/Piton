@@ -139,7 +139,8 @@ export interface Gates {
 export const DEFAULT_GATES: Gates = { plan: false, submit: true, ship: true }
 
 export interface Facts {
-    reviewer: Reviewer
+    /** The reviewers a review uses, in order: one so far (`pi::models::Reviewers` in the CLI, which refuses another length). */
+    reviewers: [Reviewer]
     /** The session's gates (its chat's, for a chat's session), read live: the user may change them at any time. */
     gates: Gates
     runtime: SessionRuntime
@@ -214,8 +215,8 @@ export function facts(session: SessionChannel, signal?: AbortSignal): Promise<Fa
 
 let cached: Promise<Facts> | undefined
 
-/** Launch facts only. Read facts() directly for the editable reviewer and gates. */
-export function sessionFacts(session: SessionChannel): Promise<Omit<Facts, "reviewer" | "gates">> {
+/** Launch facts only. Read facts() directly for the editable reviewers and gates. */
+export function sessionFacts(session: SessionChannel): Promise<Omit<Facts, "reviewers" | "gates">> {
     cached ??= facts(session).catch((error: unknown) => {
         cached = undefined
         throw error

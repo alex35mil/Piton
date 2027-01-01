@@ -14,7 +14,9 @@ private func opened(_ path: String, firstOpen: Bool = false) throws -> ProjectOp
             "workflows": .string("ready"), "tracker": .string("available"), "first_open": .bool(firstOpen),
             "defaults": .object([
                 "checkout": .object(["kind": .string("source")]), "runtime": .string("host"),
-                "choice": .object(["reviewer": .object(["kind": .string("follow"), "thinking": .string("high")])]),
+                "choice": .object([
+                    "reviewers": .array([.object(["kind": .string("follow"), "thinking": .string("high")])])
+                ]),
                 "gates": .object(["plan": .bool(true), "submit": .bool(false), "ship": .bool(true)]),
             ]),
         ]),

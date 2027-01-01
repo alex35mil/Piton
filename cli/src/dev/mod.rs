@@ -324,7 +324,7 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                     owner: Owner::Standalone,
                     project: source.clone(),
                     runtime: session.runtime,
-                    reviewer: Default::default(),
+                    reviewers: Default::default(),
                     gates: Default::default(),
                     started_by: StartedBy::User,
                     title: Some(title),

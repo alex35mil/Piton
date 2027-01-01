@@ -350,11 +350,20 @@ const tests = {
         assert.equal(facts.owner.source, realpathSync(ctx.ws));
         assert.equal(typeof facts.owner.chat, "number");
         assert.deepEqual(await agentRequest(childRelay, token, { type: "facts" }), facts);
-        assert.deepEqual(facts.reviewer, { kind: "follow" });
-        const reviewer = { kind: "fixed", model: { provider: "faux", id: "faux-2" }, thinking: "low" };
-        await c.req("session.set_reviewer", { session: key, reviewer });
-        assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewer, reviewer);
-        assert.deepEqual((await c.req("sessions.list")).sessions.find(s => s.key === key).reviewer, reviewer);
+        assert.deepEqual(facts.reviewers, [{ kind: "follow" }]);
+        const reviewers = [{ kind: "fixed", model: { provider: "faux", id: "faux-2" }, thinking: "low" }];
+        await c.req("session.set_reviewers", { session: key, reviewers });
+        assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewers, reviewers);
+        assert.deepEqual((await c.req("sessions.list")).sessions.find(s => s.key === key).reviewers, reviewers);
+        // More than a review runs, or none: refused with the reason, and the session keeps its own.
+        for (const [list, why] of [[[...reviewers, { kind: "follow" }], /this lists 2: name only one/], [[], /names no reviewer/]]) {
+            await assert.rejects(c.req("session.set_reviewers", { session: key, reviewers: list }), why);
+            await assert.rejects(c.req("session.choose", { session: key, reviewers: list }), why);
+            const target = { ...newSession(ctx.ws), choice: { reviewers: list } };
+            await assert.rejects(c.req("session.create", { draft: "several", expected: target }), why);
+            await assert.rejects(c.req("session.create", { target, text: "hi" }), why);
+        }
+        assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewers, reviewers);
         // Gates: the project's defaults at creation, changed by the user only, read live by the agent.
         assert.deepEqual(facts.gates, { plan: false, submit: true, ship: true });
         const gates = { plan: true, submit: false, ship: false };
@@ -901,7 +910,7 @@ const tests = {
         mkdirSync(join(ctx.ws, ".piton"));
         writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults]\ncheckout="source"\nruntime="host"\nmodels="team"\n[models.profiles.team]\nmain="faux/faux-2:low"\nreviewer="@main:high"\n');
         const configured = (await c.req("project.open", { project: ctx.ws })).project.defaults;
-        assert.deepEqual([configured.checkout.kind, configured.runtime, configured.choice.model, configured.choice.reviewer.thinking],
+        assert.deepEqual([configured.checkout.kind, configured.runtime, configured.choice.model, configured.choice.reviewers[0].thinking],
             ["source", "host", "faux/faux-2", "high"]);
         c.close();
     },
@@ -1796,7 +1805,7 @@ const tests = {
                 '[sessions.defaults.models]\nmain="fixture/team/reason:low"\nreviewer="fixture/team/reason:high"\n');
             const { choice } = (await c.req("project.open", { project: ctx.ws })).project.defaults;
             assert.equal(choice.model, "fixture/team/reason");
-            assert.deepEqual(choice.reviewer, { kind: "fixed", model: choice.model, thinking: "high" });
+            assert.deepEqual(choice.reviewers, [{ kind: "fixed", model: choice.model, thinking: "high" }]);
             const picked = { provider: "fixture", id: "team/reason" };
             for (const [model, expected] of [[choice.model, { provider: "fixture/team", id: "reason" }], [picked, picked]]) {
                 const target = { ...newSession(ctx.ws), choice: { ...choice, model } };
@@ -1811,7 +1820,7 @@ const tests = {
                 const tool = view().items.find(i => i.type === "tool");
                 const output = await c.req("session.tool_output", { session: session.key, call_id: tool.call_id });
                 const { token, relay } = JSON.parse(output.content[0].text);
-                assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewer, choice.reviewer);
+                assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewers, choice.reviewers);
             }
 
             // A refused prompt leaves pi alive: a retry sets its model by RPC, not launch arguments.
@@ -1848,7 +1857,7 @@ const tests = {
         assert.deepEqual(listed.models.find((m) => m.id === "faux-1").thinking, ["off"]);
         assert.ok(listed.models.find((m) => m.id === "faux-2").thinking.includes("high"), "faux-2 reasons");
         // A draft's choice launches its session with it.
-        const target = { ...newSession(ctx.ws), choice: { model: { provider: "faux", id: "faux-2" }, thinking: "low", reviewer: { kind: "follow" }, titles: "faux/faux-1" } };
+        const target = { ...newSession(ctx.ws), choice: { model: { provider: "faux", id: "faux-2" }, thinking: "low", reviewers: [{ kind: "follow" }], titles: "faux/faux-1" } };
         await c.req("draft.save", { draft: "models-e2e", target, text: "hi", at: 1 });
         assert.deepEqual((await c.req("sessions.list")).drafts[0].target.choice, target.choice);
         await writeTitleModel(ctx);
@@ -1882,26 +1891,26 @@ const tests = {
         assert.match(unknown.error, /not found/i);
         // A complete choice (a profile) applies to a live session in one request: Main's model, then its level (high is
         // kept, not clamped to faux-1's), then the reviewer. Titles don't apply once it runs.
-        const reviewer = { kind: "fixed", model: "faux/faux-1" };
+        const reviewers = [{ kind: "fixed", model: "faux/faux-1" }];
         await c.req("session.choose", {
-            session: session.key, model: "faux/faux-2", thinking: "high", reviewer, titles: "faux/faux-1",
+            session: session.key, model: "faux/faux-2", thinking: "high", reviewers, titles: "faux/faux-1",
         });
         await until((s) => s.model?.id === "faux-2" && s.thinking_level === "high", "profile applied");
-        assert.deepEqual((await c.req("sessions.list")).sessions.find((s) => s.key === session.key).reviewer, reviewer);
+        assert.deepEqual((await c.req("sessions.list")).sessions.find((s) => s.key === session.key).reviewers, reviewers);
         // A model pi doesn't have stops the change before the level or the reviewer.
         const gone = await c.reqRaw("session.choose", {
-            session: session.key, model: { provider: "faux", id: "nope" }, thinking: "low", reviewer: { kind: "follow" },
+            session: session.key, model: { provider: "faux", id: "nope" }, thinking: "low", reviewers: [{ kind: "follow" }],
         });
         assert.equal(gone.ok, false);
         assert.match(gone.error, /not found/i);
         assert.equal(state().thinking_level, "high");
-        assert.deepEqual((await c.req("sessions.list")).sessions.find((s) => s.key === session.key).reviewer, reviewer);
+        assert.deepEqual((await c.req("sessions.list")).sessions.find((s) => s.key === session.key).reviewers, reviewers);
         // A live session's list carries the project's profiles too.
         const local = join(ctx.ws, ".piton/config.local.toml");
         const before = readFileSync(local, "utf8");
         writeFileSync(local, before + '[models.profiles.team]\nmain="faux/faux-2:low"\n');
         const withProfiles = await c.req("models.list", { session: session.key });
-        assert.deepEqual(withProfiles.profiles.team, { model: "faux/faux-2", thinking: "low", reviewer: { kind: "follow" } });
+        assert.deepEqual(withProfiles.profiles.team, { model: "faux/faux-2", thinking: "low", reviewers: [{ kind: "follow" }] });
         assert.deepEqual(withProfiles.default, { model: { provider: "faux", id: "faux-2" }, thinking: "high" });
         writeFileSync(local, before);
         assert.equal(readFileSync(settingsFile, "utf8"), settings, "pi's settings are never written");
@@ -1913,7 +1922,7 @@ const tests = {
         await writeTitleModel(ctx);
         // A provider pi doesn't have fails the launch. (An unknown id of a known provider doesn't: pi runs it as a custom
         // model id, and the provider refuses it at the first turn.)
-        const target = { ...newSession(ctx.ws), choice: { model: { provider: "gone", id: "model" }, reviewer: { kind: "follow" }, titles: "faux/faux-1" } };
+        const target = { ...newSession(ctx.ws), choice: { model: { provider: "gone", id: "model" }, reviewers: [{ kind: "follow" }], titles: "faux/faux-1" } };
         await c.req("draft.save", { draft: "models-retry", target, text: "hi", at: 1 });
         const { session } = await c.req("session.create", { draft: "models-retry", expected:target });
         const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === session.key);
@@ -1928,7 +1937,7 @@ const tests = {
         const listed = await c.req("models.list", { session: session.key });
         assert.ok(listed.models.some((m) => m.id === "faux-2"));
         await c.req("session.choose", { session: session.key, model: { provider: "faux", id: "faux-2" } });
-        assert.deepEqual((await entry()).choice, { model: { provider: "faux", id: "faux-2" }, reviewer: { kind: "follow" } });
+        assert.deepEqual((await entry()).choice, { model: { provider: "faux", id: "faux-2" }, reviewers: [{ kind: "follow" }] });
         await c.req("session.retry", { session: session.key });
         await waitLive(c, session.key);
         await c.req("session.watch", { session: session.key });
@@ -3103,7 +3112,7 @@ const tests = {
         }
         assert.equal(cli.state, "live");
         const saved = (await c.req("sessions.list")).drafts[0].target;
-        assert.deepEqual([saved.checkout.kind, saved.runtime, saved.choice.model, saved.choice.reviewer.thinking],
+        assert.deepEqual([saved.checkout.kind, saved.runtime, saved.choice.model, saved.choice.reviewers[0].thinking],
             ["source", "host", "faux/faux-2", "high"]);
         const opposite = await start([ctx.ws, "--new-worker", "--sandbox", "--prompt", "override", "--draft"]);
         assert.equal(opposite.code, 0, opposite.err);

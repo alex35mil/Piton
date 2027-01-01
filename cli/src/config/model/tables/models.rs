@@ -9,7 +9,7 @@ use crate::{
         GrantEntry, GrantFilter, Grants,
         model::key::{Issue, Key},
     },
-    pi::models::{ModelChoice, ModelPattern, ModelSelection, Reviewer, ThinkingLevel},
+    pi::models::{ModelChoice, ModelPattern, ModelSelection, Reviewer, Reviewers, ThinkingLevel},
 };
 
 /// Named model selections, for `sessions.defaults.models` and the apps' model dropdown.
@@ -29,12 +29,49 @@ pub struct Profile {
     #[serde(skip_serializing_if = "Option::is_none")]
     main: Option<String>,
     /// The model reviews run with: `provider/id[:thinking]`, or `@main` (the session's current model, the default) with
-    /// an optional level (`@main:xhigh`).
+    /// an optional level (`@main:xhigh`). A list may name it too, but only one: reviews run one reviewer for now.
     #[serde(skip_serializing_if = "Option::is_none")]
-    reviewer: Option<String>,
+    reviewer: Option<ReviewerNames>,
     /// The model that titles sessions: `provider/id[:thinking]` or a bare pi model pattern. Unset: pi's own selection.
     #[serde(skip_serializing_if = "Option::is_none")]
     titles: Option<String>,
+}
+
+/// A profile's reviewers as the files name them: one name, or a list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged, expecting = "expected a reviewer's name, or a list of names")]
+enum ReviewerNames {
+    One(String),
+    List(Vec<String>),
+}
+
+impl ReviewerNames {
+    fn names(&self) -> &[String] {
+        match self {
+            Self::One(name) => std::slice::from_ref(name),
+            Self::List(names) => names,
+        }
+    }
+
+    fn reviewers(&self) -> Result<Reviewers, String> {
+        let reviewers = self
+            .names()
+            .iter()
+            .map(|name| reviewer(name))
+            .collect::<Result<Vec<_>, _>>()?;
+        Reviewers::try_from(reviewers).map_err(|e| e.to_string())
+    }
+}
+
+fn reviewer(value: &str) -> Result<Reviewer, &'static str> {
+    let (name, thinking) = selection(value)?;
+    Ok(match name {
+        "@main" => Reviewer::Follow { thinking },
+        _ => Reviewer::Fixed {
+            model: fixed(name)?,
+            thinking,
+        },
+    })
 }
 
 fn pattern(value: &str) -> Result<(), &'static str> {
@@ -98,14 +135,14 @@ impl Profile {
             (None, None) => None,
             (None, Some(_)) => return Err(UnwritableChoice::LevelWithoutModel),
         };
-        let reviewer = match &choice.reviewer {
+        let reviewer = match choice.reviewers.one() {
             Reviewer::Follow { thinking: None } => None,
             Reviewer::Follow { thinking } => Some(written("@main".into(), *thinking)?),
             Reviewer::Fixed { model, thinking } => Some(written(model.name(), *thinking)?),
         };
         let profile = Self {
             main,
-            reviewer,
+            reviewer: reviewer.map(ReviewerNames::One),
             titles: choice.titles.as_deref().map(str::to_string),
         };
         // The file's own check of each name, so a refusal names the choice, not a file.
@@ -117,7 +154,7 @@ impl Profile {
     }
 
     pub fn choice(&self, path: &[&str]) -> Result<ModelChoice, Issue> {
-        let error = |role, reason| {
+        let error = |role, reason: &str| {
             let mut keys = path.to_vec();
             keys.push(role);
             Issue::new(Key::of(&keys), reason)
@@ -129,14 +166,7 @@ impl Profile {
             choice.thinking = level;
         }
         if let Some(value) = &self.reviewer {
-            let (name, thinking) = selection(value).map_err(|e| error("reviewer", e))?;
-            choice.reviewer = match name {
-                "@main" => Reviewer::Follow { thinking },
-                _ => Reviewer::Fixed {
-                    model: fixed(name).map_err(|e| error("reviewer", e))?,
-                    thinking,
-                },
-            };
+            choice.reviewers = value.reviewers().map_err(|e| error("reviewer", &e))?;
         }
         if let Some(value) = &self.titles {
             pattern(value).map_err(|e| error("titles", e))?;
@@ -213,6 +243,66 @@ mod tests {
         assert_eq!(Profile::of(&follows.choice(&[]).unwrap()), Ok(Profile::default()));
     }
 
+    /// The text a trusted repository's profile was approved with: another one would ask the user again.
+    #[test]
+    fn a_profile_s_grant_keeps_its_text() {
+        let table: ModelsTable =
+            toml::from_str("[profiles.work]\nmain = 'p/a:high'\nreviewer = '@main:low'\ntitles = 'haiku'").unwrap();
+        let grants: Vec<String> = table.grants().iter().map(ToString::to_string).collect();
+        assert_eq!(
+            grants,
+            [r#"models.profiles.work = { main = "p/a:high", reviewer = "@main:low", titles = "haiku" }"#]
+        );
+    }
+
+    /// A list means what its one name does. Another length is refused at its key, and a wrong type says what's expected.
+    #[test]
+    fn a_list_names_one_reviewer() {
+        let read = |text: &str| {
+            toml::from_str::<Profile>(text)
+                .unwrap()
+                .choice(&["models", "profiles", "work"])
+        };
+        for name in ["@main", "@main:low", "q/b", "q/b:max"] {
+            assert_eq!(
+                read(&format!("reviewer = ['{name}']")),
+                read(&format!("reviewer = '{name}'")),
+                "{name}"
+            );
+        }
+        let refused = |text: &str| {
+            let issue = read(text).unwrap_err();
+            assert_eq!(issue.key.to_string(), "models.profiles.work.reviewer");
+            issue.reason
+        };
+        assert_eq!(
+            refused("reviewer = ['@main', 'q/b']"),
+            "reviews run one reviewer for now, and this lists 2: name only one"
+        );
+        assert_eq!(refused("reviewer = []"), "an empty list names no reviewer: name one");
+        assert_eq!(refused("reviewer = ['b']"), "expected provider/id");
+        let wrong = toml::from_str::<Profile>("reviewer = 5").unwrap_err().to_string();
+        assert!(
+            wrong.contains("expected a reviewer's name, or a list of names"),
+            "{wrong}"
+        );
+    }
+
+    /// The schema `piton mcp` serves takes both forms.
+    #[test]
+    fn the_schema_takes_a_name_or_a_list() {
+        let schema = crate::config::model::schema::family(crate::config::model::schema::Family::Project);
+        let key = crate::config::KeyPath::parse("models.profiles.work.reviewer").unwrap();
+        let node = crate::config::model::schema::at(&schema, &key).unwrap();
+        let types: Vec<_> = node["anyOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|form| &form["type"])
+            .collect();
+        assert_eq!(types, ["string", "array"], "{node}");
+    }
+
     /// A model picked from a list is an exact reference, written by its name.
     #[test]
     fn picked_models_are_written_by_name() {
@@ -220,7 +310,7 @@ mod tests {
         let choice = |model, thinking, reviewer| ModelChoice {
             model,
             thinking,
-            reviewer,
+            reviewers: Reviewers::from(reviewer),
             titles: None,
         };
         let fixed = |id: &str, thinking| Reviewer::Fixed {

@@ -304,7 +304,7 @@ CREATE TABLE sessions (
     started_by_session INTEGER,
     model TEXT,                                              -- JSON `pi::models::SessionModel`, as its pi last reported it; NULL until it did
     gates TEXT NOT NULL,                                     -- JSON `session::gates::Gates`
-    reviewer TEXT NOT NULL,                                  -- JSON `pi::models::Reviewer`
+    reviewers TEXT NOT NULL,                                 -- the reviewers its reviews use, in order: JSON `pi::models::Reviewers`
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     message_at INTEGER,                                      -- its newest message's time, as its pi reported it

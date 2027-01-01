@@ -818,9 +818,10 @@ mod tests {
         };
         let defaults = super::super::SessionDefaults {
             choice: ModelChoice {
-                reviewer: Reviewer::Follow {
+                reviewers: Reviewer::Follow {
                     thinking: Some(ThinkingLevel::Xhigh),
-                },
+                }
+                .into(),
                 ..ModelChoice::default()
             },
             profiles: [("deep".to_string(), deep.clone())].into(),
@@ -845,7 +846,7 @@ mod tests {
         .unwrap();
         assert_eq!(choice.thinking, Some(ThinkingLevel::Low));
         assert_eq!(
-            choice.reviewer, defaults.choice.reviewer,
+            choice.reviewers, defaults.choice.reviewers,
             "the rest stays the project's"
         );
         assert!(matches!(choice.model.as_deref(), Some(ModelSelection::Pattern(_))));
@@ -936,7 +937,7 @@ mod tests {
             owner: Default::default(),
             project: project.into(),
             runtime: crate::launch::SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: Default::default(),
             title: Some(format!("s{key}")),

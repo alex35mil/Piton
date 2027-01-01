@@ -817,8 +817,8 @@ impl Daemon {
     /// file, and records why the new link started. A chat that follows the configured default takes it here, as it is
     /// now; one with its own choice stays on its session's model.
     async fn rotate(&self, chat: &Chat, handle: &session::SessionHandle, reason: Rotation) -> Result<()> {
-        let (main, reviewer) = match self.next_models(chat) {
-            NextModels::Default(default) => (self.default_main(handle.key, &default).await, Some(default.reviewer)),
+        let (main, reviewers) = match self.next_models(chat) {
+            NextModels::Default(default) => (self.default_main(handle.key, &default).await, Some(default.reviewers)),
             NextModels::Own(_) | NextModels::Kept => (MainModel::default(), None),
         };
         // The new conversation's items take the next place's range, before pi switches and the view rebuilds.
@@ -838,8 +838,8 @@ impl Daemon {
                 session::BUSY => ChatError::Busy,
                 _ => ChatError::Failed { message },
             })?;
-        if let Some(reviewer) = reviewer {
-            self.keep_reviewer(handle.key, reviewer)?;
+        if let Some(reviewers) = reviewers {
+            self.keep_reviewers(handle.key, reviewers)?;
         }
         let before = chat.current().map(|link| link.file.clone());
         let mut changed = self.list_changed.subscribe();

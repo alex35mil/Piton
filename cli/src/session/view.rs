@@ -4162,7 +4162,7 @@ mod tests {
             };
             let file = || std::path::PathBuf::from("/s.jsonl");
             let record = |key, placement| Record {
-                reviewer: Default::default(),
+                reviewers: Default::default(),
                 gates: Default::default(),
                 started_by: Default::default(),
                 key,
@@ -5247,7 +5247,7 @@ mod tests {
                                 ..setting(
                                     Scope::Project,
                                     "sessions.defaults.models",
-                                    json!({ "kind": "profile", "name": "work", "choice": { "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } } }),
+                                    json!({ "kind": "profile", "name": "work", "choice": { "model": "p/a", "thinking": "high", "reviewers": [{ "kind": "follow" }] } }),
                                     Some(Sharing::Shared),
                                     ValueType::Models,
                                     AppliesInfo::Live,
@@ -5257,7 +5257,7 @@ mod tests {
                                 location: SettingLocation::Entries {
                                     entries: vec![SettingEntryInfo {
                                         entry: "work".into(),
-                                        value: json!({ "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } }),
+                                        value: json!({ "model": "p/a", "thinking": "high", "reviewers": [{ "kind": "follow" }] }),
                                         placement: Sharing::Shared,
                                         overridden: SettingOverridden::No,
                                         options: Vec::new(),
@@ -5268,7 +5268,7 @@ mod tests {
                                 ..setting(
                                     Scope::Project,
                                     "models.profiles",
-                                    json!({ "work": { "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } } }),
+                                    json!({ "work": { "model": "p/a", "thinking": "high", "reviewers": [{ "kind": "follow" }] } }),
                                     None,
                                     ValueType::ModelProfiles,
                                     AppliesInfo::Live,

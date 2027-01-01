@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::pi::models::{ModelChoice, ModelSelection, Reviewer, SessionModel};
+use crate::pi::models::{ModelChoice, ModelSelection, Reviewers, SessionModel};
 
 /// What the user chose for a chat's models. The whole choice follows the default, or none of it does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,14 +25,14 @@ impl ChatModels {
         }
     }
 
-    /// What a session runs with (its pi's model and level, its reviewer) as a chat's own: a session that becomes a
+    /// What a session runs with (its pi's model and level, its reviewers) as a chat's own: a session that becomes a
     /// chat's keeps its models.
-    pub fn of_session(main: Option<&SessionModel>, reviewer: &Reviewer) -> Self {
+    pub fn of_session(main: Option<&SessionModel>, reviewers: &Reviewers) -> Self {
         ChatModels::Own {
             choice: ModelChoice {
                 model: main.map(|main| Box::new(ModelSelection::Exact(main.model.clone()))),
                 thinking: main.map(|main| main.thinking),
-                reviewer: reviewer.clone(),
+                reviewers: reviewers.clone(),
                 titles: None,
             },
         }
@@ -51,7 +51,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::pi::models::{ModelRef, ThinkingLevel};
+    use crate::pi::models::{ModelRef, Reviewer, ThinkingLevel};
 
     #[test]
     fn the_default_is_followed_and_an_own_choice_isn_t_touched_by_it() {
@@ -69,13 +69,12 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&view).unwrap(),
-            json!({"chosen": {"kind": "default"}, "default": {"thinking": "low", "reviewer": {"kind": "follow"}}})
+            json!({"chosen": {"kind": "default"}, "default": {"thinking": "low", "reviewers": [{"kind": "follow"}]}})
         );
         let own = ChatModels::Own {
             choice: ModelChoice::new(Some(ModelRef::new("p", "a")), None),
         };
-        let wire =
-            json!({"kind": "own", "choice": {"model": {"provider": "p", "id": "a"}, "reviewer": {"kind": "follow"}}});
+        let wire = json!({"kind": "own", "choice": {"model": {"provider": "p", "id": "a"}, "reviewers": [{"kind": "follow"}]}});
         assert_eq!(serde_json::to_value(&own).unwrap(), wire);
         assert_eq!(serde_json::from_value::<ChatModels>(wire).unwrap(), own);
     }
@@ -87,14 +86,14 @@ mod tests {
             model: ModelRef::new("p", "mine"),
             thinking: ThinkingLevel::High,
         };
-        let reviewer = Reviewer::Follow {
+        let reviewers = Reviewers::from(Reviewer::Follow {
             thinking: Some(ThinkingLevel::Xhigh),
-        };
+        });
         assert_eq!(
-            ChatModels::of_session(Some(&main), &reviewer),
+            ChatModels::of_session(Some(&main), &reviewers),
             ChatModels::Own {
                 choice: ModelChoice {
-                    reviewer,
+                    reviewers,
                     ..ModelChoice::new(Some(main.model.clone()), Some(ThinkingLevel::High))
                 }
             }

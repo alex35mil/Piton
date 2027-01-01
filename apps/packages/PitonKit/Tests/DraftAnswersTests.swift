@@ -86,7 +86,7 @@ private func ok(_ data: Fields) -> FakeTransport.Answer { .ok(data.json) }
 
 private func list(_ title: String, _ draft: Fields?, drafts: [Fields], revision: Int64) -> Fields {
     var session: [String: Fields] = [
-        "key": 1, "kind": "session", "project": project, "runtime": "sandbox", "reviewer": ["kind": "follow"],
+        "key": 1, "kind": "session", "project": project, "runtime": "sandbox", "reviewers": [["kind": "follow"]],
         "gates": Fields(Gates.defaults.json), "created_at": 1, "updated_at": 1, "title": .string(title),
         "checkout": ["kind": "worker", "name": "w"], "state": "live", "status": "idle", "active_at": 0, "clients": 0,
     ]

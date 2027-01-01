@@ -51,9 +51,10 @@ pub(super) fn written(value: &Value) -> Result<Value, SetError> {
     match DefaultModels::deserialize(value) {
         Ok(DefaultModels::Profile { name, .. }) => Ok(json!(name)),
         Ok(DefaultModels::Own { choice }) => Ok(file_value(&Profile::of(&choice)?)),
-        Err(_) => Err(SetError::WrongType {
+        Err(e) => Err(SetError::WrongModels {
             key: MODELS.into(),
             expected: "a profile's name or a model choice",
+            reason: e.to_string(),
         }),
     }
 }
@@ -66,9 +67,10 @@ pub(super) fn shown_profile(value: &Value) -> Option<Value> {
 
 /// The apps' profile in the file's form.
 pub(super) fn written_profile(value: &Value) -> Result<Value, SetError> {
-    let choice = ModelChoice::deserialize(value).map_err(|_| SetError::WrongType {
+    let choice = ModelChoice::deserialize(value).map_err(|e| SetError::WrongModels {
         key: PROFILES.into(),
         expected: "a model choice",
+        reason: e.to_string(),
     })?;
     Ok(file_value(&Profile::of(&choice)?))
 }

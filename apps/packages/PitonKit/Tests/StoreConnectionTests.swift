@@ -18,7 +18,7 @@ private func liveSessions(_ keys: Int64...) -> JSON {
             keys.map { key in
                 .object([
                     "key": .integer(key), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
-                    "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
+                    "runtime": .string("sandbox"), "reviewers": .array([.object(["kind": .string("follow")])]),
                     "gates": Gates.defaults.json, "created_at": .integer(key), "updated_at": .integer(key),
                     "checkout": .object(["kind": .string("worker"), "name": .string("w\(key)")]),
                     "state": .string("live"), "status": .string("idle"), "active_at": .integer(0),

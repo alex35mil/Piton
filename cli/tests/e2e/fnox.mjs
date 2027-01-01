@@ -804,7 +804,7 @@ const lists = {
         await touch();
         await comes("faux/faux-1");
         const over = shown().models.default;
-        assert.equal(over.reviewer.thinking, "high");
+        assert.equal(over.reviewers[0].thinking, "high");
         settings("config.local.toml", '[sessions.defaults.models]\nmain = "faux/faux-1"\n');
         // The user changes the level; the reviewer comes along from the list that's behind.
         const pick = (from) => ({ chat, models: { kind: "own", choice: { ...from, thinking: "low" } }, over: from });
@@ -812,10 +812,10 @@ const lists = {
         assert.match(stale.error, /the models changed since they were shown/);
         const scope = { kind: "project", project: shown().scope.project.id };
         assert.deepEqual((await c.req("chat.open", { scope })).models.chosen, { kind: "default" });
-        await c.wait(() => shown().models.default.reviewer.thinking === undefined);
+        await c.wait(() => shown().models.default.reviewers[0].thinking === undefined);
         const chosen = await c.req("chat.choose", pick(shown().models.default));
         assert.equal(chosen.models.chosen.choice.thinking, "low");
-        assert.equal(chosen.models.chosen.choice.reviewer.thinking, undefined);
+        assert.equal(chosen.models.chosen.choice.reviewers[0].thinking, undefined);
         // Another device still shows the default this one's choice replaced.
         assert.ok(!(await c.reqRaw("chat.choose", pick(over))).ok);
         assert.ok(!(await c.reqRaw("chat.choose", pick(chosen.models.default))).ok, "the chat follows none now");
