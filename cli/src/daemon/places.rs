@@ -251,14 +251,36 @@ impl Daemon {
         self.source_of(&record.project, self.record_project(record)?)
     }
 
-    /// Where a project app a killed daemon left ran, followed as [`Daemon::record_place`] is.
-    pub(super) fn left_run_place(&self, source: &Path, checkout: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
+    /// Where a project app a killed daemon left ran, followed as [`Daemon::record_place`] is. Only the very `folder` it
+    /// ran in: its `stop` is that one's. Moved, a source was recognized on the way, and a clone Piton made is compared.
+    pub(super) fn left_run_place(
+        &self,
+        folder: FolderId,
+        source: &Path,
+        checkout: &Path,
+    ) -> Result<CheckoutPlace, PlaceRefusal> {
         let kept = crate::session::checkout_of(source, checkout);
-        self.followed(source, None, checkout, |source| match &kept {
+        let place = self.followed(source, None, checkout, |source| match &kept {
             Some(CheckoutOf::Source) => CheckoutPlace::kept_source(source),
             Some(CheckoutOf::Worker { name }) => CheckoutPlace::kept_worker(source, name),
             None => kept_checkout(source, checkout),
-        })
+        })?;
+        let replaced = || PlaceRefusal::Replaced {
+            path: place.checkout().into(),
+        };
+        if place.checkout() != checkout {
+            let made = lock(&self.state).made_repository(folder);
+            return match made.map_err(|e| unreadable(checkout, &e))? {
+                Some(made) if made != place.repository().id() => Err(replaced()),
+                Some(_) | None => Ok(place),
+            };
+        }
+        let found = self.project_of(&place)?;
+        let there = lock(&self.state).checkout_folder(&place, found);
+        match there.map_err(|e| unreadable(checkout, &e))? == folder {
+            true => Ok(place),
+            false => Err(replaced()),
+        }
     }
 
     /// The place `find` gives in the kept `source`, or, once that was moved, in its new one: only the very folder that

@@ -85,7 +85,7 @@ pub use self::{
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
     places::deleted_workers_source,
-    project_apps::{Asks, ProjectAppAction, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
+    project_apps::{AlwaysOffer, Asks, ProjectAppAction, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
@@ -1706,9 +1706,13 @@ impl Daemon {
         }
         let row = self.answered_row(&decided)?;
         let inputs = decided.inputs;
-        let state =
-            crate::trust::record(&lock(&self.state), &inputs, row, decision, shown).map_err(TrustError::Decide)?;
-        self.tokens.forget();
+        let state = crate::trust::record(&lock(&self.state), &inputs, row, decision, shown);
+        match &state {
+            Err(crate::trust::DecideError::Changed { .. }) => {}
+            // This error can come after the answer was saved.
+            Ok(_) | Err(crate::trust::DecideError::State(_)) => self.trust_answered(row, Some(decision)),
+        }
+        let state = state.map_err(TrustError::Decide)?;
         let _ = self.list_changed.send(());
         self.status_of(crate::trust::Decided { inputs, state })
     }
@@ -1737,26 +1741,20 @@ impl Daemon {
         let decided = self.trust_decision(target)?;
         let row = self.answered_row(&decided)?;
         let source = &decided.inputs.source;
-        {
-            let state = lock(&self.state);
-            match row {
-                TrustRow::Folder(_) | TrustRow::Fnox(_) => {}
-                TrustRow::Source(_) => {
-                    if state.forget_project_app_host(source).map_err(failed)? {
-                        crate::log!(
-                            "project apps: {} is allowed nothing on the host any more",
-                            source.display()
-                        );
-                    }
-                }
-            }
-            if state.reset_trust(row).map_err(failed)? {
-                crate::log!("trust: {} reset", source.display());
-            }
+        let forgotten = lock(&self.state).reset_trust(row).map_err(failed)?;
+        if forgotten {
+            crate::log!("trust: {} reset", source.display());
         }
-        self.tokens.forget();
+        self.trust_answered(row, None);
         let _ = self.list_changed.send(());
         self.trust_status(target)
+    }
+
+    /// What goes with the earlier answer once `row` has another one, or none (no `decision`): apps that run on the host by
+    /// it, and the tokens read under it. Neither can fail and keep the other from happening.
+    fn trust_answered(&self, row: TrustRow, decision: Option<crate::state::Decision>) {
+        self.end_always_allowed(row, decision);
+        self.tokens.forget();
     }
 
     /// The live session that has `file` open, other than `except`.

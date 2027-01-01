@@ -10,6 +10,7 @@ use tokio::{
 };
 
 use super::{
+    Starts,
     logs::Logs,
     ready,
     state::{Event, State, Step},
@@ -54,6 +55,8 @@ pub struct Job {
     pub checkout: PathBuf,
     /// The checkout as it was found: every command of the run is for that one, however long after.
     pub basis: Arc<Basis>,
+    /// Asked right before each command but `stop`.
+    pub starts: Arc<Starts>,
     pub place: Place,
     /// `PITON_SEED`, `PITON_APP`, and the ports.
     pub variables: Env,
@@ -186,6 +189,7 @@ pub async fn drive(job: Job, mut asks: mpsc::UnboundedReceiver<Ask>, now: watch:
         job,
         now,
         app: App::Unseen,
+        left: Left::Nothing,
         held: Vec::new(),
     };
     let (step, reason) = match driver.live(&mut asks).await {
@@ -210,15 +214,24 @@ pub async fn stop_left(job: Job) {
         job,
         now: watch::Sender::new(Now::new(State::Stopping)),
         app: App::Unseen,
+        left: Left::ToStop,
         held: Vec::new(),
     };
     driver.clean().await;
+}
+
+/// What's there for the definition's `stop`.
+enum Left {
+    /// No command of the run began, or none since `stop` ran.
+    Nothing,
+    ToStop,
 }
 
 struct Driver {
     job: Job,
     now: watch::Sender<Now>,
     app: App,
+    left: Left,
     /// Every command started and what it left running: they end with the app, not with their command.
     held: Vec<Running>,
 }
@@ -484,7 +497,7 @@ impl Driver {
 
     /// Starts the reloader, and waits until it built and opened the app.
     async fn start_xcode(&mut self, app: XcodeApp, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<App, End> {
-        let mut app = App::Xcode(self.reloader(app).map_err(|reason| failed(Step::Start, reason))?);
+        let mut app = App::Xcode(self.reloader(app)?);
         let limit = self.job.definition.timeout.get();
         let holds = self.job.place.holds.clone();
         let too_long = holds.unheld_for(limit);
@@ -507,7 +520,12 @@ impl Driver {
         Err(end)
     }
 
-    fn reloader(&mut self, app: XcodeApp) -> Result<Reloader, String> {
+    fn reloader(&mut self, app: XcodeApp) -> Result<Reloader, End> {
+        let starts = self.job.starts.clone();
+        let Some(_allowed) = starts.allowed() else {
+            return Err(End::Stopped);
+        };
+        self.left = Left::ToStop;
         let command = format!("xcode: {app}");
         self.job.logs.note(&command);
         let spec = xcode_app::Spec {
@@ -515,14 +533,15 @@ impl Driver {
             app,
             environment: self.job.variables.clone().into_iter().collect(),
         };
-        let spec = serde_json::to_string(&spec).map_err(|e| e.to_string())?;
+        let wrong = |reason: String| failed(Step::Start, reason);
+        let spec = serde_json::to_string(&spec).map_err(|e| wrong(e.to_string()))?;
         let argv = vec![self.job.helper.to_string_lossy().into_owned(), "xcode-app".into()];
         let mut env = self.job.place.env.clone();
         env.insert(xcode_app::SPEC_ENV.into(), spec);
         let spawn = Spawn::Exec {
-            argv: argv.try_into().map_err(str::to_string)?,
+            argv: argv.try_into().map_err(|e: &str| wrong(e.to_string()))?,
         };
-        let started = start_with_input(&self.run_spec(&spawn, &env, &command))?;
+        let started = start_with_input(&self.run_spec(&spawn, &env, &command)).map_err(wrong)?;
         let (child, stdout) = self.hold_reloader(started);
         self.keep_processes();
         Ok(Reloader::new(child, stdout, self.job.logs.clone()))
@@ -570,6 +589,11 @@ impl Driver {
 
     /// Starts `command`, its output going to the logs. What it starts is held until the run ends.
     fn spawn(&mut self, step: Step, command: &str) -> Result<(Child, Output), End> {
+        let starts = self.job.starts.clone();
+        let Some(_allowed) = starts.allowed() else {
+            return Err(End::Stopped);
+        };
+        self.left = Left::ToStop;
         self.job.logs.note(&format!("{step}: {command}"));
         let started = self.start(command).map_err(|reason| failed(step, reason))?;
         let (child, output) = self.hold(started);
@@ -635,7 +659,7 @@ impl Driver {
         (self.job.keep)(&processes);
     }
 
-    /// Runs `stop`, then ends every process the run started.
+    /// Runs `stop` when there's something for it, then ends every process the run started.
     async fn clean(&mut self) {
         // Its end is wanted from here on. Kept until everything ended: dropping it kills the app, before `stop` had its turn.
         let app = std::mem::replace(&mut self.app, App::Unseen);
@@ -648,7 +672,11 @@ impl Driver {
             }
             app @ (App::Unseen | App::Kept(_)) => app,
         };
-        if let Some(stop) = self.job.definition.stop.clone() {
+        let stop = match std::mem::replace(&mut self.left, Left::Nothing) {
+            Left::Nothing => None,
+            Left::ToStop => self.job.definition.stop.clone(),
+        };
+        if let Some(stop) = stop {
             self.job.logs.note(&format!("stop: {stop}"));
             match self.start(&stop) {
                 Ok(started) => {
@@ -721,6 +749,7 @@ mod tests {
         asks: mpsc::UnboundedSender<Ask>,
         now: watch::Receiver<Now>,
         logs: Arc<Logs>,
+        starts: Arc<Starts>,
         kept: Kept,
     }
 
@@ -741,6 +770,7 @@ mod tests {
             definition,
             checkout: dir.to_path_buf(),
             basis: crate::launch::basis::tests::basis(&std::fs::canonicalize(dir).unwrap(), None),
+            starts: Arc::default(),
             place: Place {
                 runtime: Runtime::Host { by: Why::Approval },
                 shell: PiShell {
@@ -765,11 +795,17 @@ mod tests {
     }
 
     fn drive_job(job: Job, kept: Kept) -> Run {
-        let logs = job.logs.clone();
+        let (logs, starts) = (job.logs.clone(), job.starts.clone());
         let (asks, asked) = mpsc::unbounded_channel();
         let (sender, now) = watch::channel(Now::new(State::Preparing));
         tokio::spawn(drive(job, asked, sender));
-        Run { asks, now, logs, kept }
+        Run {
+            asks,
+            now,
+            logs,
+            starts,
+            kept,
+        }
     }
 
     impl Run {
@@ -881,6 +917,42 @@ mod tests {
             read(dir.path(), "order"),
             "prepare\nseed\nstart\nstop\nseed\nstart\nstop\n"
         );
+    }
+
+    /// Once a run may start nothing more, only its `stop` runs, wherever it was: before its first command, in one, or stopping
+    /// the app to start it over, when it hasn't heard yet that it ends.
+    #[tokio::test]
+    async fn a_run_that_may_start_nothing_more() {
+        let text = "[web]\nprepare = 'echo prepare >> order'\nseed = 'echo seed >> order'\nstart = 'echo start >> order'\n\
+                    stop = 'echo stop >> order; while [ -e held ]; do sleep 0.05; done'\n";
+        let over = |state: &State| state.phase() == Phase::Over;
+        let dir = tempfile::tempdir().unwrap();
+        let (first, kept) = job(text, dir.path(), &BTreeMap::new());
+        first.starts.end();
+        let mut run = drive_job(first, kept);
+        assert_eq!(run.until(over).await, State::Stopped);
+        assert_eq!(read(dir.path(), "order"), "", "there's nothing to stop");
+
+        let dir = tempfile::tempdir().unwrap();
+        let slow = text.replace("echo prepare >> order", "echo prepare >> order; sleep 0.5");
+        let mut preparing = self::run(&slow, dir.path(), &BTreeMap::new());
+        let start = preparing.logs.mark();
+        preparing.logs.until(start, "prepare").await;
+        preparing.starts.end();
+        assert_eq!(preparing.until(over).await, State::Stopped);
+        assert_eq!(read(dir.path(), "order"), "prepare\nstop\n");
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut resetting = self::run(text, dir.path(), &BTreeMap::new());
+        assert_eq!(resetting.settled().await, State::Ready);
+        std::fs::write(dir.path().join("held"), "").unwrap();
+        let mark = resetting.logs.mark();
+        resetting.reset().await.unwrap();
+        resetting.logs.until(mark, "stop").await;
+        resetting.starts.end();
+        std::fs::remove_file(dir.path().join("held")).unwrap();
+        assert_eq!(resetting.until(over).await, State::Stopped);
+        assert_eq!(read(dir.path(), "order"), "prepare\nseed\nstart\nstop\n");
     }
 
     /// A run can last for days: no step of it, its `stop` included, works in what has the checkout's place by then.
