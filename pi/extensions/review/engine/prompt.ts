@@ -19,7 +19,7 @@ export const REVIEW_CREDIBLE_CASE_INSTRUCTIONS = [
     "Edge cases, races, and failure modes: handling is justified only by a credible case. State it in one line: the real trigger in supported use, the harm, its likelihood, and why handling costs less than that harm. Base each part on the code path or documented behavior; async code is not proof of a race, and overlapping operations are not proof of harmful ordering.",
     "A finding that asks for new handling without that line is invalid: omit it, and let it not affect signoff.",
     "Handling in the change or plan that has no credible case, or costs more than the harm it prevents, is a blocking finding; its fix is removing the handling.",
-    "Security, data loss, and corrupted persisted data need only a reachable trigger; low likelihood does not dismiss them, including a case listed under ## Unhandled cases.",
+    "Security, data loss, and corrupted persisted data follow the same bar, likelihood included. A trigger is likely enough when ordinary use of a supported setup reaches it, or when a hostile repository, agent, or input can cause it there without the user's unusual help. It is not when it needs several unusual steps in a row, a coincidence within moments, or the user working against themselves: then it is at most a note, however severe, also when it can be reproduced. A case listed under ## Unhandled cases blocks only when it meets this bar.",
 ].join(" ")
 
 export async function readOptional(filePath: string): Promise<string> {
