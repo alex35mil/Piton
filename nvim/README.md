@@ -75,7 +75,8 @@ See "Attaching from pi.nvim" in [design](../docs/design.md) for the full contrac
   turn: discarding modified buffers, a parent's children's workers, and a dirty/unpushed checkout. Answering no to any
   keeps the agent. The source isn't changed: shipping updates it. The worker's
   sessions stop and move to the project's History in the apps. Its tab stays open until the deletion succeeds; then it
-  closes and the worker's buffers are removed.
+  closes and the worker's buffers are removed. A buffer you edited while the deletion ran is asked about first; on no, it stays
+  open, and so does the tab.
 
 ## Editor integration
 

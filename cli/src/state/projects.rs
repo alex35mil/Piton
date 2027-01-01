@@ -439,6 +439,16 @@ impl State {
         }
     }
 
+    /// Whether `folder` is still a checkout: not deleted, nor in deletion.
+    pub fn folder_present(&self, folder: FolderId) -> Result<bool, StateError> {
+        let present = self.conn().query_row(
+            "SELECT state = 'present' FROM project_folders WHERE id = ?1",
+            [folder.0 as i64],
+            |row| row.get(0),
+        );
+        Ok(self.sql(present.optional())?.unwrap_or(false))
+    }
+
     /// Where `folder` is, or was before it was deleted.
     pub fn folder_checkout(&self, folder: FolderId) -> Result<FolderCheckout, StateError> {
         let (kind, project, path) = self.sql(self.conn().query_row(
@@ -538,12 +548,13 @@ impl State {
         self.sql(dropped).map(drop)
     }
 
-    /// Makes the worker at `path` the one for `item`, whatever it was for. Whether Piton has a record of it.
+    /// Makes the worker at `path` the one for `item`, whatever it was for. Whether Piton has a record of it. One that's being
+    /// deleted stays what it was: its parent's chat goes by that.
     pub fn set_worker_item(&self, path: &Path, item: &TrackerItemId) -> Result<bool, StateError> {
         let set = self.conn().execute(
             &format!(
                 "UPDATE project_folders SET item = ?2 WHERE machine = {HOST} AND path = ?1 AND kind = 'clone' \
-                 AND state <> 'deleted' AND base IS NOT NULL"
+                 AND state = 'present' AND base IS NOT NULL"
             ),
             params![path.to_string_lossy(), item.to_string()],
         );

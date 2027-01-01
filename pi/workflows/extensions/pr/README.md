@@ -19,7 +19,7 @@ Also registers the separate native deferred checkout tools listed in [Workflow t
 
 No arbitrary command or path overrides, contributor-code execution, or unapproved commits, review, or merge mutations. See [checkout tooling](../../references/pr/checkout.md) for approvals and refusal handling. The agent never reconstructs these operations in Bash; there is no manual fallback.
 
-`piton worker delete` reads `phase`, `location.root`, and `workspace` from `checkout.json` to treat an untouched review as clean (`cli/src/project/worker.rs`); keep those fields compatible.
+`piton worker delete` reads `phase` and `location.root` from `checkout.json` to name unpublished work (`cli/src/project/pr_review.rs`); keep those fields compatible.
 
 The [Project procedure](../../references/pr/project.md) keeps maintainer-controlled Backlog/Todo -> In Review until confirmed Done/Canceled; fork-only [setup automation](../../references/pr/automation.md) adds membership without field resets. [Shipping](../../references/pr/shipping.md) uses the one shared repository merge operation and includes restoring the checkout in the exact shipping and merge set.
 

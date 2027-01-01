@@ -7,14 +7,15 @@ import Testing
 private let nothing =
     #"{"changes":{"state":"listed","first":[],"total":0},"commits":{"state":"listed","first":[],"total":0}}"#
 
-private func session(_ key: Int, now: String = "idle", fate: String = "archived") -> String {
-    #"{"key":\#(key),"title":"S\#(key)","now":"\#(now)","fate":"\#(fate)"}"#
+private func session(_ key: Int, now: String = "idle", fate: String = "archived", unsent: Bool = false) -> String {
+    #"{"key":\#(key),"title":"S\#(key)","now":"\#(now)","fate":"\#(fate)","unsent":\#(unsent)}"#
 }
 
 private func deleteCheck(
-    sessions: [String] = [session(7)], chat: String? = nil, leftovers: String = nothing, children: String = "[]"
+    sessions: [String] = [session(7)], chat: String? = nil, chatFate: String = "history", leftovers: String = nothing,
+    children: String = "[]"
 ) throws -> WorkerDeleteCheck {
-    let chat = chat.map { #""chat":{"chat":3,"name":"Epic","now":"\#($0)"},"# } ?? ""
+    let chat = chat.map { #""chat":{"chat":3,"name":"Epic","now":"\#($0)","fate":"\#(chatFate)"},"# } ?? ""
     let json = """
         {"worker":{"name":"fix-login","path":"/p/app.workers/fix-login","label":"Fix login"},\(chat)
          "sessions":[\(sessions.joined(separator: ","))],"leftovers":\(leftovers),"children":\(children),"seen":{}}
@@ -39,6 +40,9 @@ struct DeleteWorkerTests {
                 #""flag":{"key":"on_hold","kind":{"name":"On Hold","color":"gray","priority":"low"},"note":"merge"},"fate""#
         )
         #expect(try deleteCheck(sessions: [session(7), flagged]).needsAttention, "one the user meant to come back to")
+        let typed = try deleteCheck(sessions: [session(7), session(8, now: "stopped", fate: "removed", unsent: true)])
+        #expect(typed.needsAttention, "a prompt that was never sent")
+        #expect(typed.sessions.map(\.warnings.count) == [0, 1])
         #expect(try !deleteCheck(sessions: [], chat: "idle").needsAttention)
         #expect(try deleteCheck(sessions: [], chat: "working").needsAttention, "a busy chat")
         let unreadable = nothing.replacing(
@@ -54,7 +58,7 @@ struct DeleteWorkerTests {
         let child = { (unfinished: Bool, now: String, chat: String, leftovers: String) in
             """
             {"worker":{"name":"a","path":"/a"},"unfinished":\(unfinished),"sessions":[\(session(21, now: now))],
-             "chat":{"chat":9,"name":"A","now":"\(chat)"},"leftovers":\(leftovers)}
+             "chat":{"chat":9,"name":"A","now":"\(chat)","fate":"history"},"leftovers":\(leftovers)}
             """
         }
         let finished = child(false, "idle", "stopped", nothing)
@@ -84,6 +88,9 @@ struct DeleteWorkerTests {
         #expect(try becomes("starting", "removed", false) == Becomes(text: "starting → removed", role: .warning))
         #expect(
             try deleteCheck(chat: "idle").chat?.becomes == Becomes(text: "open → archived", role: .quiet))
+        #expect(
+            try deleteCheck(chat: "idle", chatFate: "stays").chat?.becomes
+                == Becomes(text: "open → stays in list", role: .quiet), "the worker was nobody's")
     }
 
     /// A parent's lost work names the child it's in, and counts what the host didn't list.
@@ -115,6 +122,21 @@ struct DeleteWorkerTests {
             #""changes":{"state":"listed","first":[],"total":0}"#,
             with: #""changes":{"state":"unreadable","message":"index corrupt"}"#)
         #expect(LostWork(try deleteCheck(leftovers: unreadable)).caption == "Work that may be lost")
+    }
+
+    /// A yes covers what a working agent goes on changing in the listed files, so the dialog says it.
+    @Test func aWorkingAgentsFurtherEditsAreNamed() throws {
+        let changed = nothing.replacing(
+            #""changes":{"state":"listed","first":[],"total":0}"#,
+            with: #""changes":{"state":"listed","first":[{"path":"a.md","change":"changed"}],"total":1}"#)
+        let edits = { (now: String, leftovers: String) in
+            LostWork(try deleteCheck(sessions: [session(7, now: now)], leftovers: leftovers)).edits
+        }
+        #expect(try edits("working", changed).map(\.note) == ["an agent is still working"])
+        #expect(try edits("idle", changed).isEmpty)
+        #expect(try edits("needs_input", changed).isEmpty)
+        #expect(try edits("working", nothing).isEmpty, "no file is listed")
+        #expect(LostWork(try deleteCheck(chat: "working", leftovers: changed)).edits.count == 1, "a parent's chat")
     }
 }
 

@@ -20,23 +20,27 @@
           "priority": "low"
         },
         "note": "waiting for the review\nthen merge"
-      }
+      },
+      "unsent": false
     },
     {
       "key": 11,
       "now": "stopped",
-      "fate": "archived"
+      "fate": "archived",
+      "unsent": false
     },
     {
       "key": 15,
       "now": "stopped",
-      "fate": "removed"
+      "fate": "removed",
+      "unsent": true
     }
   ],
   "chat": {
     "chat": 4,
     "name": "Fix login",
-    "now": "idle"
+    "now": "idle",
+    "fate": "history"
   },
   "leftovers": {
     "review": {
@@ -77,7 +81,8 @@
           "key": 21,
           "title": "OAuth",
           "now": "needs_input",
-          "fate": "archived"
+          "fate": "archived",
+          "unsent": false
         }
       ],
       "leftovers": {
@@ -100,33 +105,56 @@
     }
   ],
   "seen": {
-    "folder": {
-      "device": 16777232,
-      "inode": 171981172
-    },
+    "folder": "171981172-1767254400123456789",
     "sessions": [
-      7,
-      11,
-      15
+      {
+        "key": 7,
+        "conversation": "/Users/me/.pi/agent/sessions/app/7.jsonl",
+        "newest": 1767254400000
+      },
+      {
+        "key": 15,
+        "conversation": null,
+        "newest": null
+      }
     ],
+    "chat": {
+      "chat": 4,
+      "session": 9
+    },
     "busy": [
       7
     ],
+    "flagged": [],
+    "unsent": [
+      {
+        "session": 15,
+        "content": "8899aabbccddeeff"
+      }
+    ],
     "leftovers": "0123456789abcdef",
+    "edits": "00112233445566ff",
+    "working": true,
     "children": [
       {
         "path": "/Users/me/Projects/app.workers/oauth",
-        "folder": {
-          "device": 16777232,
-          "inode": 171981173
-        },
+        "folder": "171981173-1767254401123456789",
         "sessions": [
-          21
+          {
+            "key": 21,
+            "conversation": "/Users/me/.pi/agent/sessions/app/21.jsonl",
+            "newest": 1767254400000
+          }
         ],
+        "chat": null,
         "busy": [
           21
         ],
-        "leftovers": "fedcba9876543210"
+        "flagged": [],
+        "unsent": [],
+        "leftovers": "fedcba9876543210",
+        "edits": "ff66554433221100",
+        "working": false
       }
     ]
   }

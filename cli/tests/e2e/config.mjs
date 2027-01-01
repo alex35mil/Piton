@@ -130,6 +130,18 @@ export async function startSession(piton, ctx, cwd, { host = true, prompt = "hi"
     throw new Error(`session ${key} didn't start`);
 }
 
+/// When process `pid` started, in microseconds since 1970, as the kernel has it (`kern.proc.pid`).
+export function startOf(pid) {
+    const read = `
+import ctypes, struct, sys
+name = (ctypes.c_int * 4)(1, 14, 1, int(sys.argv[1]))
+info, size = ctypes.create_string_buffer(648), ctypes.c_size_t(648)
+assert ctypes.CDLL(None).sysctl(name, 4, info, ctypes.byref(size), None, ctypes.c_size_t(0)) == 0
+seconds, micros = struct.unpack_from("<qi", info.raw, 0)
+print(seconds * 1000000 + micros)`;
+    return BigInt(execFileSync("python3", ["-I", "-c", read, String(pid)], { encoding: "utf8" }).trim());
+}
+
 /// The number of the project at `path`, as the apps get it, over the view connection `c`.
 export async function projectID(c, path) {
     const opened = await c.req("project.open", { project: path });

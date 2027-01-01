@@ -35,12 +35,52 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with the sessions its confirmation lists.
+file, and can delete a worker with the sessions its confirmation lists. A conversation's file stays while another session or chat
+is on it too.
+
+**Before you delete a worker:** let its agent finish or stop it, save your files, and commit and push what you want to keep. Copy a
+prompt you typed in an Epic's or parent Task's chat and didn't send: the chat moves to History, which doesn't show it. Let Piton delete
+the worker instead of removing its folder yourself: Piton looks for work first, and puts the conversations away.
+
+**Before a worker is deleted, you're shown what would be lost:** changed and new files, commits and stashes that only the worker
+has, work like that in its submodules and linked worktrees, and prompts you typed but never sent. Three things aren't shown, so look
+yourself when they matter to you:
+
+- files Git ignores, and files you told Git not to look at (`skip-worktree`, `assume-unchanged`). In a new folder, or a submodule with
+  changes, they aren't named either, but Piton asks again when one is added or changes there, such as build output;
+- commits you left behind, such as amended ones or a dropped stash, which only Git's log of old states still has;
+- messages still waiting in a session's queue, which are deleted with its worker: look at the queue first.
+
+A repository you cloned by hand inside a worker, or inside a linked worktree there, is best pushed first: not everything in it is listed.
+
+A worker with an unfinished review of a pull request (`/pr`) shows the pull request's files as uncommitted changes, also when you
+changed nothing. Once the review is finished or restored, they're gone from the list.
+
+**Your yes is for what you were shown.** When something else is in the worker by then, such as a new file, a new commit, or more
+changes in a listed file, nothing is deleted and you're asked again. While an agent is still working in the worker, its further
+changes to the files you were shown go too; the question says so. `piton worker delete --force` deletes whatever is there. A
+file saved right before the worker goes may be missed, so save first.
+
+**A deletion is refused, or fails, when Piton can't tell that it would delete what you meant.** The message says why:
+
+- *"is another folder now"*, or *"isn't at … any more"*: the worker's folder was moved or replaced. Keep Worker takes the
+  deletion back. To delete a folder you moved, remove it yourself. The conversations stay.
+- *"there's work in it that you weren't shown"*: it appeared after you said yes. The worker's sessions are stopped, and you can
+  resume them. Retry shows you what's there now.
+- *"runs in …, but isn't this worker's"*: you removed the worker's folder by hand and made it again, and a session of the first one
+  still runs. Stop that session, then retry.
+- *"is still running and can't be ended"*: a process that a session started won't stop, and may still write there. End it, with
+  `sudo` if it runs as another user, then retry.
+- *"can't save"*: Piton couldn't write its database, for example because the disk is full. Make room, then retry.
 
 The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
-of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
-the session, which shows why, with Keep Worker and Retry. When only some files couldn't be removed, the sessions show
-"Files not removed": the worker can't be kept any more, and Retry removes what's left. See "Sessions" in [design.md](design.md).
+of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
+session, which shows why. Keep Worker leaves everything there, and you can resume the sessions. Retry shows you again what would be
+lost. With a parent's worker, its children's workers go first, and the ones that went before the failure are gone: the message names
+them, and the ones that were kept. After a restart of Piton in between, it only says that some are gone.
+
+When only some files couldn't be removed, the sessions show "Files not removed": the worker can't be kept any more, and Retry removes
+what's left. See "Sessions" in [design.md](design.md).
 
 Every live session, idle ones included, keeps a few files open in the daemon, so it raises its own limit of open files when it
 starts, whether launchd, a terminal, or the dev instance started it; there's nothing to set. Its log says how many it has room
@@ -60,6 +100,7 @@ piton worker create "Fix login" --source ~/p/app  # from another checkout (or an
 piton worker ls [--source <checkout>]
 piton worker info [<path>]                         # the worker whose clone contains a path; works without the daemon
 piton worker delete ../<repo>.workers/fix-login [--force] [--with-children]  # a parent's: its children's workers too
+piton worker delete <path> --force --seen <seen>   # for scripts: only if it's still what an earlier refusal (--json) showed
 ```
 
 Each repository's workers have their clones in one folder beside it, `<repo>.workers/`, created with the first worker and

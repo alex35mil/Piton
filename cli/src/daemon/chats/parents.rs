@@ -5,13 +5,14 @@
 
 use std::{path::Path, sync::Arc};
 
-use super::super::{Daemon, RouteError};
+use super::super::{Daemon, RouteError, pi_files::Deleting};
 use crate::{
     chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
     relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId, WorkflowEntityKind, WorkflowEntityStart},
     session::{
         self, Lifecycle, Owner, Placement, Record, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock,
     },
+    state::StateError,
     tracker::{ItemKind, Listing},
 };
 
@@ -327,37 +328,16 @@ impl Daemon {
         }
     }
 
-    /// The listed parent chat that runs in the worker made for `item` in `source` (`chat_placement` picks the worker by
-    /// its item), when there's one.
-    pub(in crate::daemon) fn worker_parent_chat(&self, source: &Path, item: Option<&str>) -> Option<Chat> {
-        let item = item.and_then(crate::relations::TrackerItemId::parse)?;
-        let chats = lock(&self.state).chats();
-        let chats = match chats {
-            Ok(chats) => chats,
-            Err(e) => {
-                crate::log!("chats: can't read them for a worker's deletion: {e}");
-                return None;
-            }
-        };
-        chats.into_iter().find(|chat| match (&chat.scope, chat.place) {
-            (ChatScope::Parent { project: s, item: i }, Place::Listed) => s == source && i.id == item,
-            (ChatScope::Parent { .. }, Place::InHistory { .. }) | (ChatScope::App | ChatScope::Project { .. }, _) => {
-                false
-            }
-        })
-    }
-
     /// The worker a parent's chat runs in was deleted: its work is done, so the chat goes to its project's History
     /// (out of the list and ⌘T, its conversation kept). Its session went to History with the worker's.
-    pub(in crate::daemon) fn retire_chat(&self, mut chat: Chat) {
+    pub(in crate::daemon) fn retire_chat(&self, mut chat: Chat) -> Result<(), StateError> {
         chat.place = Place::InHistory {
             since: session::now_ms(),
         };
-        match lock(&self.state).put_chat(&chat) {
-            Ok(()) => crate::log!("chat {}: moved to History with its worker", chat.id),
-            Err(e) => crate::log!("chat {}: can't move it to History: {e}", chat.id),
-        }
+        lock(&self.state).put_chat(&chat)?;
+        crate::log!("chat {}: moved to History with its worker", chat.id);
         let _ = self.list_changed.send(());
+        Ok(())
     }
 
     /// `source`'s parent chats in History, as its History lists them.
@@ -432,10 +412,8 @@ impl Daemon {
             }
         }
         for link in &chat.chain {
-            match std::fs::remove_file(&link.file) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => crate::log!("chat {id}: can't remove {}: {e}", link.file.display()),
+            if let Err(e) = self.remove_pi_file(&link.file, Deleting::Chat(id)) {
+                crate::log!("chat {id}: {e}");
             }
         }
         let memory = self.memory_path(id);

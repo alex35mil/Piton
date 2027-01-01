@@ -110,8 +110,10 @@ await runCases({
         assert.deepEqual(rows(ctx, "SELECT coalesce(item, 'none'), coalesce(base, 'none') FROM project_folders WHERE kind = 'clone'"), ["none|none"]);
         const check = await c.req("worker.delete_check", { path: worker.path });
         assert.equal(check.state, "ready", JSON.stringify(check));
+        assert.deepEqual([check.chat?.name, check.chat?.fate], ["Epic 9", "stays"], "the chat that runs there is named");
         assert.deepEqual(await c.req("worker.delete", { path: worker.path, seen: check.seen }), { state: "deleting" });
         await until(async () => !existsSync(worker.path) && (await list()).length === 0, "it wasn't deleted");
+        assert.ok((await c.req("sessions.list")).chats.some((chat) => chat.chat === check.chat.chat), "the chat stays: the worker was nobody's");
         c.close();
     },
 

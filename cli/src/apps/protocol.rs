@@ -238,7 +238,7 @@ pub enum ViewRequest {
     #[serde(rename = "worker.delete")]
     WorkerDelete {
         path: PathBuf,
-        seen: crate::daemon::DeleteSeen,
+        seen: crate::project::deletion::DeleteSeen,
         /// Delete the worker's sessions too, with their pi files; otherwise their conversations are archived.
         #[serde(default)]
         delete_sessions: bool,

@@ -4895,6 +4895,9 @@ mod tests {
                             now: crate::daemon::SessionNow::Working,
                             fate: crate::daemon::SessionFate::Archived,
                             flag: on_hold(),
+                            unsent: None,
+                            conversation: None,
+                            newest: None,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 11,
@@ -4902,6 +4905,9 @@ mod tests {
                             now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Archived,
                             flag: None,
+                            unsent: None,
+                            conversation: None,
+                            newest: None,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 15,
@@ -4909,12 +4915,16 @@ mod tests {
                             now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Removed,
                             flag: None,
+                            unsent: Some(crate::project::deletion::SeenPrompt { session: 15, content: "8899aabbccddeeff".into() }),
+                            conversation: None,
+                            newest: None,
                         },
                     ],
                     chat: Some(crate::daemon::DeleteCheckChat {
                         chat: 4,
                         name: "Fix login".into(),
                         now: crate::daemon::SessionNow::Idle,
+                        fate: crate::daemon::ChatFate::History,
                         flag: None,
                         session: None,
                     }),
@@ -4942,6 +4952,7 @@ mod tests {
                             message: "bad object HEAD".into(),
                         },
                         fingerprint: String::new(),
+                        edits: String::new(),
                     },
                     children: vec![crate::daemon::DeleteCheckChild {
                         worker: crate::daemon::DeleteCheckWorker {
@@ -4957,6 +4968,9 @@ mod tests {
                             now: crate::daemon::SessionNow::NeedsInput,
                             fate: crate::daemon::SessionFate::Archived,
                             flag: None,
+                            unsent: None,
+                            conversation: None,
+                            newest: None,
                         }],
                         chat: None,
                         leftovers: crate::project::Leftovers {
@@ -4973,22 +4987,55 @@ mod tests {
                                 total: 1,
                             },
                             fingerprint: String::new(),
+                            edits: String::new(),
                         },
                     }],
-                    seen: crate::daemon::DeleteSeen {
-                        contents: crate::daemon::SeenContents {
-                            folder: crate::project::deletion::FolderId::made_up(16777232, 171981172),
-                            sessions: vec![7, 11, 15],
+                    seen: crate::project::deletion::DeleteSeen {
+                        contents: crate::project::deletion::SeenContents {
+                            folder: crate::project::deletion::FolderOnDisk::made_up(171981172, 1_767_254_400_123_456_789),
+                            sessions: vec![
+                                crate::project::deletion::SeenSession {
+                                    key: 7,
+                                    conversation: Some("/Users/me/.pi/agent/sessions/app/7.jsonl".into()),
+                                    newest: Some(1_767_254_400_000),
+                                },
+                                crate::project::deletion::SeenSession {
+                                    key: 15,
+                                    conversation: None,
+                                    newest: None,
+                                },
+                            ],
+                            unsent: vec![crate::project::deletion::SeenPrompt {
+                                session: 15,
+                                content: "8899aabbccddeeff".into(),
+                            }],
+                            chat: Some(crate::project::deletion::SeenChat { chat: 4, session: Some(9) }),
                             busy: vec![7],
-                            leftovers: "0123456789abcdef".into(),
+                            flagged: Vec::new(),
+                            work: crate::project::deletion::SeenWork {
+                                leftovers: "0123456789abcdef".into(),
+                                edits: "00112233445566ff".into(),
+                                working: true,
+                            },
                         },
-                        children: vec![crate::daemon::SeenWorker {
+                        children: vec![crate::project::deletion::SeenWorker {
                             path: "/Users/me/Projects/app.workers/oauth".into(),
-                            contents: crate::daemon::SeenContents {
-                                folder: crate::project::deletion::FolderId::made_up(16777232, 171981173),
-                                sessions: vec![21],
+                            contents: crate::project::deletion::SeenContents {
+                                folder: crate::project::deletion::FolderOnDisk::made_up(171981173, 1_767_254_401_123_456_789),
+                                sessions: vec![crate::project::deletion::SeenSession {
+                                    key: 21,
+                                    conversation: Some("/Users/me/.pi/agent/sessions/app/21.jsonl".into()),
+                                    newest: Some(1_767_254_400_000),
+                                }],
+                                unsent: Vec::new(),
+                                chat: None,
                                 busy: vec![21],
-                                leftovers: "fedcba9876543210".into(),
+                                flagged: Vec::new(),
+                                work: crate::project::deletion::SeenWork {
+                                    leftovers: "fedcba9876543210".into(),
+                                    edits: "ff66554433221100".into(),
+                                    working: false,
+                                },
                             },
                         }],
                     },

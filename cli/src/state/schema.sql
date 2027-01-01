@@ -503,9 +503,12 @@ CREATE TABLE surviving_processes (
 -- The sessions whose start failed and that don't run yet (`failed_starts.rs`): JSON `session::failed_start::FailedStart`.
 CREATE TABLE failed_starts (session INTEGER PRIMARY KEY REFERENCES sessions (id), start TEXT NOT NULL) STRICT;
 
--- The worker deletions that aren't over (`worker_deletions.rs`), each by where its clone is moved: JSON
--- `project::deletion::WorkerDeletion`.
-CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);
+-- The worker deletions that aren't over (`worker_deletions.rs`), each by its clone's folder, whose state changes with it.
+CREATE TABLE clone_deletions (
+    folder INTEGER PRIMARY KEY REFERENCES project_folders (id),
+    aside TEXT NOT NULL UNIQUE,                              -- where the clone is moved before its files are removed
+    deletion TEXT NOT NULL                                   -- JSON: which folder on disk it's for, what was agreed to, and its state
+) STRICT;
 
 -- The sessions the user flagged (`flags.rs`), each with its kind's key (`session::flag::FlagKey`), its note, and when it
 -- was flagged or last edited.

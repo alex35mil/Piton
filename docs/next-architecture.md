@@ -562,7 +562,7 @@ Today, a plan is also a file and a comment on the tracker. With this design, a p
 **Goes:**
 
 - The workflow tools that prepare, record, and recover tracker writes. `integrations` and `init` have 16,900 lines today, though the forge's part stays.
-- The old `metadata.json` and `resource-ids.json`. The shared `.piton/.local/` stays, with `work/` in place of `tasks/` and `epics/`, and `pull-requests/` until reviews of others' pull requests have moved to items. Deleting a worker reads that record to tell an untouched review from unsaved work.
+- The old `metadata.json` and `resource-ids.json`. The shared `.piton/.local/` stays, with `work/` in place of `tasks/` and `epics/`, and `pull-requests/` until reviews of others' pull requests have moved to items. Deleting a worker reads that record to name a review's unpublished work.
 - The tracker picker's live lists, replaced by the board, inbox, and search.
 - Setup's part that builds a tracker's fields and labels, except what sharing needs.
 

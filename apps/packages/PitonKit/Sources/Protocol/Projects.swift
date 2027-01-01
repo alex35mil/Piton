@@ -229,6 +229,8 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
         public let fate: Fate
         /// The user meant to come back to it.
         public let flag: SessionFlag?
+        /// Its box has a prompt that was never sent, which is lost.
+        public let unsent: Bool
         public var id: SessionKey { key }
     }
 
@@ -249,12 +251,21 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
         case removed
     }
 
-    /// The parent's chat that runs in the worker: it moves to the project's History with it.
+    /// A chat that runs in the worker.
     public struct Chat: Decodable, Sendable, Hashable {
+        /// What the deletion does to it.
+        public enum Fate: String, Decodable, Sendable {
+            /// Its parent's: it moves to the project's History with the worker.
+            case history
+            /// The worker is nobody's: the chat stays listed.
+            case stays
+        }
+
         public let chat: ChatID
         public let name: String
         /// What its session is doing.
         public let now: Now
+        public let fate: Fate
         public let flag: SessionFlag?
     }
 

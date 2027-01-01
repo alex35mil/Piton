@@ -115,6 +115,7 @@ struct DeleteWorkerDialog: View {
             PitonDialogBlock(lost.caption, role: .danger) {
                 rows(lost.unsure)
                 rows(lost.files, kind: .files, noun: "Files")
+                rows(lost.edits)
                 rows(lost.commits, kind: .commits, noun: "Commits")
             }
         }
@@ -131,15 +132,15 @@ struct DeleteWorkerDialog: View {
             }
         }
         if !check.sessions.isEmpty {
-            // The flagged ones leave the list, though the user meant to come back to them.
-            PitonDialogBlock("Sessions", role: check.sessions.contains { $0.flag != nil } ? .warning : .quiet) {
+            // The flagged ones leave the list, though the user meant to come back to them, and an unsent prompt is lost.
+            PitonDialogBlock("Sessions", role: check.sessions.allSatisfy(\.warnings.isEmpty) ? .quiet : .warning) {
                 // The one on screen first.
                 ForEach(check.sessions.filter { $0.key == current } + check.sessions.filter { $0.key != current }) {
                     let becomes = $0.becomes(deleting: flow.deleteSessions)
                     PitonDialogRow(
                         title: .name($0.name), note: becomes.text, role: becomes.role,
                         details: ($0.key == current ? [PitonDialogRow.Detail(text: "This session")] : [])
-                            + ($0.flag?.details ?? []))
+                            + $0.warnings)
                 }
             }
         }
@@ -221,13 +222,17 @@ struct LostWork {
     /// Unpublished reviews, and what Git couldn't read.
     private(set) var unsure: [Row] = []
     private(set) var files = List()
+    /// What agents still at work will change in the files listed.
+    private(set) var edits: [Row] = []
     private(set) var commits = List()
     /// Something is there to lose, not only perhaps.
     private var certain = false
 
     init(_ check: WorkerDeleteCheck) {
-        add(check.leftovers, of: nil)
-        for child in check.children { add(child.leftovers, of: child.title) }
+        add(check.leftovers, of: nil, working: Self.working(check.sessions, check.chat))
+        for child in check.children {
+            add(child.leftovers, of: child.title, working: Self.working(child.sessions, child.chat))
+        }
         certain = certain || files.total + commits.total > 0
     }
 
@@ -235,8 +240,12 @@ struct LostWork {
 
     var caption: String { certain ? "Work that will be lost" : "Work that may be lost" }
 
-    /// `owner`: the child whose worker has them.
-    private mutating func add(_ leftovers: WorkerDeleteCheck.Leftovers, of owner: String?) {
+    private static func working(_ sessions: [WorkerDeleteCheck.Session], _ chat: WorkerDeleteCheck.Chat?) -> Bool {
+        sessions.contains { $0.now == .working } || chat?.now == .working
+    }
+
+    /// `owner`: the child whose worker has them. `working`: an agent is at work in it.
+    private mutating func add(_ leftovers: WorkerDeleteCheck.Leftovers, of owner: String?, working: Bool) {
         let owned = owner.map { [PitonDialogRow.Detail(text: $0)] } ?? []
         if let review = leftovers.review {
             certain = true
@@ -250,6 +259,12 @@ struct LostWork {
             files.total += total
             files.rows += first.map { file in
                 Row(title: .data(file.title), note: file.change.note, details: owned)
+            }
+            if working, total > 0 {
+                edits.append(
+                    Row(
+                        title: .name("Further edits"), note: "an agent is still working", role: .warning,
+                        details: owned + [.init(text: "What it changes in these files from now on is lost too.")]))
             }
         case .unreadable(let message):
             unsure.append(Self.unreadable("Uncommitted changes", "git status", message, owned))
@@ -314,10 +329,10 @@ extension WorkerDeleteCheck.Child {
     /// What happens to its sessions and its chat.
     func details(deleting: Bool) -> [PitonDialogRow.Detail] {
         let ends =
-            sessions.map { ($0.name, $0.becomes(deleting: deleting), $0.flag) }
-            + (chat.map { [("Its chat", $0.becomes, $0.flag)] } ?? [])
-        return ends.flatMap { name, becomes, flag in
-            [.init(text: "\(name): \(becomes.text)", role: becomes.role)] + (flag?.details ?? [])
+            sessions.map { ($0.name, $0.becomes(deleting: deleting), $0.warnings) }
+            + (chat.map { [("Its chat", $0.becomes, $0.flag?.details ?? [])] } ?? [])
+        return ends.flatMap { name, becomes, warnings in
+            [.init(text: "\(name): \(becomes.text)", role: becomes.role)] + warnings
         }
     }
 }
@@ -325,7 +340,13 @@ extension WorkerDeleteCheck.Child {
 extension WorkerDeleteCheck.Session {
     var name: String { title ?? "Session \(key)" }
 
-    var needsAttention: Bool { now.isBusy || flag != nil }
+    var needsAttention: Bool { now.isBusy || flag != nil || unsent }
+
+    /// Why it's not one to lose lightly, a line each.
+    var warnings: [PitonDialogRow.Detail] {
+        let lost = PitonDialogRow.Detail(text: "Its box has an unsent prompt, which is lost", role: .warning)
+        return (flag?.details ?? []) + (unsent ? [lost] : [])
+    }
 
     func becomes(deleting: Bool) -> Becomes {
         switch (fate, deleting) {
@@ -343,7 +364,12 @@ extension WorkerDeleteCheck.Chat {
 
     /// Its conversation is the chat's: never deleted with the worker's sessions.
     var becomes: Becomes {
-        Becomes(text: "\(now.isBusy ? now.text : "open") → archived", role: now.isBusy ? .warning : .quiet)
+        let after =
+            switch fate {
+            case .history: "archived"
+            case .stays: "stays in list"
+            }
+        return Becomes(text: "\(now.isBusy ? now.text : "open") → \(after)", role: now.isBusy ? .warning : .quiet)
     }
 }
 

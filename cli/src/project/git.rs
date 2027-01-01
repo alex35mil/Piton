@@ -38,7 +38,11 @@ pub fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 
 /// The same with `input` on its stdin.
 pub fn feed(dir: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
-    let mut child = command(dir, args)?
+    fed(command(dir, args)?, input)
+}
+
+fn fed(mut command: Command, input: &[u8]) -> Result<Vec<u8>, String> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -72,6 +76,14 @@ pub(super) fn in_submodule(
     env: &[(&str, &Path)],
 ) -> Result<Vec<u8>, String> {
     stdout(prepared(dir, checkout, args, env)?.output())
+}
+
+/// `git <args>`, one of [`PURE_READS`], on the repository whose Git folder is `folder`, whether or not its files are checked
+/// out: its stdout, with `input` on its stdin.
+pub(super) fn in_git_folder(folder: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+    // Its settings may name a place for its files that isn't there, which Git would refuse.
+    let parts = [("GIT_DIR", folder), ("GIT_WORK_TREE", folder)];
+    fed(prepared(folder, folder, args, &parts)?, input)
 }
 
 fn stdout(ran: std::io::Result<Output>) -> Result<Vec<u8>, String> {
