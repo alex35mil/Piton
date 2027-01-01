@@ -4,7 +4,7 @@
 
 Applies to planning, implementing, and reviewing every Task of these Epics, and any other work that builds a part of `docs/next-architecture.md`. Most of today's behavior was decided for a reason, often a bug or a leak that already happened. The design itself needed many corrections for forgetting such reasons, so neither the design nor an approved plan proves that a change is safe.
 
-**Temporary.** Whichever of the three Epics finishes last removes this section: its Task list has a closing Task for it, and the Epic isn't completed before that. The same Task removes `docs/next-architecture.md` and `.sql`, once what they say is in `docs/design.md`, and their mentions in `AGENTS.md` and `docs/design.md`. If an Epic is canceled, ask the user whether the rest still needs this.
+**Temporary.** Whichever of the three Epics finishes last removes this section, and "In the Epics above, also" under "Security work": its Task list has a closing Task for it, and the Epic isn't completed before that. The same Task removes `docs/next-architecture.md` and `.sql`, once what they say is in `docs/design.md`, and their mentions in `AGENTS.md` and `docs/design.md`. If an Epic is canceled, ask the user whether the rest still needs this.
 
 - **Always plan it.** These Tasks never take the direct path.
 - **One concern per Task.** Split a Task whose parts can be built and checked apart. A security change is never a side effect of another Task.
@@ -15,40 +15,39 @@ Applies to planning, implementing, and reviewing every Task of these Epics, and 
   - who or what depends on today's behavior, and how you check that it isn't broken or worse.
 
   Read the code before writing it. "None" needs the same evidence.
-- **Ask before a difference the design doesn't name,** and when the code, the design, and a reason disagree. Never settle it quietly, or work around it.
-- **Prove it.** Behavior that stays has a test that passes before and after the change. Each improvement is shown by what the plan named: "should be faster" isn't a result. The result lists each difference with what was checked, how, and what wasn't. When a change turns out not to be better, stop and ask.
+- **Ask before a difference the design doesn't name,** and when the code, the design, and a reason disagree.
+- **Prove it.** Behavior that stays has a test that passes before and after the change. Each improvement is shown by what the plan named: "should be faster" isn't a result. The result lists each difference with what was checked and how. When a change turns out not to be better, stop and ask.
 - **An Epic's plan** gives every difference in the design's "What stays, changes, and goes" that belongs to it exactly one owning Task, and marks the security Tasks.
-
-**Security.** This covers the sandbox, permissions and approvals, trust, logins and secrets, scopes and access between projects, hooks and anything else a repository or an agent can make the daemon run, runners, what's published, and deleting data. For these, besides the above:
-
-- **The plan waits for the user's approval,** also when a tool answers `continue`. Only the user's yes to this plan counts. So that the tools hold it too, a parent's Task list, an Epic's or a parent Task's, gives such a Task the label `gate=plan`, which the user asked for here. The tools read the issue itself: when an existing issue joins the list, or a Task turns out to be about security, check that the issue has the label, and add it. A local Task has no issue, and gets none for this: its agent ends the turn and waits for the same yes.
-- **It says** what is protected and from whom, the realistic ways around it, and what stays open.
-- **Doubt closes.** When a check fails or can't tell, access is refused and the user is told.
-- **Test the attack, not only the feature,** against the real mechanism: the real sandbox, a real hook, a real second process. A mock doesn't count as proof. Where that needs the host, ask for the run.
-- **No gap is left for later quietly.** A known one is closed, or the user decides about it in plain words before it ships.
-- **A second final review** by a model from another provider, with the `review` tool. Its target is the whole branch against the branch it ships into, also when parts are committed. Pass it this section, the approved plan, and the result with its evidence as `context`, since the tool adds none of them. Handle its findings as the first review's, and keep the model and what became of each finding in `notes.md`. When no other provider is set up, tell the user before shipping.
 
 **Reviewers** check today's code and documents themselves instead of trusting the plan's list. What blocks depends on what's reviewed:
 
 - **An Epic's plan:** a difference with no owning Task or several, a Task with several concerns, or a security Task that isn't marked.
 - **A Task's plan:** a difference that's missing or wrong, a reason nobody looked for, or no way given to prove an improvement, a kept behavior, or a closed attack. The proof itself can't exist yet.
-- **The final result:** anything of that unproven, or proven by something weaker than the plan said, and for security, any open gap the user hasn't decided about.
+- **The final result:** anything of that unproven, or proven by something weaker than the plan said.
 
 ## Repeated work (planning, implementing, and reviewing every Task)
 
 Some work Piton does again and again: building the session list, handling a watched file's change, or anything done for every message or key. A Task that adds to such work measures it before and after the change, in the same way and on the same data, and its result has both numbers. A final review without both numbers blocks.
 
-## Safe by recommended setup (security work)
+## Security work (planning, implementing, and reviewing it)
 
-- **The plan names the setups we recommend.** Piton keeps those safe, with a test against the real mechanism.
+This covers the sandbox, permissions and approvals, trust, logins and secrets, scopes and access between projects, hooks and anything else a repository or an agent can make the daemon run, runners, what's published, and deleting data.
+
+- **The plan names the setups we recommend,** what is protected there and from whom, the realistic ways around it, and what stays open.
+- **Piton keeps the recommended setups safe.** When a check there fails or can't tell, access is refused and the user is told. Test the attack, not only the feature, against the real mechanism: the real sandbox, a real hook, a real second process. A mock doesn't count as proof. Where that needs the host, ask for the run.
 - **Basic protection covers the rest** where it's cheap: the usual places and the default settings.
 - **Other setups get a line of advice in the docs,** not code. Refuse one only when Piton itself would do harm.
 - **A review blocks on** a recommended setup that isn't safe, Piton itself giving something away or losing work in normal use, something worse than today, or an untrue promise. Anything else is a note.
-- **Likelihood decides, for security too.** A case counts when ordinary use of a recommended setup reaches it, or when a hostile repository or agent can cause it there without the user's unusual help. One that needs several unusual steps in a row, a coincidence within moments, or the user working against themselves gets a line in the private report: no code, no test, no question to the user.
+- **An unlikely case gets one line in the private report:** no code, no test, no question to the user. The workflow's credible-case bar says what's unlikely. It counts for an Epic's plan too.
 - **A second finding of the same kind** means narrowing the promise or fixing the cause, not another special case.
-- **The user agrees once to the limit,** in the plan, instead of to each rare case.
+- **The user agrees once to the limits,** in plain words and before it ships, instead of to each rare case.
 - **`docs/daemon.md` tells users** what's recommended, what Piton keeps safe there, what it doesn't, and what to do instead. It's the source for the website's docs (#1223). It gives advice and never describes how a gap could be used.
-- **Where this differs from "Security" above,** such as "Doubt closes", "No gap is left for later quietly", and what blocks a final result, this section counts.
+
+**In the Epics above, also:**
+
+- **The plan waits for the user's approval,** also when a tool answers `continue`. Only the user's yes to this plan counts. So that the tools hold it too, a parent's Task list gives such a Task the label `gate=plan`, which the user asked for here. When an existing issue joins the list, or a Task turns out to be about security, check that the issue has the label, and add it. A local Task has no issue: its agent ends the turn and waits for the same yes.
+  - *Exception, decided by the user on 2026-12-31:* while the chat of #1070 drives that Epic, its Tasks' reviewed plans don't wait. The user reads the results instead.
+- **A second final review** by a model from another provider, with the `review` tool, on the whole branch against the branch it ships into, also when parts are committed. Pass it these policies, the approved plan, and the result with its evidence as `context`, since the tool adds none of them. Handle its findings as the first review's, and keep the model and what became of each finding in `notes.md`. When no other provider is set up, tell the user before shipping.
 
 ## Security findings stay private (all work)
 
