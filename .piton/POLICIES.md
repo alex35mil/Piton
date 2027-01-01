@@ -22,7 +22,7 @@ Applies to planning, implementing, and reviewing every Task of these Epics, and 
 **Security.** This covers the sandbox, permissions and approvals, trust, logins and secrets, scopes and access between projects, hooks and anything else a repository or an agent can make the daemon run, runners, what's published, and deleting data. For these, besides the above:
 
 - **The plan waits for the user's approval,** also when a tool answers `continue`. Only the user's yes to this plan counts. So that the tools hold it too, a parent's Task list, an Epic's or a parent Task's, gives such a Task the label `gate=plan`, which the user asked for here. The tools read the issue itself: when an existing issue joins the list, or a Task turns out to be about security, check that the issue has the label, and add it. A local Task has no issue, and gets none for this: its agent ends the turn and waits for the same yes.
-- **It says** what is protected and from whom, every way around it that you looked for, and what stays open.
+- **It says** what is protected and from whom, the realistic ways around it, and what stays open.
 - **Doubt closes.** When a check fails or can't tell, access is refused and the user is told.
 - **Test the attack, not only the feature,** against the real mechanism: the real sandbox, a real hook, a real second process. A mock doesn't count as proof. Where that needs the host, ask for the run.
 - **No gap is left for later quietly.** A known one is closed, or the user decides about it in plain words before it ships.
@@ -44,10 +44,11 @@ Some work Piton does again and again: building the session list, handling a watc
 - **Basic protection covers the rest** where it's cheap: the usual places and the default settings.
 - **Other setups get a line of advice in the docs,** not code. Refuse one only when Piton itself would do harm.
 - **A review blocks on** a recommended setup that isn't safe, Piton itself giving something away or losing work in normal use, something worse than today, or an untrue promise. Anything else is a note.
+- **Likelihood decides, for security too.** A case counts when ordinary use of a recommended setup reaches it, or when a hostile repository or agent can cause it there without the user's unusual help. One that needs several unusual steps in a row, a coincidence within moments, or the user working against themselves gets a line in the private report: no code, no test, no question to the user.
 - **A second finding of the same kind** means narrowing the promise or fixing the cause, not another special case.
 - **The user agrees once to the limit,** in the plan, instead of to each rare case.
 - **`docs/daemon.md` tells users** what's recommended, what Piton keeps safe there, what it doesn't, and what to do instead. It's the source for the website's docs (#1223). It gives advice and never describes how a gap could be used.
-- **Where this differs from "Security" above,** such as "Doubt closes" and "No gap is left for later quietly", this section counts.
+- **Where this differs from "Security" above,** such as "Doubt closes", "No gap is left for later quietly", and what blocks a final result, this section counts.
 
 ## Security findings stay private (all work)
 
