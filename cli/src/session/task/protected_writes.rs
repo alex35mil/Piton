@@ -2,7 +2,10 @@
 //! for, shown for the user's review, and applied on approval.
 
 use super::*;
-use crate::session::question::answer::{Checked, Unfit};
+use crate::{
+    project::private_files::{Over, PrivateFile, RuleAdded, WriteFailed, is_gits_own, is_ignore_file, split},
+    session::question::answer::{Checked, Unfit},
+};
 
 impl SessionTask {
     /// A change to a protected file the agent asked for: refused unless the paths are this session's protected files
@@ -26,15 +29,45 @@ impl SessionTask {
             },
             ProtectedAsk::Rename { request, reply } => {
                 match crate::agent::check_rename(&self.protected, &request.from, &request.to) {
-                    Ok((from, to)) => self.enqueue(Ask::Protected(PendingChange::Rename(PendingRename {
-                        from_root: from.root,
-                        from: from.path,
-                        from_controls: from.controls,
-                        to_root: to.root,
-                        to: to.path,
-                        to_controls: to.controls,
-                        reply,
-                    }))),
+                    Ok((from, to)) => {
+                        let private = crate::agent::private_file(&self.protected, &request.to, &to.path);
+                        let to_private = match private {
+                            Ok(private) => private,
+                            Err(reason) => {
+                                let _ = reply.send(ChangeOutcome::Refused { reason });
+                                return;
+                            }
+                        };
+                        // Its rules would be gone with it.
+                        let decides = to_private.as_ref().map(|_| {
+                            let gits = is_gits_own(&self.protected.checkout, &from.path);
+                            gits.map(|gits| gits || is_ignore_file(&from.path))
+                        });
+                        let refused = match decides {
+                            None | Some(Ok(false)) => None,
+                            Some(Ok(true)) => Some(format!(
+                                "{} tells Git what to ignore, or is one of Git's own files, so it can't become {}, which \
+                                     Git must not pick up: leave it there, and write the new file instead",
+                                from.path.display(),
+                                to.path.display()
+                            )),
+                            Some(Err(e)) => Some(e.to_string()),
+                        };
+                        if let Some(reason) = refused {
+                            let _ = reply.send(ChangeOutcome::Refused { reason });
+                            return;
+                        }
+                        self.enqueue(Ask::Protected(PendingChange::Rename(PendingRename {
+                            from_root: from.root,
+                            from: from.path,
+                            from_controls: from.controls,
+                            to_root: to.root,
+                            to: to.path,
+                            to_controls: to.controls,
+                            to_private,
+                            reply,
+                        })));
+                    }
                     Err(reason) => {
                         let _ = reply.send(ChangeOutcome::Refused { reason });
                     }
@@ -60,7 +93,16 @@ impl SessionTask {
             });
             return;
         };
+        let private = match crate::agent::private_file(&self.protected, &request.path, &path) {
+            Ok(private) => private,
+            Err(reason) => {
+                let _ = reply.send(WriteOutcome::Refused { reason });
+                return;
+            }
+        };
         self.enqueue(Ask::Protected(PendingChange::Write(PendingWrite {
+            private,
+            shown: None,
             root: file.root,
             path,
             controls: file.controls,
@@ -123,11 +165,21 @@ impl SessionTask {
 
     /// Rename or not, and tell the agent.
     fn finish_protected_rename(&mut self, pending: PendingRename, answer: crate::agent::ChangeAnswer) {
-        use crate::agent::{ChangeAnswer, ChangeOutcome, answer::Once, rename_entry};
+        use crate::agent::{ChangeAnswer, ChangeOutcome, answer::Once, can_rename, rename_entry};
         let key = lock(&self.shared).key;
         let outcome = match answer {
             ChangeAnswer::Narrowest(Once(())) => {
-                match rename_entry(&pending.from_root, &pending.from, &pending.to_root, &pending.to) {
+                let private = pending.to_private.as_ref();
+                // Whatever can refuse it is looked at before the rule is added.
+                let possible = can_rename(&pending.from_root, &pending.from, &pending.to_root, &pending.to)
+                    .map_err(WriteFailed::Io);
+                let (added, prepared) = split(possible.and_then(|()| private.map_or(Ok(None), PrivateFile::prepare)));
+                self.tell_rule_added(added);
+                let renamed = prepared.map_err(|e| e.to_string()).and_then(|()| {
+                    rename_entry(&pending.from_root, &pending.from, &pending.to_root, &pending.to)
+                        .map_err(|e| e.to_string())
+                });
+                match renamed {
                     Ok(()) => {
                         crate::log!(
                             "session {key}: protected rename of {} to {} approved",
@@ -150,6 +202,13 @@ impl SessionTask {
         let _ = pending.reply.send(outcome);
     }
 
+    /// Tells the user, once, that a write of theirs added the rule that keeps local settings out of Git.
+    pub(super) fn tell_rule_added(&mut self, added: Option<RuleAdded>) {
+        if let Some(added) = added {
+            self.show_notice(added.to_string());
+        }
+    }
+
     /// Write or not, and tell the agent.
     pub(super) fn finish_protected_write(&mut self, pending: PendingWrite, answer: crate::agent::WriteAnswer) {
         use crate::agent::{WriteAnswer, WriteApproval, WriteDenial, WriteOutcome, answer::Once, write_approved};
@@ -158,7 +217,12 @@ impl SessionTask {
             WriteAnswer::Narrowest(Once(WriteApproval { content, notes })) => {
                 let modified = content.as_ref().is_some_and(|c| *c != pending.content);
                 let content = content.unwrap_or(pending.content);
-                match write_approved(&pending.root, &pending.path, &content) {
+                let private = pending.private.as_ref();
+                // What the user saw the diff against: a change of theirs since stays.
+                let over = Over::Exactly(pending.shown.as_deref());
+                let (added, written) = split(write_approved(&pending.root, &pending.path, private, &content, over));
+                self.tell_rule_added(added);
+                match written {
                     Ok(()) => {
                         crate::log!("session {key}: protected write to {} approved", pending.path.display());
                         WriteOutcome::Approved {

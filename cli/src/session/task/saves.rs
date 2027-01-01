@@ -36,7 +36,11 @@ impl SessionTask {
         let key = lock(&self.shared).key;
         let title = &pending.save.title;
         let outcome = match answer {
-            ChangeAnswer::Narrowest(Once(())) => pending.save.write(),
+            ChangeAnswer::Narrowest(Once(())) => {
+                let (outcome, added) = pending.save.write();
+                self.tell_rule_added(added);
+                outcome
+            }
             ChangeAnswer::Deny(reason) => SaveOutcome::Denied { reason },
             ChangeAnswer::Session(never) | ChangeAnswer::Always(never) => match never {},
         };

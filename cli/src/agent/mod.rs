@@ -97,3 +97,7 @@ pub use self::{
         write_approved, write_file, write_question, write_review,
     },
 };
+pub(crate) use self::{
+    run::shell_word,
+    write::{Walk, can_put, can_rename, private_file, read_file, regular_file, walk},
+};

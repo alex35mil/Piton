@@ -221,8 +221,12 @@ fn outside(server: &Server, call: SetCall) -> Answer {
         };
     }
     match file.write(&server.paths, &changes) {
-        Ok(()) => Answer {
-            value: serde_json::to_value(ConfigSetOutcome::Applied { path: plan.path }).unwrap_or_default(),
+        Ok(added) => Answer {
+            value: serde_json::to_value(ConfigSetOutcome::Applied {
+                path: plan.path,
+                added: added.map(|added| added.to_string()),
+            })
+            .unwrap_or_default(),
             is_error: false,
         },
         Err(e) => Answer::error("invalid", e.to_string()),

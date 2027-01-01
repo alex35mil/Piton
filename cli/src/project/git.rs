@@ -12,10 +12,11 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
-    io::Write,
+    io::{Read, Write},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 use crate::processes::open_files::explain;
@@ -58,6 +59,11 @@ pub fn command(dir: &Path, args: &[&str]) -> Result<Command, String> {
     prepared(dir, dir, args, &[])
 }
 
+/// `git <args>` in `dir`, with `env` naming the repository's parts, for a folder Git wouldn't look one up from.
+pub(super) fn named(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Result<Command, String> {
+    prepared(dir, dir, args, env)
+}
+
 /// `git <args>` on the submodule at `dir` of `checkout`, with `env` naming the repository's parts: its stdout.
 pub(super) fn in_submodule(
     checkout: &Path,
@@ -79,6 +85,52 @@ fn stdout(ran: std::io::Result<Output>) -> Result<Vec<u8>, String> {
         return Err(err.trim().to_string());
     }
     Ok(out.stdout)
+}
+
+/// How long a question Git answers from a few files may take: settings, rules, the index.
+const ANSWER: Duration = Duration::from_secs(10);
+
+/// Runs `command` with `input` on its stdin, for such a question: an error once [`ANSWER`] is over.
+pub fn answer(mut command: Command, input: &[u8]) -> Result<Output, String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("can't run git: {}", explain(&e)))?;
+    // A few names, less than a pipe holds. A Git that ended without reading them says why itself.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input);
+    }
+    let reader = |from: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut read = Vec::new();
+            from.map_or(Ok(0), |mut from| from.read_to_end(&mut read)).map(|_| read)
+        })
+    };
+    let out = reader(child.stdout.take().map(|out| Box::new(out) as _));
+    let err = reader(child.stderr.take().map(|err| Box::new(err) as _));
+    let until = Instant::now() + ANSWER;
+    let status = loop {
+        match child.try_wait().map_err(|e| format!("can't wait for git: {e}"))? {
+            Some(status) => break status,
+            None if Instant::now() < until => std::thread::sleep(Duration::from_millis(2)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Git gave no answer in {}s", ANSWER.as_secs()));
+            }
+        }
+    };
+    let read = |reader: std::thread::JoinHandle<std::io::Result<Vec<u8>>>| match reader.join() {
+        Ok(read) => read.map_err(|e| format!("can't read git's answer: {e}")),
+        Err(_) => Err("can't read git's answer".into()),
+    };
+    Ok(Output {
+        status,
+        stdout: read(out)?,
+        stderr: read(err)?,
+    })
 }
 
 /// The path the user's own settings have for `key` in the repository at `dir`, a folder of `checkout`, whatever the
@@ -141,6 +193,9 @@ fn prepared(dir: &Path, checkout: &Path, args: &[&str], env: &[(&str, &Path)]) -
     Ok(command)
 }
 
+/// The variables that send Git to another repository, folder of files, or index than the one it's run for.
+pub(super) const NAMES_ANOTHER: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+
 /// Git in `dir` with what holds for every command.
 fn base(dir: &Path, env: &[(&str, &Path)]) -> Command {
     let mut command = crate::processes::command("git");
@@ -153,15 +208,13 @@ fn base(dir: &Path, env: &[(&str, &Path)]) -> Command {
         command.args(["-c", setting]);
     }
     // The repository is the one at `dir`, whatever this process inherited.
-    for inherited in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
+    let parts = [
         "GIT_COMMON_DIR",
         "GIT_OBJECT_DIRECTORY",
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_NAMESPACE",
-    ] {
+    ];
+    for inherited in NAMES_ANOTHER.into_iter().chain(parts) {
         command.env_remove(inherited);
     }
     command
@@ -224,14 +277,15 @@ struct Filter {
 
 impl Settings {
     fn read(dir: &Path, checkout: &Path, env: &[(&str, &Path)]) -> Result<Self, String> {
-        let out = base(dir, env)
+        let mut command = base(dir, env);
+        command
             .args(["config", "--null", "--show-scope", "--show-origin", "--get-regexp"])
-            .arg(r"^(filter|hook|lfs)\.")
-            .output();
-        match out {
+            .arg(r"^(filter|hook|lfs)\.");
+        let out = answer(command, b"")?;
+        match out.status.code() {
             // None set.
-            Ok(out) if out.status.code() == Some(1) => Ok(Self::default()),
-            ran => Ok(Self::parse(&stdout(ran)?, &agents_folders(checkout))),
+            Some(1) => Ok(Self::default()),
+            _ => Ok(Self::parse(&stdout(Ok(out))?, &agents_folders(checkout))),
         }
     }
 

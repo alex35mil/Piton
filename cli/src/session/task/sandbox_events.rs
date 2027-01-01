@@ -65,7 +65,8 @@ impl SessionTask {
                     .as_ref()
                     .map(|c| c.persist_lift(scope, &network_entry(&to)));
                 match saved {
-                    Some(Ok(file)) => {
+                    Some(Ok((file, added))) => {
+                        self.tell_rule_added(added);
                         crate::log!(
                             "session {key}: saved `{}` in {}",
                             network_entry(&to).entry(),
@@ -449,12 +450,13 @@ impl SessionTask {
                 let Some(commands) = &mut self.commands else { return };
                 let entry = offer.at(grant_scope(scope)).clone();
                 match commands.persist_lift(scope, &entry) {
-                    Ok(path) => {
+                    Ok((path, added)) => {
                         crate::log!("session {key}: saved `{}` in {}", entry.entry(), path.display());
                         // Later bash calls get it now, as after a restart.
                         if let Err(e) = commands.add_saved_entry(&entry, &path) {
                             crate::log!("session {key}: the saved entry doesn't resolve for commands: {e}");
                         }
+                        self.tell_rule_added(added);
                         // pi's own sandbox gets it now, for the session; new sessions read the entry. The block isn't
                         // asked about again: the entry covers it from now on.
                         if let Some(lift) = live {

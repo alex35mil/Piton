@@ -50,7 +50,8 @@ every new file.
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
 - **Whose a settings file is** has one owner per step: `config/read/ownership.rs` reads where a file came from (the file system and
   Git), `trust` joins that with what's recorded and the user's answers (`WorkspaceTrust`), and every resolution takes the result
-  (`config::KeptGrants`). Nothing else asks Git about a settings file; a session is told by the daemon (`facts`).
+  (`config::KeptGrants`). Nothing else asks Git whose a settings file is; a session is told by the daemon (`facts`). Whether Git
+  could pick one up when it's written is `project/private_files.rs`'s question.
   fnox's files follow the same steps: `launch/fnox_files.rs` has which ones apply, what they'd do, and the folder fnox runs in.
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.
@@ -67,7 +68,8 @@ every new file.
   `state/conversations.rs` (the pi files it's on or left, and whose each is). Whose checkout is at a path: `project/place.rs` (`CheckoutPlace`, made only by looking) and
   `daemon/places.rs` (how each caller's path is read), the only places in the daemon that resolve one: anything that launches,
   reads trust or settings, or records a folder takes a `CheckoutPlace`, and no caller compares or canonicalizes a path to
-  find a project. The source's branch after shipping:
+  find a project. What Git must never pick up (work files in `.piton/.local/`, local settings): `project/private_files.rs`, the
+  only way to write one. The source's branch after shipping:
   `project/update.rs` (the rules, which new workers share), `daemon/source_updates.rs`, `agent/source_updates.rs`
   (the request and its question). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,

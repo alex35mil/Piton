@@ -92,8 +92,19 @@ export function writeConfig(dir: string, changes: Record<string, unknown>, local
         if (!local) trustRepository(sourceOf(dir))
     }
     if (local) args.push("--local")
+    // A project's local file is written as a person would by hand: `piton config set` also makes Git ignore it.
+    const byHand = local && dir !== "global" && dir !== "host"
+    if (byHand) args.push("--dry-run")
     try {
-        execFileSync(process.env[BIN_ENV]!, args, { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] })
+        const output = execFileSync(process.env[BIN_ENV]!, args, {
+            encoding: "utf-8",
+            stdio: ["ignore", "pipe", "pipe"],
+        })
+        if (byHand) {
+            const planned = JSON.parse(output) as { path: string; content: string | null }
+            fs.mkdirSync(path.dirname(planned.path), { recursive: true })
+            if (planned.content !== null) fs.writeFileSync(planned.path, planned.content)
+        }
     } catch (error) {
         const failure = error as { stdout?: string; stderr?: string }
         throw new Error(`writeConfig: ${failure.stdout || failure.stderr}`)

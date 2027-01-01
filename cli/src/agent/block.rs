@@ -65,29 +65,31 @@ impl PersistScope {
     }
 
     /// Saves an "always" answer about what a session's agent may do: `[sessions.permissions] <permission> = "allow"` in
-    /// this scope's file, for the project at `source`. Returns the file.
+    /// this scope's file, for the project at `source`. Returns the file, and what the user is told when Git had to be made
+    /// to ignore it.
     pub fn allow(
         self,
         paths: &crate::config::Paths,
         source: &Path,
         permission: crate::config::SessionPermission,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<(PathBuf, Option<crate::project::private_files::RuleAdded>), String> {
         use crate::config::{KeyChange, KeyPath};
         let file = self.file(paths, source);
         let path = file.path(paths).map_err(|e| e.to_string())?;
-        file.write(
-            paths,
-            &[KeyChange {
-                key: KeyPath::parse(&permission.path())?,
-                value: Some(serde_json::json!("allow")),
-            }],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(path)
+        let added = file
+            .write(
+                paths,
+                &[KeyChange {
+                    key: KeyPath::parse(&permission.path())?,
+                    value: Some(serde_json::json!("allow")),
+                }],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok((path, added))
     }
 
     /// [`Self::allow`], its outcome in the daemon's log: the answer holds for this request whether or not it's saved, and
-    /// the user is told when it isn't.
+    /// the user is told when it isn't, or when Git had to be made to ignore the file.
     pub fn allow_logged(
         self,
         daemon: &crate::daemon::Daemon,
@@ -97,13 +99,15 @@ impl PersistScope {
     ) {
         let key = permission.path();
         match self.allow(&daemon.config().paths, source, permission) {
-            Ok(file) => crate::log!("session {session}: saved `{key} = \"allow\"` in {}", file.display()),
+            Ok((file, added)) => {
+                crate::log!("session {session}: saved `{key} = \"allow\"` in {}", file.display());
+                if let Some(added) = added {
+                    daemon.warn_session(session, added.to_string());
+                }
+            }
             Err(e) => {
                 crate::log!("session {session}: couldn't save `{key} = \"allow\"`: {e}");
-                if let Some(handle) = daemon.session(session) {
-                    let notice = format!("Allowed this time, but it couldn't be saved: {e}");
-                    let _ = handle.tx.send(crate::session::SessionCmd::Notice(notice));
-                }
+                daemon.warn_session(session, format!("Allowed this time, but it couldn't be saved: {e}"));
             }
         }
     }
