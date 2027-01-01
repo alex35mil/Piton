@@ -212,7 +212,7 @@ await runCases({
         await until(async () => (await entry(c, late)).state === "failed", "it did not fail");
         renameSync(join(ctx.dir, "gone.git"), join(ctx.dir, "origin.git"));
         const project = await projectID(c, path);
-        const { chat } = await c.req("chat.open", { scope: { kind: "project", project } });
+        const { chat } = await c.req("chat.open", { subject: { kind: "project", project } });
         const target = { kind: "new_session", project: path, checkout: { kind: "source" }, runtime: "host", item: { id: "github:o/r#10", title: "Kept" } };
         const kept = (await c.req("draft.save", { draft: "kept", target, text: "typed before", at: 1 })).draft.target;
         // An agent that goes on working while its project is moved, and an item for it to start.
@@ -352,7 +352,7 @@ await runCases({
         const { path, swap } = await contested(ctx);
         const c = viewClient(socket(ctx));
         const project = await projectID(c, path);
-        const { chat } = await c.req("chat.open", { scope: { kind: "project", project } });
+        const { chat } = await c.req("chat.open", { subject: { kind: "project", project } });
         const { token, relay } = await piSession(c, path);
         const before = (await c.req("sessions.list")).sessions.length;
         swap();
@@ -388,7 +388,7 @@ await runCases({
         await refused(c, "session.resume", { session: key });
         await refused(c, "project.workers", { project });
         await refused(c, "project.sessions", { project });
-        await refused(c, "chat.open", { scope: { kind: "project", project } });
+        await refused(c, "chat.open", { subject: { kind: "project", project } });
         await refused(c, "session.create", { draft: "kept", expected: kept });
         await refused(c, "draft.retarget", { draft: "kept", target: { ...kept, runtime: "sandbox" } });
         await refused(c, "session.create", { target: kept, text: "at once" });

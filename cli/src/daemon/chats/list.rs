@@ -9,6 +9,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -20,8 +21,8 @@ use super::{
     parents::parent_kind,
 };
 use crate::{
-    chat::{Chat, ChatId, ChatScope},
-    project::identity::ProjectRef,
+    chat::{Chat, ChatId, ChatSubject},
+    project::identity::ProjectId,
     relations::{ParentKind, ParentRecord},
     session::{
         self, SessionEntry,
@@ -34,7 +35,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatEntry {
     pub chat: ChatId,
-    pub scope: ChatScope<ProjectRef>,
+    pub subject: ChatSubject,
     /// When it was created, Unix milliseconds: a parent's group takes its place from it (`session::groups`), and the
     /// apps get it with the group.
     #[serde(skip)]
@@ -62,36 +63,43 @@ pub struct ChatEntry {
     pub models: crate::chat::models::ChatModelsView,
 }
 
-/// The favorite projects, as the list marks them: which checkout a favorite is takes Git.
+/// The favorite projects, as the list marks them: which project a favorite folder has takes Git.
 #[derive(Default)]
 pub(in crate::daemon) struct Favorites {
-    /// The favorites the configuration named when they were looked at, and whether each was a checkout.
-    looked: Vec<(PathBuf, bool)>,
-    sources: BTreeSet<PathBuf>,
+    /// The favorites the configuration named when they were looked at, and what was there.
+    looked: Vec<(PathBuf, GitFolder)>,
+    /// Each with where its source is.
+    projects: BTreeMap<ProjectId, PathBuf>,
 }
 
-/// The name the apps show for a chat of `scope`: "Assistant" for the app's; "‹project›'s agent" for a project's (a bare
+/// Which repository is in a folder, as far as the file system says without reading it: its Git folder's volume and number, or
+/// none. Another one put there has others.
+type GitFolder = Option<(u64, u64)>;
+
+fn git_folder(path: &Path) -> GitFolder {
+    path.join(".git")
+        .metadata()
+        .ok()
+        .map(|folder| (folder.dev(), folder.ino()))
+}
+
+/// The name the apps show for a chat about `subject`: "Assistant" for the app's; "‹project›'s agent" for a project's (a bare
 /// apostrophe after a name ending in "s"; "agent" lowercase, so it reads with a lowercase project name); a parent's own
 /// title.
-pub fn chat_name(scope: &ChatScope) -> String {
-    match scope {
-        ChatScope::App => "Assistant".into(),
-        ChatScope::Project { project: source } => {
-            let project = project_name(source);
+pub fn chat_name(subject: &ChatSubject) -> String {
+    match subject {
+        ChatSubject::App => "Assistant".into(),
+        // Nothing shows one yet.
+        ChatSubject::Scope { scope } => format!("scope {}", scope.0),
+        ChatSubject::Project { project } => {
+            let project = &project.name;
             match project.ends_with('s') || project.ends_with('S') {
                 true => format!("{project}' agent"),
                 false => format!("{project}'s agent"),
             }
         }
-        ChatScope::Parent { item, .. } => item.title.clone(),
+        ChatSubject::Parent { item, .. } => item.title.clone(),
     }
-}
-
-fn project_name(source: &Path) -> String {
-    source
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| source.display().to_string())
 }
 
 /// When a chat's conversation last moved: its newest message across its chain.
@@ -131,40 +139,41 @@ impl Daemon {
         let mut defaults = BTreeMap::new();
         let mut entries: Vec<ChatEntry> = chats
             .into_iter()
-            .filter_map(|chat| {
-                let scope = chat.scope.shown(|source| self.project_ref(source))?;
+            .map(|chat| {
                 let defaults = defaults
-                    .entry(chat.scope.source().map(Path::to_path_buf))
-                    .or_insert_with(|| self.shown_defaults(&chat.scope));
-                Some(ChatEntry {
-                    scope,
-                    name: chat_name(&chat.scope),
-                    parent: match &chat.scope {
-                        ChatScope::Parent { project: source, .. } => parent_kind(
+                    .entry(chat.subject.project_id())
+                    .or_insert_with(|| self.shown_defaults(&chat.subject));
+                ChatEntry {
+                    name: chat_name(&chat.subject),
+                    parent: match &chat.subject {
+                        ChatSubject::Parent { project, .. } => parent_kind(
                             &chat,
-                            parents.entry(source.clone()).or_insert_with(|| self.parents(source)),
+                            parents
+                                .entry(project.path.clone())
+                                .or_insert_with(|| self.parents(&project.path)),
                         ),
-                        ChatScope::App | ChatScope::Project { .. } => None,
+                        ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
                     },
                     session: chat.session.and_then(|key| sessions.remove(&key)),
                     message_at: message_at(&chat),
                     gates: defaults.gates(&chat),
                     models: defaults.models(&chat),
-                    favorite: match &chat.scope {
-                        ChatScope::Project { project: source } => favorites.contains(source),
-                        ChatScope::App | ChatScope::Parent { .. } => false,
+                    favorite: match &chat.subject {
+                        ChatSubject::Project { project } => favorites.contains(&project.id),
+                        ChatSubject::App | ChatSubject::Parent { .. } | ChatSubject::Scope { .. } => false,
                     },
                     chat: chat.id,
                     created_at: chat.created_at,
-                })
+                    subject: chat.subject,
+                }
             })
             .collect();
         entries.sort_by(|a, b| {
-            let rank = |scope: &ChatScope<ProjectRef>| match scope {
-                ChatScope::App => 0,
-                ChatScope::Project { .. } | ChatScope::Parent { .. } => 1,
+            let rank = |subject: &ChatSubject| match subject {
+                ChatSubject::App => 0,
+                ChatSubject::Project { .. } | ChatSubject::Parent { .. } | ChatSubject::Scope { .. } => 1,
             };
-            (rank(&a.scope), a.name.to_lowercase(), a.chat).cmp(&(rank(&b.scope), b.name.to_lowercase(), b.chat))
+            (rank(&a.subject), a.name.to_lowercase(), a.chat).cmp(&(rank(&b.subject), b.name.to_lowercase(), b.chat))
         });
         entries
     }
@@ -173,36 +182,36 @@ impl Daemon {
     pub(in crate::daemon) fn parent_chats(entries: &[ChatEntry]) -> ParentChats {
         entries
             .iter()
-            .filter_map(|entry| match &entry.scope {
-                ChatScope::Parent { project, item } => Some((
-                    (project.path.clone(), item.id.clone()),
+            .filter_map(|entry| match &entry.subject {
+                ChatSubject::Parent { project, item } => Some((
+                    (project.id, item.id.clone()),
                     GroupHead {
                         chat: entry.chat,
                         created_at: entry.created_at,
                     },
                 )),
-                ChatScope::App | ChatScope::Project { .. } => None,
+                ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
             })
             .collect()
     }
 
-    /// The favorites the configuration names, and whether each is a checkout now, by the file system alone.
-    fn favorite_places(&self) -> Vec<(PathBuf, bool)> {
+    /// The favorites the configuration names, and what's there now, by the file system alone.
+    fn favorite_places(&self) -> Vec<(PathBuf, GitFolder)> {
         let config = self.config();
         config
             .favorites
             .iter()
             .map(|f| crate::config::expand_home(f, &config.paths.home))
             .map(|path| {
-                let there = path.join(".git").exists();
+                let there = git_folder(&path);
                 (path, there)
             })
             .collect()
     }
 
-    /// The favorites' source checkouts, for the list: as they were looked at last. When one came or went since (a volume
-    /// that wasn't mounted), they're looked at again in the background, and the list is sent again.
-    fn shown_favorites(self: &Arc<Self>) -> BTreeSet<PathBuf> {
+    /// The favorite projects, for the list: as they were looked at last. When one came or went since (a volume
+    /// that wasn't mounted, another repository in its folder), they're looked at again in the background, and the list is sent again.
+    fn shown_favorites(self: &Arc<Self>) -> BTreeSet<ProjectId> {
         let places = self.favorite_places();
         let mut favorites = lock(&self.favorites);
         if favorites.looked != places {
@@ -214,27 +223,25 @@ impl Daemon {
             });
         }
         favorites
-            .sources
+            .projects
             .iter()
-            .filter(|source| source.join(".git").exists())
-            .cloned()
+            .filter(|(_, source)| source.join(".git").exists())
+            .map(|(project, _)| *project)
             .collect()
     }
 
-    /// Looks at the favorites, with Git: their source checkouts, kept for the list. One that isn't a checkout under the
-    /// roots is left out.
-    fn favorite_sources(&self) -> BTreeSet<PathBuf> {
+    /// Looks at the favorites, with Git: the projects whose repositories are there, kept for the list. One that isn't a
+    /// checkout under the roots is left out.
+    fn favorite_projects(&self) -> Vec<ProjectId> {
         let looked = self.favorite_places();
-        let sources: BTreeSet<PathBuf> = looked
+        let projects: BTreeMap<ProjectId, PathBuf> = looked
             .iter()
             .filter_map(|(path, _)| self.found_place(path, Caller::Apps).ok())
-            .map(|place| place.source().to_path_buf())
+            .filter_map(|place| Some((self.project_of(&place).ok()?.project?, place.source().to_path_buf())))
             .collect();
-        *lock(&self.favorites) = Favorites {
-            looked,
-            sources: sources.clone(),
-        };
-        sources
+        let found = projects.keys().copied().collect();
+        *lock(&self.favorites) = Favorites { looked, projects };
+        found
     }
 
     /// Saves the Assistant, a chat for every favorite project and every project with a session of the user's that isn't
@@ -242,11 +249,9 @@ impl Daemon {
     /// saving one starts no pi. Run at start, after the configuration changes, and after the relations change (each
     /// sends the list after). A failure is logged; the list shows what's saved.
     pub(in crate::daemon) fn ensure_listed_chats(&self) {
-        let favorites = self
-            .favorite_sources()
-            .into_iter()
-            .map(|source| ChatScope::Project { project: source });
-        let worked_in: BTreeSet<PathBuf> = self
+        let favorites = self.favorite_projects();
+        let projects = self.session_projects();
+        let worked_in: BTreeSet<ProjectId> = self
             .records
             .standalone()
             .into_iter()
@@ -259,51 +264,42 @@ impl Daemon {
                     worker: session::WorkerPlacement::Archived { .. },
                 } => false,
             })
-            .map(|record| record.project)
+            .filter_map(|record| projects.get(&record.key).map(|project| project.id))
             .collect();
-        let parents = self.recorded_parent_scopes();
-        let scopes: Vec<ChatScope> = std::iter::once(ChatScope::App)
-            .chain(favorites)
-            .chain(
-                worked_in
-                    .into_iter()
-                    .map(|source| ChatScope::Project { project: source }),
-            )
-            .chain(parents)
+        let projects = favorites.into_iter().chain(worked_in);
+        let subjects: Vec<ChatSubject<ProjectId>> = std::iter::once(ChatSubject::App)
+            .chain(projects.map(|project| ChatSubject::Project { project }))
+            .chain(self.recorded_parents())
             .collect();
-        self.save_listed_chats(scopes);
+        self.save_listed_chats(subjects);
     }
 
     /// Saves the chat of the project a new session of the user's runs in, when it has none, so the list has it; the
     /// caller sends the list after.
-    pub(in crate::daemon) fn ensure_project_chat(&self, source: &Path) {
-        self.save_listed_chats([ChatScope::Project {
-            project: source.to_path_buf(),
-        }]);
+    pub(in crate::daemon) fn ensure_project_chat(&self, project: ProjectId) {
+        self.save_listed_chats([ChatSubject::Project { project }]);
     }
 
-    /// Saves each of `scopes`' chats that has none; saving one starts no pi. A failure is logged.
-    fn save_listed_chats(&self, scopes: impl IntoIterator<Item = ChatScope>) {
+    /// Saves the chat about each of `subjects` that has none; saving one starts no pi. A failure is logged.
+    fn save_listed_chats(&self, subjects: impl IntoIterator<Item = ChatSubject<ProjectId>>) {
         let now = session::now_ms();
         let state = lock(&self.state);
-        for scope in scopes {
-            match state.chat_known(&scope) {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(e) => {
-                    crate::log!("chats: can't read {}: {e}", scope.key());
-                    continue;
-                }
-            }
-            if let Err(e) = state.chat_for(&scope, now) {
-                crate::log!("chats: can't save {}: {e}", scope.key());
+        for subject in subjects {
+            let saved = match state.chat_about(&subject) {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => state.chat_for(&subject, now).map(drop),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = saved {
+                crate::log!("chats: can't save the one about {subject:?}: {e}");
             }
         }
     }
 
-    /// A chat scope for every Epic and parent Task the relations record as still going (not Done or Canceled), in every
-    /// project. A finished one's chat is listed only if it was saved before (opened, or used).
-    fn recorded_parent_scopes(&self) -> Vec<ChatScope> {
+    /// Every Epic and parent Task the relations record as still going (not Done or Canceled), in every project. A finished
+    /// one's chat is listed only if it was saved before (opened, or used). The relations are a path's: where two projects'
+    /// repositories were, they don't say whose a parent is, so its chat is saved once it's opened or started.
+    fn recorded_parents(&self) -> Vec<ChatSubject<ProjectId>> {
         let sources = match lock(&self.state).workflow_entity_sources() {
             Ok(sources) => sources,
             Err(e) => {
@@ -313,12 +309,14 @@ impl Daemon {
         };
         sources
             .into_iter()
-            .flat_map(|source| {
+            .filter(|source| !self.ambiguous(source))
+            .filter_map(|source| Some((self.project_ref(&source)?.id, source)))
+            .flat_map(|(project, source)| {
                 self.parents(&source)
                     .into_iter()
                     .filter(ParentRecord::open)
-                    .map(move |parent| ChatScope::Parent {
-                        project: source.clone(),
+                    .map(move |parent| ChatSubject::Parent {
+                        project,
                         item: crate::relations::TrackerItem {
                             id: parent.item,
                             reference: parent.reference,
@@ -334,25 +332,26 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::tests::project;
 
     #[test]
     fn names() {
-        assert_eq!(chat_name(&ChatScope::App), "Assistant");
+        assert_eq!(chat_name(&ChatSubject::App), "Assistant");
         assert_eq!(
-            chat_name(&ChatScope::Project {
-                project: "/p/kiddo".into()
+            chat_name(&ChatSubject::Project {
+                project: project(1, "/p/kiddo")
             }),
             "kiddo's agent"
         );
         assert_eq!(
-            chat_name(&ChatScope::Project {
-                project: "/p/Notes".into()
+            chat_name(&ChatSubject::Project {
+                project: project(1, "/p/Notes")
             }),
             "Notes' agent"
         );
         assert_eq!(
-            chat_name(&ChatScope::Parent {
-                project: "/p/kiddo".into(),
+            chat_name(&ChatSubject::Parent {
+                project: project(1, "/p/kiddo"),
                 item: crate::relations::TrackerItem {
                     id: "github:me/kiddo#92".parse().unwrap(),
                     reference: Some("#92".into()),
@@ -365,8 +364,26 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_with_another_repository_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let [app, other, away] = ["app", "other", "away"].map(|name| dir.path().join(name));
+        for path in [&app, &other] {
+            std::fs::create_dir_all(path.join(".git")).unwrap();
+        }
+        let mine = git_folder(&app);
+        std::fs::rename(&app, &away).unwrap();
+        assert_eq!(git_folder(&app), None);
+        std::fs::rename(&other, &app).unwrap();
+        assert!(git_folder(&app).is_some_and(|theirs| Some(theirs) != mine));
+        std::fs::rename(&app, &other).unwrap();
+        std::fs::rename(&away, &app).unwrap();
+        assert_eq!(git_folder(&app), mine);
+    }
+
+    #[test]
     fn the_last_message_is_the_newest_across_the_chain() {
         let link = |last: Option<u64>| crate::chat::ChainLink {
+            place: 0,
             file: "/f".into(),
             started_at: 0,
             reason: None,
@@ -376,7 +393,7 @@ mod tests {
         };
         let chat = Chat {
             id: 1,
-            scope: ChatScope::App,
+            subject: ChatSubject::App,
             created_at: 0,
             session: None,
             chain: vec![link(Some(5)), link(Some(9)), link(None)],

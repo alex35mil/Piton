@@ -47,7 +47,7 @@ enum ListedSessions {
 
     static let flag: @Sendable (String) -> [String: JSON] = { ["flag": .object(["key": .string($0)])] }
 
-    static let projectChat = ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app's agent")
+    static let projectChat = ChatEntry(chat: 2, subject: .project(.at("/p/app")), name: "app's agent")
 
     /// An Epic of `/p/app` with a chat, over `children`.
     static func epic(_ children: [SessionGroup.Child]) -> SessionGroup {
@@ -59,7 +59,7 @@ enum ListedSessions {
     static func epicChat(_ session: SessionEntry? = nil) -> ChatEntry {
         ChatEntry(
             chat: 3,
-            scope: .parent(
+            subject: .parent(
                 .at("/p/app"), item: SessionItem(id: "github:me/app#10", reference: "#10", title: "Rollout")),
             name: "Rollout", parentKind: .epic, session: session)
     }
@@ -97,14 +97,35 @@ enum ListedSessions {
         ])
     #expect(unfolded.projects[0].fold?.unfolded == true)
     // What the list scrolls to.
-    #expect(folded.id(of: .chat(3)) == "group:github:me/app#10")
+    #expect(folded.id(of: .chat(3)) == "chat:3")
     #expect(folded.id(of: .chat(2)) == "chat:2")
     #expect(folded.id(of: .session(40)) == "session:40")
     #expect(folded.id(of: .draft("d")) == "d")
     #expect(folded.id(of: .chat(9)) == nil)
 }
 
-/// Another project can have a project's path by now, and the path's chat with it: the earlier one's threads stay listed.
+/// Two projects that had one folder work on the same Epic: each chat is a row of its own, which the keys reach and the list
+/// scrolls to.
+@Test func twoProjectsChatsForOneEpicAreTwoRows() throws {
+    let projects = [1, 2].map { ProjectRef(id: $0, name: "app", path: "/p/app") }
+    let item = SessionItem(id: "github:me/app#10", reference: "#10", title: "Rollout")
+    let session = try ListedSessions.session(40, ListedSessions.stopped)
+    let chats = projects.map {
+        ChatEntry(
+            chat: 10 + $0.id, subject: .parent($0, item: item), name: "Rollout", parentKind: .epic, session: session)
+    }
+    let groups = chats.map {
+        SessionGroup(
+            parent: .init(id: item.id, reference: "#10", title: "Rollout", kind: .epic), chat: $0.chat, createdAt: 50,
+            children: [])
+    }
+    let content = SessionListContent(
+        Store.group([], groups: groups, chats: chats), unfolded: [], shipped: .whole)
+    #expect(content.order == [.chat(12), .chat(11)])
+    #expect(content.order.map(content.id(of:)) == ["chat:12", "chat:11"])
+}
+
+/// A project's chat can be missing (the host couldn't read it): its threads stay listed, under their own project.
 @Test func threadsOfAProjectWhosePathAnotherHasStayInTheList() throws {
     let earlier = ProjectRef(id: 1, name: "app", path: "/p/app")
     let now = ProjectRef(id: 2, name: "app", path: "/p/app")
@@ -116,7 +137,7 @@ enum ListedSessions {
             try ListedSessions.thread(21, ListedSessions.stopped.merging(of(earlier)) { $1 }),
             try ListedSessions.thread(30, of(now)),
         ],
-        chats: [ChatEntry(chat: 2, scope: .project(now), name: "app's agent")])
+        chats: [ChatEntry(chat: 2, subject: .project(now), name: "app's agent")])
     let content = SessionListContent(groups, unfolded: [], shipped: .whole)
     #expect(content.projects.map(\.id) == [2, 1], "always in one order")
     #expect(content.projects.map(\.order) == [[.chat(2), .session(30)], [.session(20)]])

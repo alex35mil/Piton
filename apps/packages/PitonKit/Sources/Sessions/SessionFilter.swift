@@ -205,7 +205,7 @@ struct SessionListFacts: Sendable, Hashable {
 
     /// A chat matches as its session does; one that never ran has only its project and its name.
     init(_ chat: ChatEntry, project: ProjectRef, in parents: [String], now: Date, calendar: Calendar) {
-        let reference: String? = if case .parent(_, let item) = chat.scope { item.reference } else { nil }
+        let reference: String? = if case .parent(_, let item) = chat.subject { item.reference } else { nil }
         let texts = [chat.name, reference].compactMap { $0 } + parents
         guard let session = chat.session else {
             self.init(

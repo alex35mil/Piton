@@ -13,7 +13,7 @@ import pitonContext, {
     PITON_NOTES_BUDGET,
     renderPitonContext,
 } from "../extensions/piton-context/index.ts"
-import { type FactScope } from "../extensions/__lib/agent.ts"
+import { type FactSubject } from "../extensions/__lib/agent.ts"
 import { roleContribution } from "../extensions/chat/role.ts"
 import { messagesNote } from "../extensions/messages/index.ts"
 import { subscriptionsLine } from "../extensions/messages/subscriptions.ts"
@@ -101,28 +101,30 @@ describe("Piton context section", () => {
         assert.equal(notesBytes([note("a", 1, "abc"), user]), 3)
     })
 
-    it("keeps every note this package contributes within the budget, in every chat's scope", () => {
-        const scopes: FactScope[] = [
+    it("keeps every note this package contributes within the budget, in every chat's subject", () => {
+        const subjects: FactSubject[] = [
             { kind: "app" },
             { kind: "project", source: "/repo" },
             { kind: "parent", source: "/repo", item: { id: "github:o/r#1", title: "E" } },
         ]
-        for (const scope of scopes) {
+        for (const subject of subjects) {
             const { pi } = fakePi()
             registerIntegrations({ ...pi, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI)
             // A chat adds its role, and every session the messages note, to the workflows'.
             // The default role is the longest: no file of the user's replaces it.
-            contributeToPitonContext(pi, () => roleContribution(scope, () => ({ kind: "read", files: { append: [] } })))
+            contributeToPitonContext(pi, () =>
+                roleContribution(subject, () => ({ kind: "read", files: { append: [] } })),
+            )
             // A parent's chat also hears which events it subscribed to: its longest note.
             contributeToPitonContext(pi, () =>
-                messagesNote(scope.kind === "parent" ? subscriptionsLine(["in_progress", "in_review"]) : undefined),
+                messagesNote(subject.kind === "parent" ? subscriptionsLine(["in_progress", "in_review"]) : undefined),
             )
             // The workflows contribute in a workspace that uses them; the test runtime's settings have them on.
             const contributions = gatherContributions(pi, process.cwd())
             assert.ok(contributions.some((contribution) => contribution.id === "workflows"))
             assert.ok(contributions.some((contribution) => contribution.id === "chat-role"))
             const bytes = notesBytes(contributions)
-            assert.ok(bytes <= PITON_NOTES_BUDGET, `${scope.kind}: notes take ${bytes} bytes`)
+            assert.ok(bytes <= PITON_NOTES_BUDGET, `${subject.kind}: notes take ${bytes} bytes`)
         }
     })
 })

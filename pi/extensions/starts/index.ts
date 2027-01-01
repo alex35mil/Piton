@@ -107,7 +107,7 @@ export function registerStartTools(
         case "thread":
             break
         case "chat":
-            switch (owner.scope.kind) {
+            switch (owner.subject.kind) {
                 case "app":
                     return
                 case "project":

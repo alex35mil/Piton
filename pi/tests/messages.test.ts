@@ -267,14 +267,14 @@ describe("another agent's conversation", () => {
 })
 
 describe("child event subscriptions", () => {
-    function chat(scope: ChatAgent, answer: SubscriptionsOutcome) {
+    function chat(subject: ChatAgent, answer: SubscriptionsOutcome) {
         const registered: ToolDefinition[] = []
         const calls: unknown[] = []
         const subscriptions = new Subscriptions(async () => [])
         registerSubscriptionTools(
             { registerTool: (t: ToolDefinition) => void registered.push(t) } as unknown as ExtensionAPI,
             session,
-            scope,
+            subject,
             subscriptions,
             async (_s, change, events: ChildEvent[]) => {
                 calls.push({ [change]: events })

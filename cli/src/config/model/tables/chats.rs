@@ -183,21 +183,21 @@ impl TableValue for ChatsTable {
     /// Counts of zero can't run a chat: a zero budget would rotate after every run, and a zero cap carries nothing.
     fn check(&self) -> Result<(), Issue> {
         let zero = |keys: &[&str]| Err(Issue::new(Key::of(keys), "must be more than 0"));
-        for (scope, chat) in [("assistant", &self.assistant), ("project", &self.project)] {
+        for (kind, chat) in [("assistant", &self.assistant), ("project", &self.project)] {
             if chat.context_budget == Some(ContextBudget::Tokens(0)) {
-                return zero(&["chats", scope, "context_budget"]);
+                return zero(&["chats", kind, "context_budget"]);
             }
             if chat.carry_over.message_length == Some(0) {
-                return zero(&["chats", scope, "carry_over", "message_length"]);
+                return zero(&["chats", kind, "carry_over", "message_length"]);
             }
             if chat.history_search.results == Some(0) {
-                return zero(&["chats", scope, "history_search", "results"]);
+                return zero(&["chats", kind, "history_search", "results"]);
             }
             if chat.history_search.result_length == Some(0) {
-                return zero(&["chats", scope, "history_search", "result_length"]);
+                return zero(&["chats", kind, "history_search", "result_length"]);
             }
             if chat.memory.budget == Some(0) {
-                return zero(&["chats", scope, "memory", "budget"]);
+                return zero(&["chats", kind, "memory", "budget"]);
             }
         }
         if self.workstream.memory.budget == Some(0) {

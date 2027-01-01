@@ -1,5 +1,5 @@
-//! Chats: standing conversations the daemon keeps for a scope (the app, a project, a parent: an Epic or a parent
-//! Task). A chat is opened, not created: it exists for its scope and starts pi on its first prompt. Its pi sessions are
+//! Chats: standing conversations the daemon keeps, each about one subject (the app, a project, a parent: an Epic or a parent
+//! Task). A chat is opened, not created: it exists for its subject and starts pi on its first prompt. Its pi sessions are
 //! internal, owned by the chat (`session::Owner::Chat`). App and project chats run a chain of pi files, rotated
 //! ([`rotation`]) and archived ([`archive`]); a parent chat keeps one. Each has an essential memory ([`memory`]). The
 //! user's messages carry a stamp for the agent ([`stamp`]). Its models follow the configured default or are its own
@@ -23,7 +23,7 @@ use crate::{
         ConfigDuration,
         tables::chats::{ChatsTable, WriteMode},
     },
-    project::identity::ProjectRef,
+    project::identity::{ProjectId, ProjectRef, ScopeId},
     relations::{ParentKind, TrackerItem},
     session::SessionKey,
 };
@@ -31,11 +31,11 @@ use crate::{
 /// A chat's identity in the state database.
 pub type ChatId = u64;
 
-/// What a chat is for. `P` is how its project is named: by its source checkout in the daemon and the database, whole
-/// (`ProjectRef`) in what the apps get, and by number (`ProjectId`) in what they ask for.
+/// What a chat is about. There's one chat for each. `P` is how its project is named: whole (`ProjectRef`) in the daemon and in
+/// what the apps get, by number (`ProjectId`), which is what it's found by, and by its source checkout in what an agent gets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ChatScope<P = PathBuf> {
+pub enum ChatSubject<P = ProjectRef> {
     /// Piton itself: help with the app and its configuration.
     App,
     Project {
@@ -46,51 +46,39 @@ pub enum ChatScope<P = PathBuf> {
         project: P,
         item: TrackerItem,
     },
+    /// A scope and its projects. Only the room for it: nothing opens one yet (#1089).
+    Scope {
+        scope: ScopeId,
+    },
 }
 
-impl<P> ChatScope<P> {
-    /// None for the Assistant.
+impl<P> ChatSubject<P> {
+    /// None for the Assistant and a scope.
     pub fn project(&self) -> Option<&P> {
         match self {
-            ChatScope::App => None,
-            ChatScope::Project { project } | ChatScope::Parent { project, .. } => Some(project),
+            ChatSubject::App | ChatSubject::Scope { .. } => None,
+            ChatSubject::Project { project } | ChatSubject::Parent { project, .. } => Some(project),
         }
-    }
-
-    /// The same scope with its project named another way, unless `name` can't.
-    pub fn try_named<Q, E>(self, name: impl FnOnce(P) -> Result<Q, E>) -> Result<ChatScope<Q>, E> {
-        Ok(match self {
-            ChatScope::App => ChatScope::App,
-            ChatScope::Project { project } => ChatScope::Project {
-                project: name(project)?,
-            },
-            ChatScope::Parent { project, item } => ChatScope::Parent {
-                project: name(project)?,
-                item,
-            },
-        })
     }
 }
 
-impl ChatScope {
-    /// What makes the chat one of a kind: two opens of the same scope find the same chat, whatever the item's title
-    /// is by then.
-    pub fn key(&self) -> String {
+impl ChatSubject {
+    /// The number of the project it's about.
+    pub fn project_id(&self) -> Option<ProjectId> {
+        self.project().map(|project| project.id)
+    }
+
+    /// The subject as an agent gets it: its project by where its source is, or was.
+    pub fn by_path(self) -> ChatSubject<PathBuf> {
         match self {
-            ChatScope::App => "app".into(),
-            ChatScope::Project { project: source } => format!("project:{}", source.display()),
-            ChatScope::Parent { project: source, item } => format!("parent:{}:{}", source.display(), item.id),
+            ChatSubject::App => ChatSubject::App,
+            ChatSubject::Project { project } => ChatSubject::Project { project: project.path },
+            ChatSubject::Parent { project, item } => ChatSubject::Parent {
+                project: project.path,
+                item,
+            },
+            ChatSubject::Scope { scope } => ChatSubject::Scope { scope },
         }
-    }
-
-    /// The project's source checkout; none for the Assistant.
-    pub fn source(&self) -> Option<&Path> {
-        self.project().map(PathBuf::as_path)
-    }
-
-    /// The scope as the apps get it, with `project_of` the project at a source; none when that finds none.
-    pub fn shown(&self, project_of: impl FnOnce(&Path) -> Option<ProjectRef>) -> Option<ChatScope<ProjectRef>> {
-        self.clone().try_named(|source| project_of(&source).ok_or(())).ok()
     }
 
     /// A thread's settings from its project's resolved `[chats]`.
@@ -125,9 +113,10 @@ impl ChatScope {
             })
         };
         match self {
-            ChatScope::App => rotating(&table.assistant),
-            ChatScope::Project { .. } => rotating(&table.project),
-            ChatScope::Parent { .. } => Settings::Parent(ParentSettings {
+            // A scope's has no settings of its own yet.
+            ChatSubject::App | ChatSubject::Scope { .. } => rotating(&table.assistant),
+            ChatSubject::Project { .. } => rotating(&table.project),
+            ChatSubject::Parent { .. } => Settings::Parent(ParentSettings {
                 timestamps: table.workstream.timestamps.unwrap_or(true),
                 memory: MemorySettings::of(&table.workstream.memory),
             }),
@@ -281,6 +270,10 @@ impl Rotation {
 /// One pi file of a chat's chain, and when it was the chat's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChainLink {
+    /// Its place in the chain, which its items are numbered by (`session::chat_base`): it never changes, and the next file
+    /// takes a later one.
+    #[serde(skip)]
+    pub place: usize,
     pub file: PathBuf,
     /// Unix milliseconds.
     pub started_at: u64,
@@ -302,7 +295,7 @@ pub struct ChainLink {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chat {
     pub id: ChatId,
-    pub scope: ChatScope,
+    pub subject: ChatSubject,
     /// When it was first saved, Unix milliseconds; never changes.
     pub created_at: u64,
     /// The session that runs it; none before its first prompt (and after its session was removed).
@@ -356,6 +349,16 @@ impl Chat {
         self.chain.last().filter(|link| link.ended_at.is_none())
     }
 
+    /// The place of the current link; while there's none, the next one's.
+    pub fn current_place(&self) -> usize {
+        self.current().map_or_else(|| self.next_place(), |link| link.place)
+    }
+
+    /// The place the chain's next file takes.
+    pub fn next_place(&self) -> usize {
+        self.chain.last().map_or(0, |link| link.place + 1)
+    }
+
     /// The link before the current session: the latest closed one with a message, for the next session's carry-over.
     pub fn previous(&self) -> Option<&ChainLink> {
         self.chain
@@ -365,7 +368,9 @@ impl Chat {
     }
 
     /// The chat's session moved to `file` at `now` (a rotation, or pi's own new conversation): the current link closes
-    /// and `file` starts a new one. A current link with no message was never written by pi, so it's dropped.
+    /// and `file` starts a new one. A current link with no message was never written by pi, so it's dropped. Back on an
+    /// earlier file, that link goes on as the last one: it keeps its newest message, and isn't in the archive until it's closed
+    /// again.
     pub fn file_changed(&mut self, file: &Path, now: u64) -> ChainChange {
         if self.current().is_some_and(|link| link.file == file) {
             return ChainChange::Same;
@@ -383,13 +388,21 @@ impl Chat {
             },
             Some(_) | None => None,
         };
+        let place = self.next_place();
+        let earlier = self.chain.iter().position(|link| link.file == file);
+        let earlier = earlier.map(|at| self.chain.remove(at));
         // A file after another is pi's own new conversation until the daemon's rotation says otherwise (`rotated`).
-        let reason = closed.as_ref().map(|_| Rotation::Pi);
+        let (started_at, reason) = match (&closed, &earlier) {
+            (Some(_), _) => (now, Some(Rotation::Pi)),
+            (None, Some(earlier)) => (earlier.started_at, earlier.reason),
+            (None, None) => (now, None),
+        };
         self.chain.push(ChainLink {
+            place,
             file: file.to_path_buf(),
-            started_at: now,
+            started_at,
             reason,
-            last_message_at: None,
+            last_message_at: earlier.and_then(|link| link.last_message_at),
             ended_at: None,
             indexed: false,
         });
@@ -434,7 +447,10 @@ impl Chat {
 pub enum ChatError {
     #[error("no chat {chat}")]
     Unknown { chat: ChatId },
-    /// A parent scope whose item the project's relations don't record as an Epic or parent Task.
+    /// A scope's chat: only the room for it is there.
+    #[error("a scope has no chat yet")]
+    NoScopeChat,
+    /// A parent whose item the project's relations don't record as an Epic or parent Task.
     #[error("{reference} isn't an Epic or a parent Task this project records")]
     NotAParent { reference: String },
     /// A parent chat keeps one session: it doesn't clear.
@@ -469,13 +485,22 @@ pub enum ChatError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Project `id`, whose source is at `path`.
+    pub(crate) fn project(id: u64, path: &str) -> ProjectRef {
+        ProjectRef {
+            id: ProjectId(id),
+            name: path.rsplit('/').next().unwrap().into(),
+            path: path.into(),
+        }
+    }
 
     fn chat() -> Chat {
         Chat {
             id: 1,
-            scope: ChatScope::App,
+            subject: ChatSubject::App,
             created_at: 0,
             session: None,
             chain: Vec::new(),
@@ -508,6 +533,37 @@ mod tests {
         assert_eq!(chat.previous().map(|l| l.file.as_path()), Some(Path::new("/b")));
         assert_eq!(chat.current().map(|l| l.file.as_path()), Some(Path::new("/c")));
         assert_eq!(chat.current().and_then(|l| l.last_message_at), None);
+    }
+
+    /// Back on an earlier file: it's there once, as the last, with its newest message and a place of its own.
+    #[test]
+    fn an_earlier_file_goes_on_as_the_last_one() {
+        let mut chat = chat();
+        for (file, at) in [("/a", 1), ("/b", 10)] {
+            chat.file_changed(Path::new(file), at);
+            chat.message_at(at + 1);
+        }
+        chat.chain[0].indexed = true;
+        let ChainChange::Rotated { closed } = chat.file_changed(Path::new("/a"), 20) else {
+            panic!("rotated")
+        };
+        assert_eq!(closed.file, Path::new("/b"));
+        let places: Vec<_> = chat.chain.iter().map(|l| (l.file.to_str().unwrap(), l.place)).collect();
+        assert_eq!(places, [("/b", 1), ("/a", 2)]);
+        assert_eq!((chat.current_place(), chat.next_place()), (2, 3));
+        let back = chat.current().unwrap();
+        assert_eq!(
+            (back.started_at, back.last_message_at, back.indexed),
+            (20, Some(2), false)
+        );
+        assert_eq!(back.reason, Some(Rotation::Pi));
+        // The one before never got a message (Piton stopped between two saves): it goes on as it was.
+        chat.file_changed(Path::new("/c"), 30);
+        chat.file_changed(Path::new("/a"), 40);
+        let places: Vec<_> = chat.chain.iter().map(|l| (l.file.to_str().unwrap(), l.place)).collect();
+        assert_eq!(places, [("/b", 1), ("/a", 3)]);
+        assert_eq!(chat.current().unwrap().started_at, 20);
+        assert!(chat.message_at(41));
     }
 
     /// A memory refusal keeps both kinds: the chat error's and the memory error's.
@@ -562,26 +618,23 @@ mod tests {
     }
 
     #[test]
-    fn scopes_key_by_project_and_item_and_take_their_settings() {
-        let item = |title: &str| TrackerItem {
-            id: crate::relations::TrackerItemId::parse("github:o/r#12").unwrap(),
-            reference: Some("#12".into()),
-            title: title.into(),
-            url: None,
+    fn subjects_take_their_settings() {
+        let parent = ChatSubject::Parent {
+            project: project(1, "/p"),
+            item: TrackerItem {
+                id: crate::relations::TrackerItemId::parse("github:o/r#12").unwrap(),
+                reference: Some("#12".into()),
+                title: "x".into(),
+                url: None,
+            },
         };
-        let parent = |title| ChatScope::Parent {
-            project: "/p".into(),
-            item: item(title),
-        };
-        assert_eq!(parent("Old").key(), parent("New").key());
-        assert_ne!(
-            ChatScope::Project { project: "/p".into() }.key(),
-            ChatScope::Project { project: "/q".into() }.key()
-        );
         let table: ChatsTable =
             toml::from_str("[project]\ncontext_budget = 10\n[assistant]\nhistory_search = { enabled = false }")
                 .unwrap();
-        match (ChatScope::Project { project: "/p".into() }).settings(&table) {
+        let of_project = ChatSubject::Project {
+            project: project(1, "/p"),
+        };
+        match of_project.settings(&table) {
             Settings::Rotating(s) => {
                 assert_eq!(s.context_budget, Budget::Tokens { tokens: 10 });
                 assert_eq!(s.idle_gap, DEFAULT_IDLE_GAP.get());
@@ -595,17 +648,17 @@ mod tests {
             }
             Settings::Parent(_) | Settings::Thread(_) => panic!("a project chat rotates"),
         }
-        match ChatScope::App.settings(&table) {
+        match ChatSubject::App.settings(&table) {
             Settings::Rotating(s) => {
                 assert_eq!(s.history_search, HistorySearch::Off);
                 assert_eq!(s.context_budget, Budget::Window, "unset: the model's window");
             }
             Settings::Parent(_) | Settings::Thread(_) => panic!("the Assistant rotates"),
         }
-        assert!(matches!(parent("x").settings(&table), Settings::Parent(_)));
+        assert!(matches!(parent.settings(&table), Settings::Parent(_)));
         // A thread takes its project chat's memory settings, and nothing of its rotation.
         let memory: ChatsTable = toml::from_str("[project.memory]\nbudget = 99").unwrap();
-        match ChatScope::thread_settings(&memory) {
+        match ChatSubject::thread_settings(&memory) {
             Settings::Thread(s) => assert_eq!(s.memory.budget, 99),
             Settings::Rotating(_) | Settings::Parent(_) => panic!("a thread's settings"),
         }

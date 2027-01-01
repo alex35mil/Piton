@@ -34,9 +34,9 @@ private func menu(
 }
 
 private func chatDefault(
-    _ chosen: ChatModels, default configured: ModelChoice, scope: ChatScope = .project(.at("/p"))
+    _ chosen: ChatModels, default configured: ModelChoice, subject: ChatSubject = .project(.at("/p"))
 ) -> ModelMenu.ChatDefault {
-    .init(ChatEntry(chat: 1, scope: scope, name: "p's agent", models: .init(chosen: chosen, default: configured)))
+    .init(ChatEntry(chat: 1, subject: subject, name: "p's agent", models: .init(chosen: chosen, default: configured)))
 }
 
 private func spot(_ agent: ModelMenu.Agent, _ setting: ModelMenu.Setting) -> ModelMenu.Spot {
@@ -216,18 +216,18 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
             of: #""profiles":{"#,
             with: #""chat_default":{"model":{"provider":"p","id":"b"},"thinking":"medium"},"profiles":{"#))
     func live(
-        _ chosen: ChatModels, _ configured: ModelChoice, scope: ChatScope = .project(.at("/p")),
+        _ chosen: ChatModels, _ configured: ModelChoice, subject: ChatSubject = .project(.at("/p")),
         in list: ModelList = list
     ) -> ModelMenu.Option? {
         ModelMenu(
             source: .live(1), choice: .defaults, list: list, model: list.models[0], thinking: .high,
-            chat: chatDefault(chosen, default: configured, scope: scope)
+            chat: chatDefault(chosen, default: configured, subject: subject)
         ).followedDefault
     }
     let changed = ModelChoice(model: .pattern("p/b"), thinking: .medium)
-    let epic = ChatScope.parent(.at("/p"), item: SessionItem(id: "github:o/r#1", reference: "#1", title: "Epic"))
+    let epic = ChatSubject.parent(.at("/p"), item: SessionItem(id: "github:o/r#1", reference: "#1", title: "Epic"))
     #expect(live(.default, changed)?.subtitle == "B · Medium, from next conversation")
-    #expect(live(.default, changed, scope: epic)?.subtitle == "B · Medium, from next restart")
+    #expect(live(.default, changed, subject: epic)?.subtitle == "B · Medium, from next restart")
     #expect(live(.own(.defaults), changed)?.subtitle == "B · Medium", "not followed: nothing's coming")
     #expect(live(.default, ModelChoice(model: .pattern("p/a"), thinking: .high))?.subtitle == "A · High")
     #expect(

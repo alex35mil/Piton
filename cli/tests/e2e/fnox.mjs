@@ -689,7 +689,7 @@ async function listed(ctx) {
     };
     const c = viewClient(ctx, "mac");
     await c.req("sessions.subscribe");
-    const { chat } = await c.req("chat.open", { scope: { kind: "project", project: await projectID(c, ctx.ws) } });
+    const { chat } = await c.req("chat.open", { subject: { kind: "project", project: await projectID(c, ctx.ws) } });
     const shown = () => c.lines.findLast((m) => m.type === "sessions")?.chats.find((entry) => entry.chat === chat);
     /// A list whose chat has `main` as its default model, without a request that would bring one.
     const comes = (main) => {
@@ -811,8 +811,8 @@ const lists = {
         const pick = (from) => ({ chat, models: { kind: "own", choice: { ...from, thinking: "low" } }, over: from });
         const stale = await c.reqRaw("chat.choose", pick(over));
         assert.match(stale.error, /the models changed since they were shown/);
-        const scope = { kind: "project", project: shown().scope.project.id };
-        assert.deepEqual((await c.req("chat.open", { scope })).models.chosen, { kind: "default" });
+        const subject = { kind: "project", project: shown().subject.project.id };
+        assert.deepEqual((await c.req("chat.open", { subject })).models.chosen, { kind: "default" });
         await c.wait(() => shown().models.default.reviewers[0].thinking === undefined);
         const chosen = await c.req("chat.choose", pick(shown().models.default));
         assert.equal(chosen.models.chosen.choice.thinking, "low");

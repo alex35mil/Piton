@@ -638,7 +638,7 @@ pub(super) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
         assert_eq!(state.max_session_key().unwrap(), None);
-        let chat = state.chat_for(&crate::chat::ChatScope::App, 1).unwrap().id;
+        let chat = state.chat_for(&crate::chat::ChatSubject::App, 1).unwrap().id;
         let file = PathBuf::from("/s/a.jsonl");
         let placements = [
             Placement::Source {

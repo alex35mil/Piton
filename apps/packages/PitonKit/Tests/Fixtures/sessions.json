@@ -498,7 +498,7 @@
   "chats": [
     {
       "chat": 1,
-      "scope": {
+      "subject": {
         "kind": "app"
       },
       "name": "Assistant",
@@ -518,7 +518,7 @@
     },
     {
       "chat": 2,
-      "scope": {
+      "subject": {
         "kind": "project",
         "project": {
           "id": 1,
@@ -590,7 +590,7 @@
     },
     {
       "chat": 3,
-      "scope": {
+      "subject": {
         "kind": "parent",
         "project": {
           "id": 1,

@@ -924,10 +924,10 @@ await runCases({
         const path = await makeWorker(ctx, "epic", "--item-id", epic.id);
         // The parent's chat starts there while the app's confirmation is open, and is done by the time of the yes.
         const { seen: confirmed } = await c.req("worker.delete_check", { path });
-        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: epic };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "parent", project: await projectID(c, ctx.source), item: epic };
+        const { chat } = await c.req("chat.open", { subject });
         await c.req("chat.send", { chat, message_id: "hello", text: "hello" });
-        await eventually(async () => (await c.req("chat.open", { scope })).session?.status === "idle", "the chat never settled");
+        await eventually(async () => (await c.req("chat.open", { subject })).session?.status === "idle", "the chat never settled");
         assert.equal((await c.req("worker.delete", { path, seen: confirmed })).refused?.kind, "changed", "its parent's chat");
         const first = await makeWorker(ctx, "first", "--item-id", children[0].id);
         writeFileSync(join(path, "notes"), "one");
@@ -1688,11 +1688,11 @@ await runCases({
                 workflow: { kind: "epic" },
             });
             const path = await makeWorker(ctx, `epic-${round}`, "--item-id", epic.id);
-            const scope = { kind: "parent", project: await projectID(c, ctx.source), item: epic };
-            const { chat } = await c.req("chat.open", { scope });
+            const subject = { kind: "parent", project: await projectID(c, ctx.source), item: epic };
+            const { chat } = await c.req("chat.open", { subject });
             const { came } = await both(path, round * 30, () => c.reqRaw("chat.send", { chat, message_id: `m${round}`, text: "hello" }));
             if (came.ok) {
-                const session = async () => (await c.req("chat.open", { scope })).session;
+                const session = async () => (await c.req("chat.open", { subject })).session;
                 await eventually(async () => (await session())?.status === "idle", `round ${round}: the chat took a message and doesn't run`);
                 assert.ok(existsSync((await session()).workspace));
             } else assert.ok(!came.ok && came.error, "refused, whichever look found the worker gone");
@@ -1850,12 +1850,12 @@ await runCases({
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
             workflow: { kind: "epic" },
         });
-        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: epic };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "parent", project: await projectID(c, ctx.source), item: epic };
+        const { chat } = await c.req("chat.open", { subject });
         const settled = async (text) => {
             await c.req("chat.send", { chat, message_id: text, text });
             for (let i = 0; i < 400; i++) {
-                const { session } = await c.req("chat.open", { scope });
+                const { session } = await c.req("chat.open", { subject });
                 assert.notEqual(session?.state, "failed", session?.message);
                 if (session?.state === "live" && session.status === "idle") return session;
                 await sleep(50);
@@ -1872,7 +1872,7 @@ await runCases({
         assert.equal((await retired()).flag.note, "after the review");
         // A session of the user's is on the chat's file, as an extension can switch one there.
         const other = (await piSession(c, ctx.source)).key;
-        const file = sql(ctx, `SELECT file FROM chat_links WHERE chat = ${chat}`);
+        const file = sql(ctx, `SELECT path FROM conversations WHERE chat = ${chat}`);
         c.close();
         await ctx.restart(() => sql(ctx, `UPDATE sessions SET conversation = (SELECT conversation FROM sessions WHERE id = ${first.key}) WHERE id = ${other}`), "SIGKILL");
         c = viewClient(join(ctx.dir, "state/piton.sock"));
@@ -1886,7 +1886,7 @@ await runCases({
         const over = () => sql(ctx, "SELECT json_extract(deletion, '$.state.state') FROM clone_deletions");
         await eventually(() => over() === "not_cleared", "the chat can't be put away, and the deletion is over");
         assert.equal(await retired(), undefined);
-        const shown = (await c.req("chat.open", { scope })).session;
+        const shown = (await c.req("chat.open", { subject })).session;
         assert.equal(shown.state, "clear_failed", "the chat says so");
         assert.match(shown.message, /files are removed, but not everything of its sessions/);
         c.close();
@@ -2157,7 +2157,7 @@ await runCases({
         task.key = (await piSession(c, ctx.source, { worker: "task" })).key;
         // The Epic's worker runs its chat.
         const parent = { path: await create("epic", epic) };
-        const { chat } = await c.req("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item: epic } });
+        const { chat } = await c.req("chat.open", { subject: { kind: "parent", project: await projectID(c, ctx.source), item: epic } });
         await c.req("chat.send", { chat, message_id: "m1", text: "hi" });
         const chatSession = async () => (await c.req("sessions.list")).chats.find((entry) => entry.chat === chat)?.session;
         for (let i = 0; i < 200 && (await chatSession())?.state !== "live"; i++) await sleep(50);

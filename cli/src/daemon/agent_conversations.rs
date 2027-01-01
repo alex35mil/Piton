@@ -84,14 +84,14 @@ impl Daemon {
                 let chat = self
                     .chat(chat)
                     .map_err(|_| ConversationRefusal::NoSuchAgent { agent: agent.text() })?;
-                let links = chat.chain.into_iter().enumerate().rev();
+                let links = chat.chain.into_iter().rev();
                 links
                     // One pi never wrote, or that's gone: the rest is still the conversation.
-                    .filter(|(_, link)| link.file.is_file())
-                    .map(|(position, link)| ConversationFile {
+                    .filter(|link| link.file.is_file())
+                    .map(|link| ConversationFile {
                         path: link.file,
                         numbering: Numbering::Chat {
-                            base: chat_base(position),
+                            base: chat_base(link.place),
                             earlier: false,
                         },
                     })

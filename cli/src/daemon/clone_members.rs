@@ -8,18 +8,14 @@
 //! In here nothing looks at the disk, runs a program, waits, or takes one of them again: what the disk says is gathered before
 //! ([`Running`], [`PlaceOf`]), and the accepting step asks again when something joined a worker since.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 
 use super::{
     Daemon, places,
     route::{Records, RouteError},
 };
 use crate::{
-    chat::{Chat, ChatId, ChatScope, Place},
+    chat::{Chat, ChatId, ChatSubject, Place},
     project::{
         deletion::{SeenPrompt, WorkerDeletion},
         identity::FolderId,
@@ -160,7 +156,7 @@ impl CloneMembers<'_> {
         let mut keys = self.state.sessions_in_folder(deletion.folder)?;
         match place {
             PlaceOf::Deletion => {
-                let chat = self.parent_chat(&deletion.source, deletion.item.as_deref())?;
+                let chat = self.parent_chat(deletion.folder, deletion.item.as_deref())?;
                 let session = chat.and_then(|chat| self.records.get(&chat.session?));
                 let there =
                     |r: &&Record| r.project == deletion.source && r.placement.worker_name() == Some(&deletion.name);
@@ -182,24 +178,25 @@ impl CloneMembers<'_> {
         Ok(records.filter(|record| active(record)).cloned().collect())
     }
 
-    /// The listed chat of the parent that `item` is, which runs in the worker made for it.
-    pub fn parent_chat(&self, source: &Path, item: Option<&str>) -> Result<Option<Chat>, StateError> {
+    /// The listed chat of the parent that `item` is, which runs in the worker made for it: the clone `folder`, whose project's
+    /// it is.
+    pub fn parent_chat(&self, folder: FolderId, item: Option<&str>) -> Result<Option<Chat>, StateError> {
         let Some(item) = item.and_then(crate::relations::TrackerItemId::parse) else {
             return Ok(None);
         };
+        let of = self.state.folders_project(folder)?;
         let chats = self.state.chats()?;
-        Ok(chats.into_iter().find(|chat| match (&chat.scope, chat.place) {
-            (ChatScope::Parent { project, item: its }, Place::Listed) => project == source && its.id == item,
-            (ChatScope::Parent { .. }, Place::InHistory { .. }) | (ChatScope::App | ChatScope::Project { .. }, _) => {
-                false
-            }
+        Ok(chats.into_iter().find(|chat| match (&chat.subject, chat.place) {
+            (ChatSubject::Parent { project, item: its }, Place::Listed) => project.id == of && its.id == item,
+            (ChatSubject::Parent { .. }, Place::InHistory { .. })
+            | (ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. }, _) => false,
         }))
     }
 
     /// The chat that runs in the clone `folder`, with its session: the one of the parent the worker is for, or, for a clone
     /// Piton has no record of, whichever has a session there. Any other chat's session there is an error: a confirmation has no
     /// place for it, so nobody would be told.
-    pub fn chat(&self, source: &Path, item: Option<&str>, folder: FolderId) -> Result<Option<ChatThere>, RouteError> {
+    pub fn chat(&self, item: Option<&str>, folder: FolderId) -> Result<Option<ChatThere>, RouteError> {
         // By the sessions' owner: a chat names its new session only after that was saved.
         let there: Vec<(ChatId, SessionKey)> = self
             .in_folder(folder)?
@@ -209,7 +206,7 @@ impl CloneMembers<'_> {
                 Owner::Standalone => None,
             })
             .collect();
-        let chat = match (self.parent_chat(source, item)?, there.first()) {
+        let chat = match (self.parent_chat(folder, item)?, there.first()) {
             (Some(chat), _) => Some((chat, ChatFate::History)),
             (None, Some((id, _))) => {
                 let chat = self.state.chats()?.into_iter().find(|chat| chat.id == *id);

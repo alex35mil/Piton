@@ -496,7 +496,7 @@ await runCases({
 
     async "the Assistant's folder is asked about for the repository that's in it"(ctx) {
         const c = client(ctx);
-        const { chat } = await c.req("chat.open", { scope: { kind: "app" } });
+        const { chat } = await c.req("chat.open", { subject: { kind: "app" } });
         await c.reqRaw("chat.send", { chat, message_id: "a", text: "hi" });
         const folder = join(ctx.dir, "chat");
         await until(() => existsSync(join(folder, ".git")), "it has no folder");
@@ -751,11 +751,11 @@ await runCases({
             return { key: session.key, ...(await channel(c, session.key)) };
         };
         const mine = await working(11);
-        const scope = { kind: "parent", project: (await c.req("project.open", { project: app })).project.id, item: item(10) };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "parent", project: (await c.req("project.open", { project: app })).project.id, item: item(10) };
+        const { chat } = await c.req("chat.open", { subject });
         await c.req("chat.send", { chat, message_id: "env", text: "env" });
         let running;
-        await until(async () => (running = (await c.req("chat.open", { scope })).session)?.state === "live" && running.status === "idle", "the chat doesn't run");
+        await until(async () => (running = (await c.req("chat.open", { subject })).session)?.state === "live" && running.status === "idle", "the chat doesn't run");
         const parent = await channel(c, running.key);
         assert.equal((await send(mine, { kind: "parent" })).type, "message_sent");
         /// The session that message `sent` is for.
@@ -806,8 +806,7 @@ await runCases({
         await allow(ctx, app);
         const opened = (await c.req("project.open", { project: app })).project;
         assert.notEqual(opened.id, mine, "another project");
-        // Its chat is the path's and can't start, so the app begins at a prompt.
-        assert.equal(opened.first_open, false);
+        assert.equal(opened.first_open, true, "never worked in: the app begins at its chat, which is its own");
         assert.match((await c.reqRaw("session.resume", { session: key })).error, elsewhere);
         c.close();
     },
@@ -948,7 +947,7 @@ await runCases({
         await asked(1);
         // So is the item a parent's chat is opened for.
         const parent = { id: "github:o/r#2", reference: "#2", title: "Two" };
-        const opening = c.reqRaw("chat.open", { scope: { kind: "parent", project: project.id, item: parent } }, 60_000);
+        const opening = c.reqRaw("chat.open", { subject: { kind: "parent", project: project.id, item: parent } }, 60_000);
         await asked(2);
         put(ctx, app, "theirs", "mine");
         await allow(ctx, app);
@@ -963,7 +962,7 @@ await runCases({
         assert.equal(readFileSync(gets, "utf8").trim().split("\n").length, 2, "never asked in the other repository");
         const { sessions, chats } = await c.req("sessions.list");
         assert.ok(!sessions.some((s) => s.title === "Work"), "nothing is saved");
-        assert.ok(!chats.some((chat) => chat.scope.kind === "parent"), "no chat is saved");
+        assert.ok(!chats.some((chat) => chat.subject.kind === "parent"), "no chat is saved");
         by.close();
         c.close();
     },

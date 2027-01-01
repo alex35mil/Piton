@@ -78,7 +78,7 @@
         private func chat(_ id: ChatID, _ number: Int) -> ChatEntry {
             let item = SessionItem(id: "github:me/app#\(number)", reference: "#\(number)", title: "Epic")
             return ChatEntry(
-                chat: id, scope: .parent(.at("/p/app"), item: item), name: "Epic \(number)", parentKind: .epic)
+                chat: id, subject: .parent(.at("/p/app"), item: item), name: "Epic \(number)", parentKind: .epic)
         }
 
         private func withList(

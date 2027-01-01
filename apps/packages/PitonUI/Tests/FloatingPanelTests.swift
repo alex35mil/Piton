@@ -12,13 +12,13 @@ import Testing
 /// The floating panel: what it shows over the window, and that the keys act on it while it's in front.
 @MainActor
 struct FloatingPanelTests {
-    private let project = ChatScope.project(.at("/p/app"))
+    private let project = ChatSubject.project(.at("/p/app"))
 
     /// A window on session 7, with session 8 and the project's chat to open over it.
     private func window() throws -> ActionHandler {
         let actions = handler()
         actions.store.sessions = [try liveSession(.idle), try liveSession(.needsInput, ["key": .integer(8)])]
-        actions.store.chats = [ChatEntry(chat: 2, scope: project, name: "app")]
+        actions.store.chats = [ChatEntry(chat: 2, subject: project, name: "app")]
         actions.select(7)
         return actions
     }
@@ -38,6 +38,35 @@ struct FloatingPanelTests {
             "project": ProjectRef.at("/p/app").json,
             "target": NewSession(project: .at("/p/app"), checkout: .source).target.json,
         ]).decode(Draft.self)
+    }
+
+    /// Two projects that had one folder: a new prompt's chats are its own project's, whichever the list has first, and still
+    /// when its draft is gone.
+    @Test func aNewPromptsChatsAreItsProjects() throws {
+        let first = ProjectRef(id: 1, name: "app", path: "/p/app")
+        let second = ProjectRef(id: 2, name: "app", path: "/p/app")
+        let new = { (project: ProjectRef) in
+            NewSession(project: .known(project.id, host: "h"), checkout: .source)
+        }
+        let saved = try JSON.object([
+            "key": .string("d"), "text": MessageText("Fix it").json, "updated_at": .integer(5), "project": first.json,
+            "target": new(first).target.json,
+        ]).decode(Draft.self)
+        let prompts: [(NewPrompt, ChatID)] = [
+            (NewPrompt(session: new(second)), 12), (try #require(NewPrompt(draft: saved)), 11),
+        ]
+        for chats in [[first, second], [second, first]] {
+            for (prompt, chat) in prompts {
+                let actions = handler()
+                let store = actions.store
+                store.chats = chats.map { ChatEntry(chat: 10 + $0.id, subject: .project($0), name: "app's agent") }
+                // No draft, as after it was emptied on another device.
+                actions.selected = .newSession(prompt.current(in: []))
+                let project = try #require(store.projectOfChat(for: actions.chatFocus))
+                #expect(store.chat(of: project)?.chat == chat, "Project's Chat")
+                #expect(store.floatingChat(for: actions.chatFocus) == chat, "the floating chat")
+            }
+        }
     }
 
     /// Runs `chord` on ⌘T's row for `id`.

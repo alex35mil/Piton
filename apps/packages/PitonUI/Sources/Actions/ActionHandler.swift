@@ -874,7 +874,7 @@ public final class ActionHandler {
     var shownProject: ProjectRef? {
         switch selected {
         case .session: selectedSession?.project
-        case .chat: selectedChat?.scope.project
+        case .chat: selectedChat?.subject.project
         case .past(let past): past.project
         case .newSession(let prompt): store.project(prompt.session.project)
         case nil: nil
@@ -959,7 +959,7 @@ public final class ActionHandler {
     }
 
     /// What the chats' actions go by: what the window shows, whatever is in the floating panel.
-    private var chatFocus: Store.ChatFocus {
+    var chatFocus: Store.ChatFocus {
         switch selected {
         case .chat(let chat): .chat(chat)
         case .session(let key): .session(key)
@@ -996,10 +996,10 @@ public final class ActionHandler {
         floating = nil
     }
 
-    /// Opens the chat of `scope` (found, or saved now) and shows it; a failure shows in the window's dialog.
-    func openChat(_ scope: ChatScope) async {
+    /// Opens the chat of `subject` (found, or saved now) and shows it; a failure shows in the window's dialog.
+    func openChat(_ subject: ChatSubject) async {
         do {
-            selected = .chat(try await store.openChat(scope))
+            selected = .chat(try await store.openChat(subject))
         } catch {
             reportFailure("Chat didn't open", error)
         }
@@ -1030,7 +1030,7 @@ public final class ActionHandler {
         case .compactContext: return store.link == .connected && liveInFront?.live.status == .idle
         // The Assistant's or a project's chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
         case .clearContext:
-            return screenUncovered && chatInFront.map { $0.scope.rotates && $0.session != nil } ?? false
+            return screenUncovered && chatInFront.map { $0.subject.rotates && $0.session != nil } ?? false
         case .editChatMemory: return store.link == .connected && screenUncovered && chatInFront != nil
         case .openAssistant: return canFloat(store.appChat?.chat)
         case .openFloatingChat: return canFloat(store.floatingChat(for: chatFocus))

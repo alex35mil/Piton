@@ -84,8 +84,7 @@ People work differently, so a habit or a tool of one user is a default at most.
 - **Account:** a login to one service, on one machine, for one scope.
 - **Tracker item:** an issue on GitHub or Linear, or a Linear Project, which is an Epic there, as today. It's an item's other copy, or something Piton only knows about.
 - **Inbox:** issues and pull requests from other people that wait for the user to accept or decline them. They aren't items yet.
-
-Today's code calls what a chat is about its scope (`ChatScope`). That becomes the chat's subject, so scope means one thing.
+- **Chat:** a standing conversation about one **subject**: Piton itself, a project, an item with subtasks, or a scope.
 
 ## The model
 

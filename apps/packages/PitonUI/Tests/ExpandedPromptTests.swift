@@ -255,7 +255,7 @@
                     }
                 }
                 let actions = handler()
-                actions.store.chats = [ChatEntry(chat: 3, scope: .app, name: "Assistant")]
+                actions.store.chats = [ChatEntry(chat: 3, subject: .app, name: "Assistant")]
                 actions.float(.chat(3))
                 let window = await KeyWindow.showing(Panel(actions: actions), size: CGSize(width: 1200, height: 700))
                 try await focus(window, actions)
@@ -299,7 +299,7 @@
                     }
                 }
                 let actions = handler()
-                actions.store.chats = [ChatEntry(chat: 3, scope: .app, name: "Assistant")]
+                actions.store.chats = [ChatEntry(chat: 3, subject: .app, name: "Assistant")]
                 actions.float(.chat(3))
                 let window = await KeyWindow.showing(Panel(actions: actions), size: CGSize(width: 1200, height: 700))
                 try await focus(window, actions)

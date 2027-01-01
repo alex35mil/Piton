@@ -28,6 +28,13 @@ impl Default for Gates {
 }
 
 impl Gates {
+    /// Every gate waits: for gates nobody can say.
+    pub const ALL_WAIT: Self = Self {
+        plan: true,
+        submit: true,
+        ship: true,
+    };
+
     /// What an Epic or a parent Task takes from gates that weren't chosen for it (the configured defaults, or the ones a
     /// session had before its work became the parent's): the same plan and submit. Its ship decides whether it completes
     /// without asking, which only the user turns off, for that parent: it waits.

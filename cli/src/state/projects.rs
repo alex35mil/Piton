@@ -808,7 +808,7 @@ impl State {
     }
 
     /// The project `folder` is one of.
-    fn folders_project(&self, folder: FolderId) -> Result<ProjectId, StateError> {
+    pub fn folders_project(&self, folder: FolderId) -> Result<ProjectId, StateError> {
         let project: Option<i64> = self.sql(self.conn().query_row(
             "SELECT project FROM project_folders WHERE id = ?1",
             params![folder.0 as i64],

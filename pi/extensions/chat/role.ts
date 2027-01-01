@@ -6,7 +6,7 @@
 // `THREAD[.local].md` replace Piton's role (a one-line preamble stays), `APPEND_PROJECT_AGENT[.local].md` and
 // `APPEND_THREAD[.local].md` add to it, in any level of piton's configuration chain.
 
-import { type ChatAgent, type FactScope } from "../__lib/agent.js"
+import { type ChatAgent, type FactSubject } from "../__lib/agent.js"
 import { type Contribution } from "../__lib/piton-context.js"
 import { resolveSettingsAsync, section, type ChatRole, type FileValue, type RoleFiles } from "../__lib/settings.js"
 
@@ -94,9 +94,9 @@ function fileNames(role: ChatRole): string {
 }
 
 /** The heading a parent's chat's role takes: the manager of its item, named by kind when the relations know it. */
-export function managerTitle(scope: Extract<FactScope, { kind: "parent" }>): string {
+export function managerTitle(subject: Extract<FactSubject, { kind: "parent" }>): string {
     const kind = (() => {
-        switch (scope.parent) {
+        switch (subject.parent) {
             case "epic":
                 return "Epic "
             case "task":
@@ -105,7 +105,7 @@ export function managerTitle(scope: Extract<FactScope, { kind: "parent" }>): str
                 return ""
         }
     })()
-    const named = scope.item.reference ? `${scope.item.reference} ${scope.item.title}` : scope.item.title
+    const named = subject.item.reference ? `${subject.item.reference} ${subject.item.title}` : subject.item.title
     return `Your role: manager of ${kind}${named}`
 }
 

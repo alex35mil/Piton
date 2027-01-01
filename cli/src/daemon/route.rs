@@ -27,7 +27,7 @@ use crate::{
     project::{
         Relation, WorkerPhase, WorkerRefusal,
         deletion::{DeletionState, FolderOnDisk, WorkerDeletion, WorkerSessions},
-        identity::FolderId,
+        identity::{FolderId, ProjectId, ProjectRef},
         name::Naming,
         place::{CheckoutPlace, PlaceRefusal},
         remote::RemoteRetry,
@@ -651,7 +651,15 @@ impl Daemon {
         }
         lock(&self.records.records).insert(record.key, record.clone());
         match record.owner {
-            session::Owner::Standalone => self.ensure_project_chat(&record.project),
+            session::Owner::Standalone => {
+                // Not in the match: saving the chat takes the state's lock itself.
+                let project = lock(&self.state).session_project(record.key);
+                match project {
+                    Ok(Some(project)) => self.ensure_project_chat(project),
+                    Ok(None) => {}
+                    Err(e) => crate::log!("session {}: can't read its project: {e}", record.key),
+                }
+            }
             session::Owner::Chat { .. } => {}
         }
         let _ = self.list_changed.send(());
@@ -846,25 +854,31 @@ impl Daemon {
         sessions: &[SessionEntry],
         chats: &[super::ChatEntry],
     ) -> Vec<session::groups::SessionGroup> {
-        use crate::chat::ChatScope;
+        use crate::chat::ChatSubject;
         let parent_chats = Self::parent_chats(chats);
-        let projects: std::collections::BTreeSet<PathBuf> = sessions
+        let with_work = sessions
             .iter()
             .filter(|s| s.item.is_some())
-            .filter_map(|s| s.project.as_ref().map(|project| project.path.clone()))
-            .chain(parent_chats.keys().map(|(source, _)| source.clone()))
+            .filter_map(|s| s.project.as_ref());
+        let with_parents = chats.iter().filter_map(|entry| match &entry.subject {
+            ChatSubject::Parent { project, .. } => Some(project),
+            ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. } => None,
+        });
+        let projects: BTreeMap<ProjectId, &ProjectRef> = with_work
+            .chain(with_parents)
+            .map(|project| (project.id, project))
             .collect();
-        let parents: BTreeMap<PathBuf, Vec<crate::relations::ParentRecord>> = projects
+        let parents: BTreeMap<ProjectId, Vec<crate::relations::ParentRecord>> = projects
             .into_iter()
-            .map(|project| {
-                let started = chats.iter().filter_map(|entry| match (&entry.scope, entry.parent) {
-                    (ChatScope::Parent { project: its, item }, Some(kind)) if its.path == project => Some((item, kind)),
-                    (ChatScope::Parent { .. }, Some(_) | None) | (ChatScope::App | ChatScope::Project { .. }, _) => {
-                        None
-                    }
+            .map(|(id, project)| {
+                let started = chats.iter().filter_map(|entry| match (&entry.subject, entry.parent) {
+                    (ChatSubject::Parent { project: its, item }, Some(kind)) if its.id == id => Some((item, kind)),
+                    (ChatSubject::Parent { .. }, Some(_) | None)
+                    | (ChatSubject::App | ChatSubject::Project { .. } | ChatSubject::Scope { .. }, _) => None,
                 });
-                let parents = session::groups::with_started(self.parents(&project), started);
-                (project, parents)
+                // What's recorded is its path's. Another project's of it makes no group here: it has no chat or session of this one.
+                let parents = session::groups::with_started(self.parents(&project.path), started);
+                (id, parents)
             })
             .collect();
         session::groups::groups(sessions, &parents, &parent_chats)
@@ -926,10 +940,12 @@ impl Daemon {
         prompt: &FirstPrompt,
     ) -> Result<crate::chat::ChatId> {
         let project = asked.source();
+        let its = self.project_of(asked)?.project;
         match prompt {
             FirstPrompt::Given { key: _, text } => {
                 self.start_in_parent_chat(
                     project,
+                    its,
                     asked,
                     parent,
                     text.clone(),
@@ -943,6 +959,7 @@ impl Daemon {
                 let chat = self
                     .start_in_parent_chat(
                         project,
+                        its,
                         asked,
                         parent,
                         draft.text.clone(),

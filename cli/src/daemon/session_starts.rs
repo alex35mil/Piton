@@ -20,13 +20,13 @@ use super::{
     route::{Caller, CreateRequest, OwnSession},
 };
 use crate::{
-    chat::{Chat, ChatId, ChatScope, models::ChatModels},
+    chat::{Chat, ChatId, ChatSubject, models::ChatModels},
     config::{
         PermissionMode,
         tables::sessions::{CapPool, DEFAULT_MAX_WORKING, SessionPermission, WorkingCap},
     },
     pi::models::{ModelChoice, ThinkingLevel},
-    project::place::CheckoutPlace,
+    project::{identity::ProjectId, place::CheckoutPlace},
     relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
     session::{self, ListedState, NewCheckout, SessionEntry, SessionKey, SessionStatus, Starter, gates::Gates, lock},
     tracker::Listing,
@@ -126,6 +126,9 @@ pub struct StartingAgent {
     pub starter: Starter,
     /// Its project's source checkout: where everything it starts runs.
     pub project: PathBuf,
+    /// Its project, whose chats it starts parents in. Once that was moved with a link left behind, the repository at `place`
+    /// has a number of its own. None for the Assistant's.
+    pub project_id: Option<ProjectId>,
     /// That source as it was found when the agent asked: a lookup or the user's answer may take long, and what it starts is
     /// for no other repository.
     pub place: CheckoutPlace,
@@ -399,19 +402,24 @@ impl Daemon {
         match record.kind() {
             session::SessionKind::Thread | session::SessionKind::Session => Ok(StartingAgent {
                 starter: Starter::Session { session },
+                project_id: self
+                    .agents_project(&record)
+                    .map_err(RouteError::from)?
+                    .map(|project| project.id),
                 place: self.record_source(&record).map_err(RouteError::from)?,
                 project: record.project,
             }),
             session::SessionKind::Chat => {
                 let chat = self.chat_of_session(session).map_err(|_| StartRefusal::NotAStarter)?;
-                let project = match chat.scope {
-                    ChatScope::Project { project: source } | ChatScope::Parent { project: source, .. } => source,
-                    ChatScope::App => return Err(StartRefusal::NotAStarter),
+                let project = match chat.subject {
+                    ChatSubject::Project { project } | ChatSubject::Parent { project, .. } => project,
+                    ChatSubject::App | ChatSubject::Scope { .. } => return Err(StartRefusal::NotAStarter),
                 };
                 Ok(StartingAgent {
                     starter: Starter::Chat { chat: chat.id },
-                    place: self.unshared_source(&project).map_err(RouteError::from)?,
-                    project,
+                    project_id: Some(project.id),
+                    place: self.chat_source(&project).map_err(RouteError::from)?,
+                    project: project.path,
                 })
             }
         }
@@ -475,7 +483,7 @@ impl Daemon {
                 (what, text, None, checkout)
             }
         };
-        let gates = self.start_gates(&project, &what, request.settings.gates, defaults.gates);
+        let gates = self.start_gates(agent, &what, request.settings.gates, defaults.gates);
         let planned = PlannedStart {
             starter: agent.starter,
             project,
@@ -492,13 +500,13 @@ impl Daemon {
         Ok(planned)
     }
 
-    /// The gates a start of `what` in `project` gives: the ones the user `named` over the project's `defaults`, or a
+    /// The gates `agent`'s start of `what` gives: the ones the user `named` over the project's `defaults`, or a
     /// parent's (`parent_gates`).
-    fn start_gates(&self, project: &Path, what: &Planned, named: GateChoice, defaults: Gates) -> Gates {
+    fn start_gates(&self, agent: &StartingAgent, what: &Planned, named: GateChoice, defaults: Gates) -> Gates {
         match what {
             Planned::Task { .. } | Planned::Prompt => named.over(defaults),
             Planned::Parent { parent } => {
-                let chat = self.parent_chat(project, &parent.item).unwrap_or_else(|e| {
+                let chat = self.parent_chat(agent, &parent.item).unwrap_or_else(|e| {
                     crate::log!("chat for {}: can't read its gates: {e}", parent.item.id);
                     None
                 });
@@ -507,16 +515,19 @@ impl Daemon {
         }
     }
 
-    /// The chat of the parent `item`, when it has one.
-    fn parent_chat(&self, project: &Path, item: &TrackerItem) -> Result<Option<Chat>, crate::state::StateError> {
-        let scope = ChatScope::Parent {
-            project: project.to_path_buf(),
+    /// The chat of the parent `item` of `agent`'s project, when it has one.
+    fn parent_chat(&self, agent: &StartingAgent, item: &TrackerItem) -> Result<Option<Chat>, crate::state::StateError> {
+        let Some(project) = agent.project_id else {
+            return Ok(None);
+        };
+        let subject = ChatSubject::Parent {
+            project,
             item: item.clone(),
         };
         let state = lock(&self.state);
-        match state.chat_known(&scope)? {
-            true => state.chat_for(&scope, session::now_ms()).map(Some),
-            false => Ok(None),
+        match state.chat_about(&subject)? {
+            Some(chat) => state.chat(chat),
+            None => Ok(None),
         }
     }
 
@@ -636,7 +647,7 @@ impl Daemon {
         };
         let what = planned.what.recheck(|item| self.recorded_kind(&planned.project, item));
         // Decided again: the work may have become a parent's, or the user changed its chat's gates, since the question.
-        let gates = self.start_gates(&planned.project, &what, planned.settings.gates, planned.default_gates);
+        let gates = self.start_gates(agent, &what, planned.settings.gates, planned.default_gates);
         match what {
             Planned::Parent { parent } => {
                 let models = planned.settings.chat_models(&planned.choice);
@@ -746,7 +757,7 @@ impl Daemon {
         by: session::StartedBy,
     ) -> Result<ChatId, StartRefusal> {
         let project = agent.project.as_path();
-        let unused = match self.parent_chat(project, &parent.item) {
+        let unused = match self.parent_chat(agent, &parent.item) {
             Ok(chat) => !chat.is_some_and(|chat| chat.used()),
             Err(_) => false,
         };
@@ -754,6 +765,7 @@ impl Daemon {
         let chat = self
             .start_in_parent_chat(
                 project,
+                agent.project_id,
                 &agent.place,
                 parent,
                 session::message_text::MessageText::read(&text),
@@ -919,8 +931,8 @@ mod tests {
 
         let chat = |own, session| Chat {
             id: 1,
-            scope: ChatScope::Parent {
-                project: "/p".into(),
+            subject: ChatSubject::Parent {
+                project: crate::chat::tests::project(1, "/p"),
                 item: TrackerItem {
                     id: "github:o/r#10".parse().unwrap(),
                     reference: Some("#10".into()),

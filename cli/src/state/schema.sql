@@ -63,6 +63,7 @@ CREATE TABLE project_folders (
 ) STRICT;
 CREATE UNIQUE INDEX folder_paths ON project_folders (machine, path) WHERE state IN ('present', 'deleting');
 CREATE UNIQUE INDEX one_source ON project_folders (project, machine) WHERE kind = 'source' AND state = 'present';
+CREATE INDEX project_sources ON project_folders (project) WHERE kind = 'source'; -- a project's path, asked for with each chat and session; the deleted clones' rows stay
 CREATE TRIGGER folder_kind_fixed BEFORE UPDATE OF kind, project, machine ON project_folders
 WHEN NEW.kind <> OLD.kind OR NEW.project IS NOT OLD.project OR NEW.machine <> OLD.machine
 BEGIN SELECT RAISE (ABORT, 'a folder keeps its kind, project, and machine'); END;
@@ -419,18 +420,27 @@ CREATE TRIGGER session_with_no_project BEFORE INSERT ON sessions
 WHEN NEW.project IS NULL AND (SELECT project FROM project_folders WHERE id = NEW.folder) IS NOT NULL
 BEGIN SELECT RAISE (ABORT, 'a session with no project in a project''s folder'); END;
 
--- The pi files sessions work on or left (`conversations.rs`), each once: it's the session's that has or last had it.
+-- The pi files sessions and chats work on or left, each once: it's the session's that has or last had it
+-- (`conversations.rs`), and, in a chat's chain, the chat's (`chats.rs`). Of a chat's, the chain says when it was the
+-- current one; of any other, the session.
 CREATE TABLE conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session INTEGER NOT NULL REFERENCES sessions (id),
-    position INTEGER NOT NULL,                               -- in the session
+    session INTEGER REFERENCES sessions (id),                -- NULL: a chat's, whose session was deleted
+    chat INTEGER REFERENCES chats (id),                      -- whose chain it's in; NULL: no chat's
+    position INTEGER NOT NULL,                               -- its place in the chat (`chat::ChainLink::place`), else in the session
     machine INTEGER NOT NULL REFERENCES machines (id),       -- where pi writes it
     path TEXT NOT NULL,                                      -- there
+    reason TEXT,                                             -- why the chat started it: `chat::Rotation`'s names; NULL for a chat's first
     started_at INTEGER NOT NULL,                             -- when Piton first had it
-    ended_at INTEGER,                                        -- when the session left it for another
-    UNIQUE (machine, path)
+    message_at INTEGER,                                      -- a chat's: its newest message, by the chain's rule (`Chat::message_at`). A session's is in its own row
+    ended_at INTEGER,                                        -- when the session or the chat left it for another
+    indexed INTEGER NOT NULL DEFAULT 0 CHECK (indexed IN (0, 1)), -- whether the chats' archive has it
+    UNIQUE (machine, path),
+    CHECK (session IS NOT NULL OR chat IS NOT NULL),
+    CHECK (chat IS NOT NULL OR (reason IS NULL AND message_at IS NULL AND indexed = 0))
 ) STRICT;
 CREATE INDEX conversations_session ON conversations (session);
+CREATE INDEX conversations_chat ON conversations (chat, position) WHERE chat IS NOT NULL;
 
 -- A prompt box's unsent text and what it's for; at most one per session.
 CREATE TABLE drafts (
@@ -505,37 +515,33 @@ CREATE TABLE session_tracker_items (
     PRIMARY KEY (session, position)
 );
 
--- Chats (`chats.rs`, `crate::chat`), each by its scope.
+-- Chats (`chats.rs`, `crate::chat`), one for each thing a chat can be about (`ChatSubject`). Their numbers are never reused:
+-- apps keep unsent messages by them.
 CREATE TABLE chats (
-    id INTEGER PRIMARY KEY,
-    scope_key TEXT NOT NULL UNIQUE,                          -- `ChatScope::key`
-    scope TEXT NOT NULL,                                     -- JSON `ChatScope`
-    session INTEGER,                                         -- the session that runs it
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    about TEXT NOT NULL CHECK (about IN ('app', 'project', 'item', 'scope')), -- nothing makes a scope's yet (#1089)
+    project INTEGER REFERENCES projects (id),
+    item TEXT,                                               -- an Epic or parent Task: JSON `relations::TrackerItem`, until chats start from items
+    scope INTEGER REFERENCES scopes (id),
+    session INTEGER REFERENCES sessions (id) ON DELETE SET NULL, -- the session that runs it: named once that was created
     created_at INTEGER NOT NULL,
     retired_at INTEGER,                                      -- in its project's History since then (`chat::Place`); NULL: listed
     gates TEXT,                                              -- JSON `session::gates::Gates`; NULL while it follows the configured defaults
-    started_by INTEGER,                                      -- the chat whose agent started this parent's chat: its messages to its parent go there
+    started_by INTEGER REFERENCES chats (id) ON DELETE SET NULL, -- the chat whose agent started this parent's chat: its messages to its parent go there
     models TEXT,                                             -- JSON `pi::models::ModelChoice`, kept across its sessions; NULL while it follows the defaults
     child_events TEXT,                                       -- subscribed beyond the ones always sent: JSON `messages::events::Subscriptions`; NULL: none
-    parent_kind TEXT                                         -- what a parent's item was found to be: JSON `relations::ParentKind`; NULL for the other chats, and until one is
-);
+    parent_kind TEXT,                                        -- what a parent's item was found to be: JSON `relations::ParentKind`; NULL for the other chats, and until one is
+    CHECK ((about IN ('project', 'item')) = (project IS NOT NULL)),
+    CHECK ((about = 'item') = (item IS NOT NULL)),
+    CHECK ((about = 'scope') = (scope IS NOT NULL))
+) STRICT;
+CREATE UNIQUE INDEX chat_app ON chats (about) WHERE about = 'app';
+CREATE UNIQUE INDEX chat_project ON chats (project) WHERE about = 'project';
+CREATE UNIQUE INDEX chat_item ON chats (project, item ->> '$.id') WHERE about = 'item';
+CREATE UNIQUE INDEX chat_scope ON chats (scope) WHERE about = 'scope';
 
--- A chat's chain of pi files, in order.
-CREATE TABLE chat_links (
-    chat INTEGER NOT NULL,
-    position INTEGER NOT NULL,
-    file TEXT NOT NULL,
-    started_at INTEGER NOT NULL,
-    last_message_at INTEGER,
-    ended_at INTEGER,
-    indexed INTEGER NOT NULL DEFAULT 0,                      -- whether the archive has it
-    reason TEXT,                                             -- why it started: `chat::Rotation`'s names; NULL for a chat's first file
-    PRIMARY KEY (chat, position)
-);
-CREATE INDEX chat_links_file ON chat_links (file);
-
--- The archive's full-text index of finished files' turns.
-CREATE VIRTUAL TABLE chat_archive USING fts5 (text, chat UNINDEXED, file UNINDEXED, turn UNINDEXED, at UNINDEXED);
+-- The archive's full-text index of the turns in chats' finished files, each by its `conversations` row.
+CREATE VIRTUAL TABLE chat_archive USING fts5 (text, conversation UNINDEXED, turn UNINDEXED, at UNINDEXED);
 
 -- Messages between agents (`messages.rs`, `crate::messages`).
 CREATE TABLE messages (

@@ -9,7 +9,7 @@ use crate::pi::models::{ModelChoice, ModelSelection, Reviewers, SessionModel};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChatModels {
-    /// `[sessions.defaults] models` of its scope's configuration, whatever it is now.
+    /// `[sessions.defaults] models` of its project's configuration, whatever it is now.
     #[default]
     Default,
     /// Its own, kept until the user changes it.

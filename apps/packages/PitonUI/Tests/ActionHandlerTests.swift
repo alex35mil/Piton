@@ -218,8 +218,8 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
 @Test func markAsUnreadActsOnWhatIsInFront() throws {
     let actions = handler()
     let session = try stoppedSession()
-    let ran = ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app", session: session)
-    actions.store.chats = [ran, ChatEntry(chat: 3, scope: .project(.at("/p/site")), name: "site")]
+    let ran = ChatEntry(chat: 2, subject: .project(.at("/p/app")), name: "app", session: session)
+    actions.store.chats = [ran, ChatEntry(chat: 3, subject: .project(.at("/p/site")), name: "site")]
     actions.selected = .chat(2)
     #expect(actions.sessionInFront?.key == session.key)
     actions.float(.chat(3))
@@ -243,7 +243,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
 @Test func aReferencedSessionOpensOrSaysItsGone() throws {
     let actions = handler()
     actions.store.sessions = [try stoppedSession()]
-    actions.store.chats = [ChatEntry(chat: 3, scope: .project(.at("/p/app")), name: "app")]
+    actions.store.chats = [ChatEntry(chat: 3, subject: .project(.at("/p/app")), name: "app")]
     actions.show(.agent(.session(7), name: "Test builds"), of: nil)
     #expect(actions.selected == .session(7))
     actions.show(.agent(.chat(3), name: "app"), of: 7)
@@ -347,7 +347,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     #expect(!finder.isOpen, "left with its conversation")
     #expect(actions.finder(7) !== finder)
     actions.store.chats = [
-        ChatEntry(chat: 3, scope: .project(.at("/p/app")), name: "app", session: try stoppedSession())
+        ChatEntry(chat: 3, subject: .project(.at("/p/app")), name: "app", session: try stoppedSession())
     ]
     actions.float(.chat(3))
     #expect(actions.canRun(.findInSession, on: [.app]), "the floating panel's")
@@ -359,7 +359,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
 @Test func aSearchResultOpensInTheWindow() throws {
     let actions = handler()
     actions.store.sessions = [try stoppedSession()]
-    actions.store.chats = [ChatEntry(chat: 3, scope: .project(.at("/p/app")), name: "app")]
+    actions.store.chats = [ChatEntry(chat: 3, subject: .project(.at("/p/app")), name: "app")]
     actions.select(chat: 5)
     actions.float(.chat(3))
     actions.open(result(.session), words: ["sign"])
@@ -415,7 +415,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     let actions = handler()
     let session = try stoppedSession()
     actions.store.sessions = [session]
-    actions.store.chats = [ChatEntry(chat: 3, scope: .project(.at("/p/site")), name: "site")]
+    actions.store.chats = [ChatEntry(chat: 3, subject: .project(.at("/p/site")), name: "site")]
     #expect(!actions.canRun(.showSessionActions), "nothing selected")
     actions.selected = .newSession(NewPrompt(session: NewSession(project: .at("/p/app"), checkout: .source)))
     #expect(!actions.canRun(.showSessionActions), "not created yet")

@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 
 import { asParts, configHome, liveSession, newSession, piton, pitonArgs, projectID, projectNow, requireHost, testEnv, writeConfig } from "./config.mjs";
 import { answering, said } from "./questions.mjs";
+import { pausedCheckout } from "./worker-fixture.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
@@ -145,9 +146,9 @@ async function until(read, ok, what, ms = 30000) {
 
 /// The chat once its session is live and idle, with `files` pi files in its chain (the state database's view, through
 /// `chat.open`'s entry and the daemon's own records).
-const idle = (c, scope) =>
+const idle = (c, subject) =>
     until(
-        () => c.req("chat.open", { scope }),
+        () => c.req("chat.open", { subject }),
         (chat) => chat.session?.state === "live" && chat.session.status === "idle",
         "the chat's session didn't settle",
     );
@@ -157,7 +158,7 @@ function chain(ctx, chat) {
     const out = execFileSync("sqlite3", [
         "-json",
         join(ctx.dir, "state/piton.db"),
-        `SELECT file, last_message_at, ended_at, indexed FROM chat_links WHERE chat = ${chat} ORDER BY position`,
+        `SELECT path AS file, message_at AS last_message_at, ended_at, indexed FROM conversations WHERE chat = ${chat} ORDER BY position`,
     ]).toString();
     return out.trim() ? JSON.parse(out) : [];
 }
@@ -169,14 +170,14 @@ function answeredBy(ctx, chat) {
 }
 
 /// Sends `text` and waits for the chat to settle again.
-async function say(c, chat, scope, text, id) {
+async function say(c, chat, subject, text, id) {
     await c.req("chat.send", { chat, message_id: id, text });
-    return idle(c, scope);
+    return idle(c, subject);
 }
 
 /// The token and relay of a chat session's pi, from the faux `env` tool's output.
-async function piChannel(c, chat, scope) {
-    const { session } = await idle(c, scope);
+async function piChannel(c, chat, subject) {
+    const { session } = await idle(c, subject);
     await c.req("session.watch", { session: session.key });
     const snapshot = await c.wait((m) => m.type === "snapshot" && m.session === session.key);
     const tool = snapshot.items.findLast((i) => i.type === "tool" && i.status === "done");
@@ -205,19 +206,56 @@ async function sessionChannel(c, key, count = 1) {
 /// The session list as the apps get it.
 const list = (c) => c.req("sessions.list");
 
+/// Another repository with a history and a bare `origin` of its own, as `setup` makes the project's.
+function repository(ctx, path) {
+    const origin = `${path}-origin.git`;
+    mkdirSync(path, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    git(path, "init", "-q", "-b", "main");
+    git(path, "config", "user.email", "t@t");
+    git(path, "config", "user.name", "t");
+    writeFileSync(join(path, ".gitignore"), "/.piton/.local\n");
+    git(path, "add", ".");
+    git(path, "commit", "-q", "-m", basename(path));
+    git(path, "remote", "add", "origin", origin);
+    git(path, "push", "-q", "-u", "origin", "main");
+    git(path, "remote", "set-head", "origin", "main");
+}
+
+const item10 = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+
+/// Records Epic #10 in `source`, as the workflow tools of the session with channel `pi` do.
+async function recordEpic(source, pi) {
+    const recorded = await agentRequest(pi.relay, pi.token, {
+        type: "workflow_entity_started",
+        start: "new",
+        directory: join(source, ".piton/.local/epics/10-e"),
+        owner: { kind: "tracked", item: item10 },
+        shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+        workflow: { kind: "epic" },
+    });
+    assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+}
+
+/// Stops the chat's session, and waits until it did.
+async function stopChat(c, chat, subject) {
+    await c.req("chat.stop", { chat });
+    await until(() => list(c), (l) => l.chats.find((one) => one.chat === chat).session?.state === "stopped", "the chat didn't stop");
+}
+
 const tests = {
     async "the list carries the chats: the app's, every favorite's, and a parent's heading its group"(ctx, d) {
         const c = viewClient(ctx);
         // At start: the Assistant, and the favorite project's (saved so the sidebar lists it), named by the daemon.
         const first = await list(c);
         assert.deepEqual(
-            first.chats.map((chat) => [chat.scope.kind, chat.name, chat.favorite]),
+            first.chats.map((chat) => [chat.subject.kind, chat.name, chat.favorite]),
             [
                 ["app", "Assistant", false],
                 ["project", "repo's agent", true],
             ],
         );
-        assert.equal(first.chats[1].scope.project.path, ctx.source);
+        assert.equal(first.chats[1].subject.project.path, ctx.source);
         assert.equal(first.chats[1].session, undefined, "no pi until the first message");
         // The favorite was never worked in: its chat is saved, but has no message, so opening it says it's new.
         const fresh = await c.req("project.open", { project: ctx.source });
@@ -267,12 +305,12 @@ const tests = {
         // group), with no pi.
         const listed = await until(
             () => list(c),
-            (l) => l.chats.some((chat) => chat.scope.kind === "parent" && chat.scope.item.id === item.id),
+            (l) => l.chats.some((chat) => chat.subject.kind === "parent" && chat.subject.item.id === item.id),
             "the recorded Epic's chat isn't listed",
         );
-        const epicChat = listed.chats.find((chat) => chat.scope.kind === "parent").chat;
+        const epicChat = listed.chats.find((chat) => chat.subject.kind === "parent").chat;
         assert.equal(listed.chats.find((chat) => chat.chat === epicChat).session, undefined, "no pi until its first message");
-        assert.equal((await c.req("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item } })).chat, epicChat);
+        assert.equal((await c.req("chat.open", { subject: { kind: "parent", project: await projectID(c, ctx.source), item } })).chat, epicChat);
         const grouped = await until(
             () => list(c),
             (l) => l.groups.some((g) => g.chat === epicChat),
@@ -287,6 +325,335 @@ const tests = {
         c.close();
     },
 
+    async "each project has its own chats"(ctx, d) {
+        let c = viewClient(ctx);
+        const app = ctx.source;
+        const away = (name) => join(ctx.dir, "Projects", name);
+        const theirsHere = () => {
+            for (const more of ["", ".workers"]) if (existsSync(app + more)) renameSync(app + more, away("mine") + more);
+            for (const more of ["", ".workers"]) if (existsSync(away("theirs") + more)) renameSync(away("theirs") + more, app + more);
+        };
+        const mineHere = () => {
+            for (const more of ["", ".workers"]) if (existsSync(app + more)) renameSync(app + more, away("theirs") + more);
+            for (const more of ["", ".workers"]) if (existsSync(away("mine") + more)) renameSync(away("mine") + more, app + more);
+        };
+        repository(ctx, away("theirs"));
+        const elsewhere = /another project's repository is at/;
+        const chatOp = (pi, op) => agentRequest(pi.relay, pi.token, { type: "chat", op });
+        const texts = async (chat) => (await c.req("chat.memory", { chat })).entries.map((e) => e.text);
+        // Each project has defaults of its own, which the list shows for its chats: none for one whose repository isn't there.
+        const configure = (path, model, gate) => {
+            mkdirSync(join(path, ".piton"), { recursive: true });
+            writeFileSync(join(path, ".piton/config.local.toml"), `[sessions.defaults.models]\nmain = "${model}"\n[sessions.defaults.gates]\n${gate}\n`);
+        };
+        configure(app, "faux/faux-1", "plan = true\nsubmit = false");
+        configure(away("theirs"), "faux/faux-2", "plan = false");
+        const shows = (wanted) =>
+            until(
+                () => list(c),
+                (l) => wanted.every(([one, model, gates]) => {
+                    const entry = l.chats.find((entry) => entry.chat === one);
+                    return entry.models.default.model === model && JSON.stringify(entry.gates) === JSON.stringify(gates);
+                }),
+                `the list doesn't show ${JSON.stringify(wanted)}`,
+            );
+        const waits = (plan, submit) => ({ plan, submit, ship: true });
+
+        // The first project: its chat with an earlier conversation and a memory, a thread, and an Epic's chat in its worker.
+        const mine = await projectID(c, app);
+        const subject = { kind: "project", project: mine };
+        const { chat } = await c.req("chat.open", { subject });
+        await say(c, chat, subject, "remember solarized", "a");
+        await c.req("chat.clear", { chat });
+        await say(c, chat, subject, "env", "b");
+        await c.req("chat.memory_change", { chat, change: { kind: "add", text: "Mine only" } });
+        const thread = await liveSession(c, app, { prompt: "env", title: "thread" });
+        const threadChannel = await sessionChannel(c, thread.key);
+        await recordEpic(app, threadChannel);
+        const epicSubject = { kind: "parent", project: mine, item: item10 };
+        const epic = (await c.req("chat.open", { subject: epicSubject })).chat;
+        await say(c, epic, epicSubject, "env", "c");
+        // The Epic has a Task, which a session in each project works on.
+        const item11 = { id: "github:o/r#11", reference: "#11", title: "Task 11" };
+        const planned = await agentRequest(threadChannel.relay, threadChannel.token, { type: "children_planned", parent: item10.id, children: [item11] });
+        assert.equal(planned.type, "relations", JSON.stringify(planned));
+        const task = await liveSession(c, app, { prompt: "env", title: "task", item: item11 });
+        await c.req("session.stop", { session: task.key });
+        const favorite = (wanted) =>
+            until(() => list(c), (l) => l.chats.filter((one) => one.favorite).map((one) => one.subject.project.id).join() === String(wanted), "the star isn't its");
+        await favorite(mine);
+        await shows([[chat, "faux/faux-1"], [epic, "faux/faux-1", waits(true, false)]]);
+        await until(() => chain(ctx, chat), (links) => links[0]?.indexed === 1, "its first conversation isn't in the archive");
+        const files = chain(ctx, chat).map((l) => l.file);
+        for (const [one, about] of [[chat, subject], [epic, epicSubject]]) await stopChat(c, one, about);
+        await c.req("session.stop", { session: thread.key });
+
+        // The second one has chats of its own, and none of the first one's.
+        theirsHere();
+        const theirs = await projectID(c, app);
+        assert.notEqual(theirs, mine);
+        assert.equal((await c.req("project.open", { project: app })).project.first_open, true);
+        // No list was made while the folder was empty.
+        await favorite(theirs);
+        const other = { kind: "project", project: theirs };
+        const opened = await c.req("chat.open", { subject: other });
+        assert.deepEqual([opened.chat === chat, opened.session, opened.memory.size], [false, undefined, 0]);
+        for (const about of [subject, epicSubject]) assert.match((await c.reqRaw("chat.open", { subject: about })).error, elsewhere);
+        for (const one of [chat, epic]) {
+            assert.match((await c.reqRaw("chat.send", { chat: one, message_id: `no-${one}`, text: "hi" })).error, elsewhere);
+            assert.match((await c.reqRaw("models.list", { chat: one })).error, elsewhere);
+        }
+        // The user can still read it.
+        const first = (await list(c)).chats.find((one) => one.chat === chat);
+        assert.deepEqual([first.subject.project.id, first.session.state], [mine, "stopped"]);
+        await c.req("session.watch", { session: first.session.key });
+        const shown = await c.wait((m) => m.type === "snapshot" && m.session === first.session.key);
+        const read = await c.req("conversation.history", { session: first.session.key, before: shown.first_id, limit: 50 });
+        assert.match(JSON.stringify(read.items), /remember solarized/);
+        await c.req("session.unwatch", { session: first.session.key });
+        await say(c, opened.chat, other, "env", "d");
+        const pi = await piChannel(c, opened.chat, other);
+        const state = await chatOp(pi, { kind: "state" });
+        assert.deepEqual([state.chat, state.previous], [opened.chat, undefined]);
+        assert.deepEqual((await chatOp(pi, { kind: "memory_read" })).memory.entries, []);
+        assert.deepEqual((await chatOp(pi, { kind: "history_search", query: "solarized" })).hits, []);
+        assert.equal((await chatOp(pi, { kind: "history_read", file: files[0], turn: 0 })).error.kind, "not_in_chain");
+        assert.equal((await chatOp(pi, { kind: "memory_write", change: { kind: "add", text: "Theirs" } })).type, "memory");
+        // So has a thread of it, whose memory is its project's chat's.
+        const second = await liveSession(c, app, { prompt: "env", title: "second" });
+        const threadPi = await sessionChannel(c, second.key);
+        assert.deepEqual((await chatOp(threadPi, { kind: "memory_read" })).memory.entries.map((e) => e.text), ["Theirs"]);
+        assert.equal((await chatOp(threadPi, { kind: "memory_write", change: { kind: "add", text: "Their thread's" } })).type, "memory");
+        assert.deepEqual([await texts(chat), await texts(opened.chat)], [["Mine only"], ["Theirs", "Their thread's"]]);
+        const sends = (channel, to) => agentRequest(channel.relay, channel.token, { type: "message_send", kind: "send", to, text: "hello" });
+        const refuses = async (channel, chats) => {
+            for (const one of chats) {
+                const agent = { kind: "chat", chat: one };
+                for (const op of [{ kind: "read", agent }, { kind: "search", agent, query: "env" }]) {
+                    const answer = await agentRequest(channel.relay, channel.token, { type: "agent_conversation", op });
+                    assert.equal(answer.refusal?.kind, "other_project", JSON.stringify(answer));
+                }
+                assert.equal((await sends(channel, { kind: "agent", agent })).refusal?.kind, "other_project");
+            }
+        };
+        await refuses(threadPi, [chat, epic]);
+        const toProject = await sends(threadPi, { kind: "agent", agent: { kind: "project" } });
+        assert.equal(toProject.type, "message_sent", JSON.stringify(toProject));
+        const db = (query) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", join(ctx.dir, "state/piton.db"), query]).toString().trim();
+        const recipient = (sent) => {
+            assert.equal(sent.type, "message_sent", JSON.stringify(sent));
+            // Nothing takes messages in these sessions: one that waits would keep its chat from being idle.
+            return db(`DELETE FROM messages WHERE id = ${sent.id} RETURNING recipient_key`);
+        };
+        assert.equal(recipient(toProject), `chat:${opened.chat}`);
+        const agents = await agentRequest(threadPi.relay, threadPi.token, { type: "message_send", kind: "list_agents" });
+        assert.deepEqual(agents.agents.map((agent) => agent.address), [{ kind: "chat", chat: opened.chat }], JSON.stringify(agents));
+        const resumed = await c.reqRaw("session.resume", { project: theirs, file: files[0] });
+        assert.match(resumed.error, new RegExp(`is chat ${chat}'s`));
+
+        // The same Epic in both: each has its chat, and a worker's deletion takes only its own project's.
+        const otherEpic = { kind: "parent", project: theirs, item: item10 };
+        const secondEpic = (await c.req("chat.open", { subject: otherEpic })).chat;
+        assert.notEqual(secondEpic, epic);
+        await shows([[chat], [epic, undefined, waits(true, true)], [opened.chat, "faux/faux-2"], [secondEpic, "faux/faux-2", waits(false, true)]]);
+        await say(c, secondEpic, otherEpic, "env", "e");
+        const worker = (await c.req("chat.open", { subject: otherEpic })).session.workspace;
+        // The Task's session there has that Epic's chat as its parent, and is its child.
+        const secondTask = await liveSession(c, app, { prompt: "env", title: "second task", item: item11 });
+        const taskPi = await sessionChannel(c, secondTask.key);
+        assert.equal(recipient(await sends(taskPi, { kind: "parent" })), `chat:${secondEpic}`);
+        const toChild = { kind: "child", child: { kind: "item", item: "#11" } };
+        assert.equal(recipient(await sends(await piChannel(c, secondEpic, otherEpic), toChild)), `session:${secondTask.key}`);
+        await c.req("session.stop", { session: secondTask.key });
+        const groups = (await list(c)).groups.map((group) => group.chat).sort();
+        assert.deepEqual(groups, [epic, secondEpic].sort(), "one group each");
+        const check = await c.req("worker.delete_check", { path: worker });
+        assert.deepEqual([check.chat.chat, check.chat.fate], [secondEpic, "history"]);
+        await c.req("worker.delete", { path: worker, seen: check.seen });
+        await until(() => list(c), (l) => !l.chats.some((one) => one.chat === secondEpic), "its chat is still listed");
+        assert.ok((await list(c)).chats.some((one) => one.chat === epic), "the first one's stays");
+        const retired = async (project) => (await c.req("project.sessions", { project })).sessions.filter((e) => e.kind === "chat").map((e) => e.chat);
+        assert.deepEqual(await retired(theirs), [secondEpic]);
+
+        // The same after a restart.
+        await stopChat(c, opened.chat, other);
+        await c.req("session.stop", { session: second.key });
+        c.close();
+        await stopDaemon(d.current);
+        d.current = await startDaemon(ctx);
+        c = viewClient(ctx);
+        assert.equal((await c.req("chat.open", { subject: other })).chat, opened.chat);
+        assert.match((await c.reqRaw("chat.send", { chat, message_id: "still", text: "hi" })).error, elsewhere);
+
+        // The first one back: everything of it is there, and nothing of the other.
+        mineHere();
+        assert.equal(await projectID(c, app), mine);
+        assert.match((await c.reqRaw("chat.send", { chat: opened.chat, message_id: "f", text: "hi" })).error, elsewhere);
+        assert.equal((await c.req("chat.open", { subject })).chat, chat);
+        assert.deepEqual([await texts(chat), await retired(mine)], [["Mine only"], []]);
+        await say(c, chat, subject, "env", "g");
+        assert.deepEqual(chain(ctx, chat).map((l) => l.file), files, "the same conversation");
+        const back = await piChannel(c, chat, subject);
+        assert.equal((await chatOp(back, { kind: "history_search", query: "solarized" })).hits.length, 1);
+        assert.equal((await c.req("chat.open", { subject: epicSubject })).chat, epic);
+        await favorite(mine);
+        await shows([[chat, "faux/faux-1"], [epic, "faux/faux-1", waits(true, false)], [opened.chat]]);
+        await say(c, epic, epicSubject, "env", "h");
+        // And the other way round: none of the second one's is read, written to, or a parent or child.
+        const firstTask = await liveSession(c, app, { prompt: "env", title: "task again", item: item11 });
+        const firstPi = await sessionChannel(c, firstTask.key);
+        await refuses(firstPi, [opened.chat, secondEpic]);
+        assert.equal((await chatOp(firstPi, { kind: "memory_write", change: { kind: "add", text: "Our thread's" } })).type, "memory");
+        assert.deepEqual((await chatOp(back, { kind: "memory_read" })).memory.entries.map((e) => e.text), ["Mine only", "Our thread's"]);
+        assert.deepEqual(await texts(opened.chat), ["Theirs", "Their thread's"]);
+        assert.equal(recipient(await sends(firstPi, { kind: "agent", agent: { kind: "project" } })), `chat:${chat}`);
+        assert.equal(recipient(await sends(firstPi, { kind: "parent" })), `chat:${epic}`);
+        assert.equal(recipient(await sends(await piChannel(c, epic, epicSubject), toChild)), `session:${firstTask.key}`);
+        c.close();
+    },
+
+    async "a chat's first session starts only for its own project"(ctx, d) {
+        const c = viewClient(ctx);
+        const app = ctx.source;
+        const away = (name) => join(ctx.dir, "Projects", name);
+        repository(ctx, away("theirs"));
+        const thread = await liveSession(c, app, { prompt: "env", title: "thread" });
+        await recordEpic(app, await sessionChannel(c, thread.key));
+        await c.req("session.stop", { session: thread.key });
+        const subject = { kind: "parent", project: await projectID(c, app), item: item10 };
+        const { chat } = await c.req("chat.open", { subject });
+        const shown = async () => (await list(c)).chats.find((one) => one.chat === chat).session;
+        // Its worker is being made while another repository comes to the folder.
+        const checkout = pausedCheckout(ctx, app);
+        await c.req("chat.send", { chat, message_id: "a", text: "only for mine" });
+        await until(checkout.reached, (there) => there, "no worker is at its checkout");
+        renameSync(app, away("mine"));
+        renameSync(away("theirs"), app);
+        checkout.release();
+        const failed = await until(shown, (session) => session?.state === "failed", "it didn't fail");
+        assert.match(failed.message, /another (repository|folder|project's repository)/);
+        assert.ok(failed.draft, "its prompt is kept");
+        assert.deepEqual(chain(ctx, chat), [], "no pi started");
+        // At home it goes on.
+        renameSync(app, away("theirs"));
+        renameSync(away("mine"), app);
+        await c.req("session.retry", { session: failed.key });
+        await idle(c, subject);
+        assert.match(readFileSync(chain(ctx, chat)[0].file, "utf8"), /only for mine/);
+        c.close();
+    },
+
+    async "a running chat keeps to its own project's settings"(ctx, d) {
+        const c = viewClient(ctx);
+        const app = ctx.source;
+        mkdirSync(join(app, ".piton"), { recursive: true });
+        writeFileSync(join(app, ".piton/config.local.toml"), '[sessions.defaults.gates]\nplan = true\n[chats.project]\nhistory_search = { enabled = false }\nmemory = { write_mode = "manual" }\n');
+        repository(ctx, join(ctx.dir, "Projects/theirs"));
+        const project = await projectID(c, app);
+        const subject = { kind: "project", project };
+        const { chat } = await c.req("chat.open", { subject });
+        await say(c, chat, subject, "env", "a");
+        const pi = await piChannel(c, chat, subject);
+        const thread = await liveSession(c, app, { prompt: "env", title: "thread" });
+        await recordEpic(app, await sessionChannel(c, thread.key));
+        const epicSubject = { kind: "parent", project, item: item10 };
+        const epic = (await c.req("chat.open", { subject: epicSubject })).chat;
+        await say(c, epic, epicSubject, "env", "b");
+        const epicPi = await piChannel(c, epic, epicSubject);
+        const gates = async () => (await agentRequest(epicPi.relay, epicPi.token, { type: "facts" })).gates;
+        const asks = (op) => agentRequest(pi.relay, pi.token, { type: "chat", op });
+        const write = { kind: "memory_write", change: { kind: "add", text: "x" } };
+        assert.deepEqual(await gates(), { plan: true, submit: true, ship: true });
+        assert.equal((await asks(write)).error.error.kind, "manual");
+        // Another repository is there: nothing of it counts, and what its own settings say can't be read.
+        renameSync(app, join(ctx.dir, "Projects/mine"));
+        renameSync(join(ctx.dir, "Projects/theirs"), app);
+        assert.deepEqual(await gates(), { plan: true, submit: true, ship: true });
+        const changed = await c.reqRaw("chat.set_gates", { chat: epic, gates: { submit: false } });
+        assert.match(changed.error, /can't read the gates it follows: another project's repository/);
+        for (const op of [write, { kind: "history_search", query: "env" }]) {
+            assert.match((await asks(op)).error.message, /another project's repository/, op.kind);
+        }
+        // The user's own entry goes in.
+        await c.req("chat.memory_change", { chat, change: { kind: "add", text: "Mine" } });
+        renameSync(app, join(ctx.dir, "Projects/theirs"));
+        renameSync(join(ctx.dir, "Projects/mine"), app);
+        // The same when its own file says something that can't be used.
+        const local = join(app, ".piton/config.local.toml");
+        const settings = readFileSync(local, "utf8");
+        writeFileSync(local, settings.replace("plan = true", 'plan = "yes"'));
+        assert.deepEqual(await gates(), { plan: true, submit: true, ship: true });
+        assert.match((await c.reqRaw("chat.set_gates", { chat: epic, gates: { submit: false } })).error, /can't read the gates it follows: .*config\.local\.toml/);
+        writeFileSync(local, settings);
+        assert.deepEqual((await c.req("chat.set_gates", { chat: epic, gates: { submit: false } })).gates, { plan: true, submit: false, ship: true });
+        assert.equal((await asks({ kind: "history_search", query: "env" })).error.kind, "search_off");
+        c.close();
+    },
+
+    async "a moved project's chats go on through the link left in its place"(ctx, d) {
+        const c = viewClient(ctx);
+        const unused = join(ctx.dir, "Projects/unused");
+        repository(ctx, unused);
+        const subjects = [];
+        for (const path of [ctx.source, unused]) subjects.push({ kind: "project", project: await projectID(c, path) });
+        const chats = [];
+        for (const subject of subjects) chats.push((await c.req("chat.open", { subject })).chat);
+        await say(c, chats[0], subjects[0], "hello", "a");
+        await stopChat(c, chats[0], subjects[0]);
+        for (const path of [ctx.source, unused]) {
+            renameSync(path, `${path}-moved`);
+            symlinkSync(`${path}-moved`, path);
+        }
+        // One goes on with its session, the other starts its first.
+        for (const [chat, files] of [[chats[0], 1], [chats[1], 1]]) {
+            await c.req("chat.send", { chat, message_id: "b", text: "again" });
+            const settled = (l) => l.chats.find((one) => one.chat === chat)?.session;
+            await until(() => list(c), (l) => settled(l)?.state === "live" && settled(l).status === "idle", "its session didn't settle", 60000);
+            await until(() => chain(ctx, chat), (links) => links.length === files && links[0].last_message_at, "its message isn't kept");
+        }
+        c.close();
+    },
+
+    async "a moved project's agent starts an Epic in the chat it has"(ctx, d) {
+        let c = viewClient(ctx);
+        // The project and its workers are in one folder, which is moved with both.
+        const team = join(ctx.dir, "Projects/team");
+        const app = join(team, "app");
+        repository(ctx, app);
+        mkdirSync(join(app, ".piton"), { recursive: true });
+        writeFileSync(join(app, ".piton/config.local.toml"), '[sessions.permissions]\nstart_session = "allow"\n');
+        const project = await projectID(c, app);
+        const subject = { kind: "project", project };
+        const epicSubject = { kind: "parent", project, item: item10 };
+        const { chat } = await c.req("chat.open", { subject });
+        await say(c, chat, subject, "env", "a");
+        await recordEpic(app, await piChannel(c, chat, subject));
+        const epic = (await c.req("chat.open", { subject: epicSubject })).chat;
+        await say(c, epic, epicSubject, "hello", "b");
+        const gates = { plan: true, submit: false, ship: false };
+        await c.req("chat.set_gates", { chat: epic, gates });
+        await stopChat(c, chat, subject);
+        await stopChat(c, epic, epicSubject);
+        renameSync(team, join(ctx.dir, "Projects/moved"));
+        symlinkSync(join(ctx.dir, "Projects/moved"), team);
+        // Anew, so what it shows is only from here on.
+        c.close();
+        c = viewClient(ctx);
+        await say(c, chat, subject, "env", "c");
+        const pi = await piChannel(c, chat, subject);
+        const started = await agentRequest(pi.relay, pi.token, { type: "session_start", work: { kind: "item", item: "#10" }, instructions: "go on here" });
+        assert.equal(started.started?.chat, epic, JSON.stringify(started));
+        const parents = async () => (await list(c)).chats.filter((one) => one.subject.kind === "parent");
+        const entry = async () => (await parents()).find((one) => one.chat === epic);
+        await until(entry, (one) => one.session?.status === "idle", "the Epic's chat didn't take it", 60000);
+        assert.deepEqual((await entry()).gates, gates, "its own gates");
+        const links = chain(ctx, epic);
+        assert.equal(links.length, 1, "the same conversation");
+        assert.match(readFileSync(links[0].file, "utf8"), /go on here/);
+        assert.deepEqual((await parents()).map((one) => one.chat), [epic], "no second chat");
+        c.close();
+    },
+
     async "a project never worked in says so when it opens"(ctx, d) {
         const c = viewClient(ctx);
         const other = join(ctx.dir, "Projects/other");
@@ -296,9 +663,9 @@ const tests = {
         assert.equal(opened.state, "ready", JSON.stringify(opened));
         assert.equal(opened.project.first_open, true);
         // Its chat opened but never used: still new.
-        await c.req("chat.open", { scope: { kind: "project", project: await projectID(c, other) } });
+        await c.req("chat.open", { subject: { kind: "project", project: await projectID(c, other) } });
         assert.equal((await c.req("project.open", { project: other })).project.first_open, true);
-        assert.ok((await list(c)).chats.some((chat) => chat.scope.project?.path === other), "the opened chat is listed");
+        assert.ok((await list(c)).chats.some((chat) => chat.subject.project?.path === other), "the opened chat is listed");
         // A session there: worked in.
         const made = await liveSession(c, other, { title: "work" });
         assert.equal(made.state, "live", JSON.stringify(made));
@@ -311,7 +678,7 @@ const tests = {
         const other = join(ctx.dir, "Projects/other");
         mkdirSync(other);
         git(other, "init", "-q", "-b", "main");
-        const chatOf = (l) => l.chats.find((chat) => chat.scope.kind === "project" && chat.scope.project?.path === other);
+        const chatOf = (l) => l.chats.find((chat) => chat.subject.kind === "project" && chat.subject.project?.path === other);
         assert.equal(chatOf(await list(c)), undefined, "not listed before it's worked in");
         // A session there, its chat never opened: the list carries the chat, with no pi.
         await liveSession(c, other, { title: "work" });
@@ -324,13 +691,13 @@ const tests = {
 
     async "a project chat is opened, starts on its first prompt, and stays out of the session list and History"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
-        const opened = await c.req("chat.open", { scope });
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
+        const opened = await c.req("chat.open", { subject });
         assert.equal(opened.session, undefined, "no pi until the first prompt");
         assert.equal(opened.settings.kind, "rotating");
-        assert.equal((await c.req("chat.open", { scope })).chat, opened.chat, "one chat per scope");
+        assert.equal((await c.req("chat.open", { subject })).chat, opened.chat, "one chat per subject");
         await c.req("chat.send", { chat: opened.chat, message_id: "m1", text: "hello" });
-        const live = await idle(c, scope);
+        const live = await idle(c, subject);
         assert.equal(live.session.runtime, "sandbox", "a project chat runs sandboxed");
         assert.equal(live.session.workspace, ctx.source);
         const { sessions, groups } = await c.req("sessions.list");
@@ -339,7 +706,7 @@ const tests = {
         assert.deepEqual((await c.req("projects.list")).recent, [], "a chat's session makes no recent project");
         // Clear Context, then the earlier file stays out of the project's History.
         assert.deepEqual(await c.req("chat.clear", { chat: opened.chat }), { cleared: true });
-        await say(c, opened.chat, scope, "again", "m2");
+        await say(c, opened.chat, subject, "again", "m2");
         const files = chain(ctx, opened.chat);
         assert.equal(files.length, 2, JSON.stringify(files));
         assert.ok(files[0].ended_at && files[0].last_message_at, "the first file closed with its messages");
@@ -354,22 +721,22 @@ const tests = {
 
     async "a chat's commands: looked up in the sandbox before its first message, the ones its pi then has"(ctx) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
         const skill = join(ctx.agent, "skills/probe");
         mkdirSync(skill, { recursive: true });
         writeFileSync(join(skill, "SKILL.md"), "---\nname: probe\ndescription: A probe.\n---\n\nbody\n");
-        const { chat } = await c.req("chat.open", { scope });
+        const { chat } = await c.req("chat.open", { subject });
         const before = (await c.req("commands.list", { chat })).commands;
         assert.ok(before.some((command) => command.name === "probe" && command.kind === "skill"), JSON.stringify(before));
-        await say(c, chat, scope, "one", "a");
+        await say(c, chat, subject, "one", "a");
         assert.deepEqual((await c.req("commands.list", { chat })).commands, before);
         c.close();
     },
 
     async "a chat's models: chosen before its first message, kept across a rotation, a stop, and a choice in its session"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
+        const { chat } = await c.req("chat.open", { subject });
         const entry = async () => (await list(c)).chats.find((x) => x.chat === chat);
         assert.deepEqual(
             (await entry()).models,
@@ -385,7 +752,7 @@ const tests = {
         assert.deepEqual(chosen.models.chosen, { kind: "own", choice: faux2 });
         assert.deepEqual((await entry()).models.chosen.choice.model, faux2.model);
         // Its first session launches with it; pi says so in its model list's default.
-        await say(c, chat, scope, "one", "a");
+        await say(c, chat, subject, "one", "a");
         const running = async () => c.req("models.list", { chat });
         assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" });
         // Clear Context: pi's new conversation starts at its own default; the daemon sets the chat's again.
@@ -393,25 +760,25 @@ const tests = {
         assert.equal(chain(ctx, chat).length, 2);
         assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" }, "kept across the rotation");
         // A choice in its session's prompt box is the chat's too.
-        const { session } = await idle(c, scope);
+        const { session } = await idle(c, subject);
         const faux1 = { model: { provider: "faux", id: "faux-1" }, reviewers: [{ kind: "follow" }] };
         await c.req("session.choose", { session: session.key, ...faux1 });
         assert.deepEqual((await entry()).models.chosen, { kind: "own", choice: faux1 });
-        await say(c, chat, scope, "two", "b");
+        await say(c, chat, subject, "two", "b");
         await c.req("chat.clear", { chat });
         assert.equal((await running()).default.model.id, "faux-1", "the session's choice outlives its rotation");
         // Stopped, then chosen: the resumed pi takes the chat's choice before the next message.
         await c.req("chat.stop", { chat });
         await until(() => entry(), (e) => e.session?.state === "stopped", "the chat's session didn't stop");
         await c.req("chat.choose", { chat, ...own(faux2) });
-        await say(c, chat, scope, "three", "c");
+        await say(c, chat, subject, "three", "c");
         assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" }, "taken on resume");
         c.close();
     },
 
     async "a chat that follows the default takes a changed one at its next conversation or resume; its own choice stays"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
         // The daemon reads the project's defaults at each decision.
         const configure = (models, chats = "") =>
@@ -420,43 +787,43 @@ const tests = {
                 `[sessions.defaults.models]\n${models}\n[chats.project]\n${chats}\n`,
             );
         configure('main = "faux/faux-1"');
-        const { chat } = await c.req("chat.open", { scope });
-        const models = async () => (await c.req("chat.open", { scope })).models;
+        const { chat } = await c.req("chat.open", { subject });
+        const models = async () => (await c.req("chat.open", { subject })).models;
         const before = await c.req("models.list", { chat });
         const startsAt = before.models.find((m) => m.id === "faux-2").default_thinking;
         assert.ok(startsAt && startsAt !== "high" && startsAt !== "low", `the model's own level differs: ${startsAt}`);
-        await say(c, chat, scope, "one", "a");
+        await say(c, chat, subject, "one", "a");
         assert.equal(answeredBy(ctx, chat), "faux-1");
         const running = async () => {
             const { model, thinking } = (await c.req("models.list", { chat })).default;
             return [model.id, thinking];
         };
-        const reviewers = async () => (await idle(c, scope)).session.reviewers;
+        const reviewers = async () => (await idle(c, subject)).session.reviewers;
 
         // The default changes: the conversation going on stays, and Clear Context's new one takes all of it.
         configure('main = "faux/faux-2:high"\nreviewer = "@main:low"');
         const changed = await models();
         assert.deepEqual(changed.chosen, { kind: "default" });
         assert.equal(changed.default.model, "faux/faux-2", "what the default is now");
-        await say(c, chat, scope, "two", "b");
+        await say(c, chat, subject, "two", "b");
         assert.equal(answeredBy(ctx, chat), "faux-1", "not in the middle of a conversation");
         assert.deepEqual(await reviewers(), [{ kind: "follow" }]);
         await c.req("chat.clear", { chat });
         assert.deepEqual(await running(), ["faux-2", "high"]);
         assert.deepEqual(await reviewers(), [{ kind: "follow", thinking: "low" }]);
         // One that names no level: the model's own, not the one the last conversation had.
-        await say(c, chat, scope, "three", "c");
+        await say(c, chat, subject, "three", "c");
         configure('main = "faux/faux-2"');
         await c.req("chat.clear", { chat });
         assert.deepEqual(await running(), ["faux-2", startsAt]);
 
         // The idle gap: the prompt that starts the new conversation already runs on it.
-        await say(c, chat, scope, "four", "d");
+        await say(c, chat, subject, "four", "d");
         assert.equal(answeredBy(ctx, chat), "faux-2");
         configure('main = "faux/faux-1"', 'idle_gap = "1s"');
         const files = chain(ctx, chat).length;
         await sleep(1500);
-        await say(c, chat, scope, "five", "e");
+        await say(c, chat, subject, "five", "e");
         assert.equal(chain(ctx, chat).length, files + 1, "rotated by the gap");
         assert.equal(answeredBy(ctx, chat), "faux-1", "the prompt waited for the model");
 
@@ -472,16 +839,16 @@ const tests = {
         assert.equal((await running())[0], "faux-1");
         // And while stopped: at the resume.
         await c.req("chat.choose", { chat, models: { kind: "own", choice: mine } });
-        await say(c, chat, scope, "six", "f");
+        await say(c, chat, subject, "six", "f");
         await c.req("chat.stop", { chat });
         await until(
-            () => c.req("chat.open", { scope }),
+            () => c.req("chat.open", { subject }),
             (view) => view.session?.state === "stopped",
             "the chat's session didn't stop",
         );
         await c.req("chat.choose", { chat, models: { kind: "default" } });
         configure('main = "faux/faux-2"\nreviewer = "@main:high"');
-        await say(c, chat, scope, "seven", "g");
+        await say(c, chat, subject, "seven", "g");
         assert.deepEqual(await running(), ["faux-2", startsAt]);
         assert.deepEqual(await reviewers(), [{ kind: "follow", thinking: "high" }]);
 
@@ -498,7 +865,7 @@ const tests = {
 
     async "a chat's refused first prompt retries on what the chat's models are then, the default complete"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
         // A provider with no credentials: pi starts, and refuses the prompt.
         writeFileSync(
             join(ctx.agent, "models.json"),
@@ -513,18 +880,18 @@ const tests = {
                 },
             }),
         );
-        const { chat } = await c.req("chat.open", { scope });
+        const { chat } = await c.req("chat.open", { subject });
         const starts = (await c.req("models.list", { chat })).default;
         const own = (id, provider = "faux") => ({ kind: "own", choice: { model: { provider, id }, reviewers: [{ kind: "follow" }] } });
         await c.req("chat.choose", { chat, models: own("test", "unconfigured") });
         await c.req("chat.send", { chat, message_id: "a", text: "one" });
         const failed = await until(
-            () => c.req("chat.open", { scope }),
+            () => c.req("chat.open", { subject }),
             (view) => view.session?.state === "failed",
             "the first prompt wasn't refused",
         );
         assert.equal(failed.session.step, "prompt", JSON.stringify(failed.session));
-        const choice = async () => (await c.req("chat.open", { scope })).session.choice;
+        const choice = async () => (await c.req("chat.open", { subject })).session.choice;
         // Its own choice reaches the retry.
         await c.req("chat.choose", { chat, models: own("faux-2") });
         assert.deepEqual((await choice()).model, { provider: "faux", id: "faux-2" });
@@ -532,7 +899,7 @@ const tests = {
         await c.req("chat.choose", { chat, models: { kind: "default" } });
         assert.deepEqual([(await choice()).model, (await choice()).thinking], [starts.model, starts.thinking]);
         await c.req("session.retry", { session: failed.session.key });
-        await idle(c, scope);
+        await idle(c, subject);
         assert.equal(answeredBy(ctx, chat), starts.model.id);
         c.close();
     },
@@ -564,8 +931,8 @@ const tests = {
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
             workflow: { kind: "epic" },
         });
-        const scope = { kind: "parent", project: await projectID(c, ctx.source), item };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "parent", project: await projectID(c, ctx.source), item };
+        const { chat } = await c.req("chat.open", { subject });
         const own = { model: { provider: "faux", id: "faux-1" }, reviewers: [{ kind: "follow" }] };
         await c.req("chat.choose", { chat, models: { kind: "own", choice: own } });
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
@@ -577,7 +944,7 @@ const tests = {
         renameSync(join(ctx.dir, "origin.git"), join(ctx.dir, "gone.git"));
         await c.req("chat.send", { chat, message_id: "a", text: "one" });
         const failed = await until(
-            () => c.req("chat.open", { scope }),
+            () => c.req("chat.open", { subject }),
             (view) => view.session?.state === "failed",
             "the worker was created",
         );
@@ -608,7 +975,7 @@ const tests = {
         // No tracker here can say #10 is an Epic, so its record does while its chat is opened, and then goes: what's left
         // is what a start from the tracker leaves, a chat with its kind and no record.
         await record();
-        const { chat } = await c.req("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item } });
+        const { chat } = await c.req("chat.open", { subject: { kind: "parent", project: await projectID(c, ctx.source), item } });
         execFileSync("sqlite3", [
             "-cmd",
             ".timeout 5000",
@@ -638,25 +1005,25 @@ const tests = {
 
     async "rotation by the idle gap, the token budget, and Clear Context; never twice without a message"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
-        const { chat } = await c.req("chat.open", { scope });
-        await say(c, chat, scope, "one", "a");
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
+        const { chat } = await c.req("chat.open", { subject });
+        await say(c, chat, subject, "one", "a");
         assert.equal(chain(ctx, chat).length, 1);
         // Past the budget (a few faux tokens): the settled session rotates on its own. The daemon reads `[chats]` at
         // each decision, so the project's own file changes it between prompts.
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
         writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[chats.project]\ncontext_budget = 1\n");
-        await say(c, chat, scope, "two", "b");
+        await say(c, chat, subject, "two", "b");
         await until(() => chain(ctx, chat), (links) => links.length === 2, "no rotation past the budget");
         // The new session has no message: a prompt after the gap doesn't rotate it again.
         writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[chats.project]\nidle_gap = "1s"\n');
         await sleep(1500);
-        await say(c, chat, scope, "three", "c");
+        await say(c, chat, subject, "three", "c");
         let links = chain(ctx, chat);
         assert.equal(links.length, 2, `rotated a session with no message: ${JSON.stringify(links)}`);
         // Now it has one: after the gap, the next prompt starts a new session first.
         await sleep(1500);
-        await say(c, chat, scope, "four", "d");
+        await say(c, chat, subject, "four", "d");
         links = chain(ctx, chat);
         assert.equal(links.length, 3, JSON.stringify(links));
         // Clear Context rotates at once.
@@ -669,8 +1036,8 @@ const tests = {
         // One conversation: the session's history pages on past its current file into the earlier ones, newest first,
         // with a rotation item (its reason) before each newer file's items, and ids rising through the whole chat.
         // The current file is the cleared one, with no message yet: nothing of its own.
-        await say(c, chat, scope, "five", "e");
-        const { session } = await idle(c, scope);
+        await say(c, chat, subject, "five", "e");
+        const { session } = await idle(c, subject);
         await c.req("session.watch", { session: session.key });
         const snapshot = await c.wait((m) => m.type === "snapshot" && m.session === session.key);
         assert.equal(snapshot.has_more, true, "the snapshot says the earlier sessions are there");
@@ -700,9 +1067,9 @@ const tests = {
 
     async "a restart keeps the chain, and the extension learns the session before"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "app" };
-        const { chat } = await c.req("chat.open", { scope });
-        await say(c, chat, scope, "remember solarized", "a");
+        const subject = { kind: "app" };
+        const { chat } = await c.req("chat.open", { subject });
+        await say(c, chat, subject, "remember solarized", "a");
         assert.ok(existsSync(join(ctx.dir, "chat/.git")), "the Assistant runs beside the moved state folder");
         // Settings' model list belongs to no project: what this chat can use, with the global profiles.
         const profile = { scope: "project", key: "models.profiles", entry: "e2e", file: "shared" };
@@ -713,26 +1080,26 @@ const tests = {
         assert.deepEqual(listed.profiles.e2e, { model: "faux/faux-2", thinking: "low", reviewers: [{ kind: "follow" }] });
         await c.req("settings.entry", { ...profile, change: { kind: "remove" } });
         await c.req("chat.clear", { chat });
-        await say(c, chat, scope, "env", "b");
+        await say(c, chat, subject, "env", "b");
         const before = chain(ctx, chat);
         assert.equal(before.length, 2);
         c.close();
         await stopDaemon(d.current);
         d.current = await startDaemon(ctx);
         const again = viewClient(ctx);
-        const reopened = await idle(again, scope);
+        const reopened = await idle(again, subject);
         assert.equal(reopened.chat, chat);
         assert.deepEqual(chain(ctx, chat).map((l) => l.file), before.map((l) => l.file), "the restart resumed the same file");
         // The extension asks which session came before: the saved chain says, after the restart too.
-        await say(again, chat, scope, "env", "c");
-        const pi = await piChannel(again, chat, scope);
+        await say(again, chat, subject, "env", "c");
+        const pi = await piChannel(again, chat, subject);
         const state = await agentRequest(pi.relay, pi.token, { type: "chat", op: { kind: "state" } });
         assert.equal(state.type, "state", JSON.stringify(state));
         assert.equal(state.previous.file, before[0].file);
-        assert.deepEqual(state.scope, { kind: "app" });
+        assert.deepEqual(state.subject, { kind: "app" });
         // The session's facts name its chat, which turns the chat extension on.
         const facts = await agentRequest(pi.relay, pi.token, { type: "facts" });
-        assert.deepEqual(facts.owner, { kind: "chat", chat, scope: { kind: "app" } });
+        assert.deepEqual(facts.owner, { kind: "chat", chat, subject: { kind: "app" } });
         // The Assistant has no gates to change: its session keeps the defaults.
         assert.deepEqual(facts.gates, { plan: false, submit: true, ship: true });
         const gates = { plan: true, submit: false, ship: false };
@@ -762,7 +1129,7 @@ const tests = {
         // chat reads the global file at each decision).
         writeFileSync(join(ctx.dir, "config/config.toml"), 'tools.permissions.default_mode = "allow"\n[chats.assistant]\nidle_gap = "1s"\n');
         await sleep(1500);
-        await say(again, chat, scope, "after the gap", "d");
+        await say(again, chat, subject, "after the gap", "d");
         assert.equal(chain(ctx, chat).length, 3, "a gap rotation after the restart");
         // Memory: the agent's entry cites its session; over budget the agent can't grow it, the user can.
         const added = await agentRequest(pi.relay, pi.token, {
@@ -821,19 +1188,19 @@ const tests = {
         assert.equal(planned.type, "relations", JSON.stringify(planned));
         await c.req("session.stop", { session: key });
         // Not a recorded parent: refused.
-        const unknown = await c.reqRaw("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item: item(30) } });
+        const unknown = await c.reqRaw("chat.open", { subject: { kind: "parent", project: await projectID(c, ctx.source), item: item(30) } });
         assert.equal(unknown.ok, false);
         assert.match(unknown.error, /isn't an Epic or a parent Task/);
         // A new worker, named from the item.
-        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: item(10) };
-        const { chat, settings } = await c.req("chat.open", { scope });
+        const subject = { kind: "parent", project: await projectID(c, ctx.source), item: item(10) };
+        const { chat, settings } = await c.req("chat.open", { subject });
         assert.equal(settings.kind, "parent");
         await c.req("chat.send", { chat, message_id: "a", text: "env" });
-        const live = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live", "no parent session", 60000);
+        const live = await until(() => c.req("chat.open", { subject }), (o) => o.session?.state === "live", "no parent session", 60000);
         assert.deepEqual(live.session.checkout, { kind: "worker", name: "10-epic-10" });
         assert.deepEqual((await c.req("sessions.list")).sessions.map((s) => s.key), [key], "only the recorder is listed");
         // Its session's gates are the chat's: the defaults until the user changes them in the chat, then kept, read live.
-        const chatPi = await piChannel(c, chat, scope);
+        const chatPi = await piChannel(c, chat, subject);
         const gatesNow = async () => (await agentRequest(chatPi.relay, chatPi.token, { type: "facts" })).gates;
         assert.deepEqual(await gatesNow(), { plan: false, submit: true, ship: true });
         // Two flipped at once over the defaults: both hold.
@@ -842,7 +1209,7 @@ const tests = {
         const gates = { plan: true, submit: false, ship: false };
         assert.deepEqual((await c.req("chat.set_gates", { chat, gates })).gates, gates);
         assert.deepEqual(await gatesNow(), gates);
-        assert.deepEqual((await c.req("chat.open", { scope })).gates, gates, "kept until changed");
+        assert.deepEqual((await c.req("chat.open", { subject })).gates, gates, "kept until changed");
         // One changed alone leaves the others as they are, not as an app's list showed them.
         const one = { ...gates, plan: false };
         assert.deepEqual((await c.req("chat.set_gates", { chat, gates: { plan: false } })).gates, one);
@@ -870,9 +1237,9 @@ const tests = {
         const made = execFileSync(piton, pitonArgs(ctx.dir, ["worker", "create", "epic twenty", "--source", ctx.source, "--item-id", "github:o/r#20", "--json"]), { env: ctx.env }).toString();
         const worker = JSON.parse(made).worker.path;
         const other = { kind: "parent", project: await projectID(c, ctx.source), item: item(20) };
-        const opened = await c.req("chat.open", { scope: other });
+        const opened = await c.req("chat.open", { subject: other });
         await c.req("chat.send", { chat: opened.chat, message_id: "b", text: "hello" });
-        const reused = await until(() => c.req("chat.open", { scope: other }), (o) => o.session?.state === "live", "no reused session", 60000);
+        const reused = await until(() => c.req("chat.open", { subject: other }), (o) => o.session?.state === "live", "no reused session", 60000);
         assert.equal(reused.session.workspace, worker);
         assert.equal(readdirSync(join(ctx.dir, "Projects/repo.workers")).length, 2, "no third worker");
         // Task 21 has its own worker: deleting the Epic's worker takes the child's with it.
@@ -919,9 +1286,9 @@ const tests = {
         // runs in a new worker; running, it isn't deleted.
         await c.req("chat.send", { chat, message_id: "again", text: "hello" });
         await until(() => list(c), (l) => l.chats.some((c2) => c2.chat === chat), "the message didn't bring the chat back");
-        await idle(c, scope);
+        await idle(c, subject);
         assert.equal((await c.reqRaw("chat.delete", { chat })).ok, false, "a listed, running chat isn't deleted");
-        const again = (await c.req("chat.open", { scope })).session;
+        const again = (await c.req("chat.open", { subject })).session;
         // The new session has the chat's mockup, with its comment, and the old one doesn't any more.
         assert.notEqual(again.key, live.session.key);
         assert.deepEqual(await mockups(again.key), before);
@@ -968,8 +1335,8 @@ const tests = {
             await c.req("session.stop", { session: recorder.key });
         };
         await record(path);
-        const { chat } = await c.req("chat.open", { scope: { kind: "parent", project: mine.id, item } });
-        const own = (await c.req("chat.open", { scope: { kind: "project", project: mine.id } })).chat;
+        const { chat } = await c.req("chat.open", { subject: { kind: "parent", project: mine.id, item } });
+        const own = (await c.req("chat.open", { subject: { kind: "project", project: mine.id } })).chat;
         const draft = async (key, project) => {
             const target = { ...newSession(project, "source", "host", item), gates: { plan: false, submit: true, ship: true } };
             await c.req("draft.save", { draft: key, target, text: key, at: 1 });
@@ -977,7 +1344,7 @@ const tests = {
         };
         const kept = await draft("own", mine);
         const foreign = await draft("foreign", theirs);
-        const assistant = (await list(c)).chats.find((one) => one.scope.kind === "app").chat;
+        const assistant = (await list(c)).chats.find((one) => one.subject.kind === "app").chat;
         for (const [to, key] of [[chat, "foreign"], [assistant, "own"], [own, "own"], [chat, "own"]]) {
             const refused = await c.reqRaw("chat.send", { chat: to, message_id: `m-${to}-${key}`, text: key, draft: key });
             assert.equal(refused.ok, false, JSON.stringify(refused));
@@ -1003,7 +1370,10 @@ const tests = {
             const refused = await c.reqRaw("chat.send", { chat: sent.chat, message_id: `r-${key}`, text: key, draft: key });
             assert.match(refused.error ?? "", /another prompt box's/, JSON.stringify(refused));
         }
+        // What's unsent in the chat's own box isn't that prompt's.
+        await c.req("draft.save", { draft: "reply", target: { kind: "session", session: session.key }, text: "not done yet", at: 1 });
         assert.equal((await c.req("session.create", { draft: "more", expected: more.target })).chat, sent.chat);
+        assert.equal((await running()).draft?.key, "reply", "the chat's own draft stays");
         const pictured = () => items().filter((i) => i?.type === "user" && i.content.some((b) => b.type === "image")).map((i) => i.id);
         await until(() => new Set(pictured()).size, (n) => n >= 2, "its image didn't come", 60000);
         assert.deepEqual(Object.keys(await drafts()), ["foreign"]);
@@ -1034,8 +1404,8 @@ const tests = {
         const saved = await c.req("draft.save", { draft: "epic-40", target, text: "/epic #40 Epic 40", at: 2 });
         const started = await c.req("session.create", { draft: "epic-40", expected: saved.draft.target });
         assert.ok(started.chat, `the Epic's prompt went to its chat: ${JSON.stringify(started)}`);
-        const scope40 = { kind: "parent", project: await projectID(c, ctx.source), item: item(40, "Epic 40") };
-        const opened = await until(() => c.req("chat.open", { scope: scope40 }), (o) => o.session?.state === "live", "no Epic chat session", 60000);
+        const subject40 = { kind: "parent", project: await projectID(c, ctx.source), item: item(40, "Epic 40") };
+        const opened = await until(() => c.req("chat.open", { subject: subject40 }), (o) => o.session?.state === "live", "no Epic chat session", 60000);
         assert.equal(opened.chat, started.chat);
         assert.ok(!(await c.req("sessions.list")).sessions.some((s) => s.key === opened.session.key), "the chat's session isn't listed");
         assert.equal((await c.req("sessions.list")).drafts.length, 0, "the draft went with the prompt");
@@ -1065,8 +1435,8 @@ const tests = {
         const from = c.lines.length;
         const direct = await c.req("session.create", { target: { ...target, item: item(41, "Epic 41") }, text: "/epic #41 Epic 41" });
         assert.ok(direct.chat, JSON.stringify(direct));
-        const scope41 = { kind: "parent", project: await projectID(c, ctx.source), item: item(41, "Epic 41") };
-        await until(() => c.req("chat.open", { scope: scope41 }), (o) => o.session?.state === "live", "no session in Epic 41's chat", 60000);
+        const subject41 = { kind: "parent", project: await projectID(c, ctx.source), item: item(41, "Epic 41") };
+        await until(() => c.req("chat.open", { subject: subject41 }), (o) => o.session?.state === "live", "no session in Epic 41's chat", 60000);
         const lists = c.lines.slice(from).filter((m) => m.type === "sessions");
         assert.ok(lists.length > 0, "the lists were sent");
         assert.ok(lists.every((m) => m.drafts.length === 0), "no list had the Epic's prompt as a draft");
@@ -1082,8 +1452,8 @@ const tests = {
             workflow: { kind: "feature" },
         });
         assert.ok(parent === null || parent.type === "relations", JSON.stringify(parent));
-        const scope50 = { kind: "parent", project: await projectID(c, ctx.source), item: item(50, "Task 50") };
-        const moved = await until(() => c.req("chat.open", { scope: scope50 }), (o) => o.session?.key === task.key, "the Task's session didn't move");
+        const subject50 = { kind: "parent", project: await projectID(c, ctx.source), item: item(50, "Task 50") };
+        const moved = await until(() => c.req("chat.open", { subject: subject50 }), (o) => o.session?.key === task.key, "the Task's session didn't move");
         assert.equal(chain(ctx, moved.chat).length, 1, "its file is the chain's first link");
         assert.ok(!(await c.req("sessions.list")).sessions.some((s) => s.key === task.key), "it left the session list");
         // pi restarts on its file once idle, as the chat's: the new pi's facts name the chat.
@@ -1093,7 +1463,7 @@ const tests = {
             "pi didn't restart as the chat's",
             60000,
         );
-        await idle(c, scope50);
+        await idle(c, subject50);
         await c.req("chat.send", { chat: moved.chat, message_id: "m", text: "env" });
         const now = await sessionChannel(c, task.key, 2);
         const facts = await agentRequest(now.relay, now.token, { type: "facts" });
@@ -1106,7 +1476,7 @@ const tests = {
         const c = viewClient(ctx);
         const item = (n) => ({ id: `github:o/r#${n}`, reference: `#${n}`, title: `Item ${n}` });
         const project = await projectID(c, ctx.source);
-        const scope = (n) => ({ kind: "parent", project, item: item(n) });
+        const subject = (n) => ({ kind: "parent", project, item: item(n) });
         const epic = { kind: "epic", branches: { base: "main", relation: "none" } };
         const task = { kind: "task", branch: { name: "t", start: "main", target: "main" } };
         // An idle session's pi may restart, closing this channel, before the reply: `null`.
@@ -1130,7 +1500,7 @@ const tests = {
             return { ...entry, pi: await sessionChannel(c, entry.key) };
         };
         const listed = async (key) => (await list(c)).sessions.some((s) => s.key === key);
-        const chatOf = async (n) => (await list(c)).chats.find((chat) => chat.scope.item?.id === item(n).id);
+        const chatOf = async (n) => (await list(c)).chats.find((chat) => chat.subject.item?.id === item(n).id);
         const workers = () => readdirSync(join(ctx.dir, "Projects/repo.workers")).length;
         const restarted = (key) =>
             until(
@@ -1146,7 +1516,7 @@ const tests = {
         await c.req("session.set_gates", { session: planning.key, gates });
         const newer = await inWorker("Newer", { item: item(10) });
         await record(planning.pi, 10, { start: "new" });
-        const moved = await until(() => c.req("chat.open", { scope: scope(10) }), (o) => o.session?.key === planning.key, "the session didn't move");
+        const moved = await until(() => c.req("chat.open", { subject: subject(10) }), (o) => o.session?.key === planning.key, "the session didn't move");
         assert.equal(chain(ctx, moved.chat).length, 1, "its file is the chain's first link");
         assert.deepEqual(moved.gates, gates, "what waits for the user is unchanged");
         assert.equal(moved.models.chosen.kind, "own", JSON.stringify(moved.models));
@@ -1157,13 +1527,13 @@ const tests = {
         assert.deepEqual(shown.groups.find((g) => g.chat === moved.chat)?.children, [{ kind: "session", session: newer.key }]);
         // It goes on in its worker, on the same file, as the chat's.
         await restarted(planning.key);
-        await idle(c, scope(10));
+        await idle(c, subject(10));
         const before = workers();
         await c.req("chat.send", { chat: moved.chat, message_id: "m", text: "env" });
         const now = await sessionChannel(c, planning.key, 2);
         const facts = await agentRequest(now.relay, now.token, { type: "facts" });
         assert.equal(facts.owner?.chat, moved.chat, JSON.stringify(facts));
-        const after = await idle(c, scope(10));
+        const after = await idle(c, subject(10));
         assert.deepEqual([after.session.key, after.session.workspace], [planning.key, planning.workspace]);
         assert.equal(workers(), before, "no other worker");
         assert.equal(chain(ctx, moved.chat).length, 1, "the same file");
@@ -1182,7 +1552,7 @@ const tests = {
         const revision = await record(child.pi, 12, { start: "new", shape: task });
         assert.ok(await listed(child.key), "a Task's session is its own");
         await record(child.pi, 12, { from: "task", revision });
-        const converted = await until(() => c.req("chat.open", { scope: scope(12) }), (o) => o.session?.key === child.key, "the Task's session didn't move");
+        const converted = await until(() => c.req("chat.open", { subject: subject(12) }), (o) => o.session?.key === child.key, "the Task's session didn't move");
         assert.ok(!(await listed(child.key)));
         assert.equal((await c.req("worker.delete_check", { path: child.workspace })).chat?.chat, converted.chat);
 
@@ -1195,12 +1565,12 @@ const tests = {
         assert.equal(used.session, undefined);
         // An Epic whose chat was used keeps it: recorded as a Task and as an Epic again, it takes no session.
         await c.req("chat.send", { chat: used.chat, message_id: "u", text: "hello" });
-        const own = await until(() => c.req("chat.open", { scope: scope(40) }), (o) => o.session?.state === "live", "no session in Epic 40's chat", 60000);
+        const own = await until(() => c.req("chat.open", { subject: subject(40) }), (o) => o.session?.state === "live", "no session in Epic 40's chat", 60000);
         const late = await inWorker("Late");
         const again = await record(late.pi, 40, { from: "epic", revision: 1, shape: task });
         await record(late.pi, 40, { from: "task", revision: again });
         assert.ok(await listed(late.key), "a used chat takes no session");
-        assert.equal((await c.req("chat.open", { scope: scope(40) })).session.key, own.session.key);
+        assert.equal((await c.req("chat.open", { subject: subject(40) })).session.key, own.session.key);
         c.close();
     },
 
@@ -1233,11 +1603,11 @@ const tests = {
         writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[sessions]\nmax_working = 2\n");
 
         // The project's chat, and its pi's channel.
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
+        const { chat } = await c.req("chat.open", { subject });
         await c.req("chat.send", { chat, message_id: "m1", text: "env" });
-        const pi = await piChannel(c, chat, scope);
-        const { session: chatSession } = await idle(c, scope);
+        const pi = await piChannel(c, chat, subject);
+        const { session: chatSession } = await idle(c, subject);
         await c.req("session.watch", { session: chatSession.key });
         const answered = new Set();
         const question = async () => {
@@ -1366,11 +1736,11 @@ const tests = {
 
     async "asking up front, and always in this project"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
+        const { chat } = await c.req("chat.open", { subject });
         await c.req("chat.send", { chat, message_id: "m1", text: "env" });
-        const pi = await piChannel(c, chat, scope);
-        const { session } = await idle(c, scope);
+        const pi = await piChannel(c, chat, subject);
+        const { session } = await idle(c, subject);
         await c.req("session.watch", { session: session.key });
         const shown = async () =>
             (await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.question?.id.startsWith("piton:start:"), 30000)).change.state.question;
@@ -1390,11 +1760,11 @@ const tests = {
 
     async "for this chat outlives its rotation; always everywhere saves the global file"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", project: await projectID(c, ctx.source) };
-        const { chat } = await c.req("chat.open", { scope });
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
+        const { chat } = await c.req("chat.open", { subject });
         await c.req("chat.send", { chat, message_id: "m1", text: "env" });
-        let pi = await piChannel(c, chat, scope);
-        let { session } = await idle(c, scope);
+        let pi = await piChannel(c, chat, subject);
+        let { session } = await idle(c, subject);
         await c.req("session.watch", { session: session.key });
         // Each session numbers its own questions: one is known by its session and id.
         const seen = new Set();
@@ -1416,7 +1786,7 @@ const tests = {
         assert.equal((await asking).type, "start_allowed");
         // Clear Context rotates the chat to a new pi session (a new token): the chat's grant still answers.
         assert.deepEqual(await c.req("chat.clear", { chat }), { cleared: true });
-        await say(c, chat, scope, "env", "m2");
+        await say(c, chat, subject, "env", "m2");
         assert.equal(chain(ctx, chat).length, 2, "rotated");
         // The new pi's own env call (the second the view shows across the chain): its token.
         await c.req("session.unwatch", { session: session.key });
@@ -1429,11 +1799,11 @@ const tests = {
         mkdirSync(other, { recursive: true });
         git(other, "init", "-q", "-b", "main");
         git(other, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
-        const otherScope = { kind: "project", project: await projectID(c, other) };
-        const otherChat = (await c.req("chat.open", { scope: otherScope })).chat;
+        const otherSubject = { kind: "project", project: await projectID(c, other) };
+        const otherChat = (await c.req("chat.open", { subject: otherSubject })).chat;
         await c.req("chat.send", { chat: otherChat, message_id: "o1", text: "env" });
-        const otherPi = await piChannel(c, otherChat, otherScope);
-        ({ session } = await idle(c, otherScope));
+        const otherPi = await piChannel(c, otherChat, otherSubject);
+        ({ session } = await idle(c, otherSubject));
         await c.req("session.watch", { session: session.key });
         const everywhere = agentRequest(otherPi.relay, otherPi.token, { type: "session_start_permission", reason: "Drive it" });
         // Answered without a question would be a bug: say what came back instead of timing out.

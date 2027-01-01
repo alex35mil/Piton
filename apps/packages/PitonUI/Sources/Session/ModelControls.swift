@@ -337,7 +337,7 @@ struct ModelMenu: Equatable {
 
         init(_ chat: ChatEntry) {
             models = chat.models
-            rotates = chat.scope.rotates
+            rotates = chat.subject.rotates
         }
     }
 

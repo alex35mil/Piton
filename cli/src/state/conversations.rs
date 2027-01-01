@@ -2,6 +2,9 @@
 //! session is on now is `sessions.conversation`: two sessions can be on one file, when an extension switched one of them
 //! there inside pi, and it's still one conversation.
 //!
+//! One in a chat's chain is the chat's too (`chats.rs`), whatever its sessions do: its place and its times are the chain's, so
+//! nothing here changes those, and it stays when its session is deleted.
+//!
 //! What a session left stays its own until another session takes it up. To History it's a file no session has.
 //!
 //! A row has the path as pi named it, and the records of the sessions on it read it from there. When pi's folder is reached
@@ -13,11 +16,11 @@ use std::path::Path;
 use rusqlite::{OptionalExtension, params};
 
 use super::{StateError, db::State, projects::HOST};
-use crate::session::SessionKey;
+use crate::{chat::ChatId, session::SessionKey};
 
 /// A `conversations` row's number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConversationId(i64);
+pub struct ConversationId(pub(super) i64);
 
 impl State {
     /// Puts session `key`, which is saved, on pi's `file`, and closes the conversation it was on. The file becomes the
@@ -33,7 +36,7 @@ impl State {
             params![key as i64, entered.0],
         ))?;
         self.sql(self.conn().execute(
-            "UPDATE conversations SET ended_at = NULL WHERE id = ?1",
+            "UPDATE conversations SET ended_at = NULL WHERE id = ?1 AND chat IS NULL",
             params![entered.0],
         ))?;
         match left {
@@ -112,34 +115,99 @@ impl State {
         match kept {
             Some(conversation) => {
                 let (has, still_on_it) = self.sql(self.conn().query_row(
-                    "SELECT c.session, s.conversation IS c.id FROM conversations c JOIN sessions s ON s.id = c.session \
+                    "SELECT c.session, s.conversation IS c.id FROM conversations c LEFT JOIN sessions s ON s.id = c.session \
                      WHERE c.id = ?1",
                     params![conversation.0],
-                    |row| Ok((row.get::<_, i64>(0)? as SessionKey, row.get::<_, bool>(1)?)),
+                    |row| Ok((row.get::<_, Option<i64>>(0)?.map(|has| has as SessionKey), row.get::<_, bool>(1)?)),
                 ))?;
-                if has != key && !still_on_it {
+                if has != Some(key) && !still_on_it {
                     self.give_conversation(conversation, key)?;
                 }
                 Ok(conversation)
             }
-            None => {
-                let added = self.conn().execute(
-                    &format!(
-                        "INSERT INTO conversations (session, position, machine, path, started_at) \
-                         VALUES (?1, {NEXT_POSITION}, {HOST}, ?2, ?3)"
-                    ),
-                    params![key as i64, file.to_string_lossy(), at as i64],
-                );
-                self.sql(added)?;
-                Ok(ConversationId(self.conn().last_insert_rowid()))
-            }
+            None => self.add_conversation(key, file, at),
         }
+    }
+
+    /// A row for the new `file` of session `key`.
+    fn add_conversation(&self, key: SessionKey, file: &Path, at: u64) -> Result<ConversationId, StateError> {
+        let added = self.conn().execute(
+            &format!(
+                "INSERT INTO conversations (session, position, machine, path, started_at) \
+                 VALUES (?1, {NEXT_POSITION}, {HOST}, ?2, ?3)"
+            ),
+            params![key as i64, file.to_string_lossy(), at as i64],
+        );
+        self.sql(added)?;
+        Ok(ConversationId(self.conn().last_insert_rowid()))
+    }
+
+    /// The conversation in `file`, for the chain of `chat`, which session `key` runs: whoever's it is, or made now. Refused when
+    /// it's in another chat's.
+    pub(super) fn conversation_for_chat(
+        &self,
+        chat: ChatId,
+        key: Option<SessionKey>,
+        file: &Path,
+        at: u64,
+    ) -> Result<ConversationId, StateError> {
+        if self.chats_of_file(file)?.iter().any(|other| *other != chat) {
+            return Err(StateError::AnotherChats { file: file.into() });
+        }
+        let kept = match (self.conversation_named(file)?, key) {
+            (Some(named), _) => Some(named),
+            (None, Some(key)) => self.renamed_conversation(key, file)?,
+            (None, None) => None,
+        };
+        match kept {
+            Some(conversation) => Ok(conversation),
+            None => match key {
+                Some(key) => self.add_conversation(key, file, at),
+                // It has a place in the chat from the start: a row is somebody's.
+                None => {
+                    let added = self.conn().execute(
+                        &format!(
+                            "INSERT INTO conversations (chat, position, machine, path, started_at) \
+                             VALUES (?1, 0, {HOST}, ?2, ?3)"
+                        ),
+                        params![chat as i64, file.to_string_lossy(), at as i64],
+                    );
+                    self.sql(added)?;
+                    Ok(ConversationId(self.conn().last_insert_rowid()))
+                }
+            },
+        }
+    }
+
+    /// `conversation` isn't a chat's any more: it's its session's, as its last one. Without a session it's forgotten.
+    pub(super) fn leave_to_session(&self, conversation: ConversationId) -> Result<(), StateError> {
+        let session = self.conn().query_row(
+            "SELECT session FROM conversations WHERE id = ?1",
+            params![conversation.0],
+            |row| row.get::<_, Option<i64>>(0),
+        );
+        let left = match self.sql(session)? {
+            Some(session) => self.conn().execute(
+                &format!(
+                    "UPDATE conversations SET position = {NEXT_POSITION}, chat = NULL, reason = NULL, message_at = NULL, \
+                     indexed = 0 WHERE id = ?2"
+                ),
+                params![session, conversation.0],
+            ),
+            None => self
+                .conn()
+                .execute("DELETE FROM conversations WHERE id = ?1", params![conversation.0]),
+        };
+        self.sql(left).map(drop)
     }
 
     /// Makes `conversation` session `key`'s, as its last one.
     fn give_conversation(&self, conversation: ConversationId, key: SessionKey) -> Result<(), StateError> {
         let given = self.conn().execute(
-            &format!("UPDATE conversations SET position = {NEXT_POSITION}, session = ?1 WHERE id = ?2"),
+            &format!(
+                "UPDATE conversations SET position = CASE WHEN chat IS NULL THEN {NEXT_POSITION} ELSE position END, \
+                 session = ?1 WHERE id = ?2"
+            ),
             params![key as i64, conversation.0],
         );
         self.sql(given).map(drop)
@@ -149,7 +217,7 @@ impl State {
     /// that one's.
     fn leave_conversation(&self, key: SessionKey, conversation: ConversationId, at: u64) -> Result<(), StateError> {
         let own = self.conn().query_row(
-            "SELECT session = ?2 FROM conversations WHERE id = ?1",
+            "SELECT session IS ?2 FROM conversations WHERE id = ?1",
             params![conversation.0, key as i64],
             |row| row.get::<_, bool>(0),
         );
@@ -160,7 +228,7 @@ impl State {
             Some(other) => self.give_conversation(conversation, other),
             None => {
                 let ended = self.conn().execute(
-                    "UPDATE conversations SET ended_at = ?2 WHERE id = ?1",
+                    "UPDATE conversations SET ended_at = ?2 WHERE id = ?1 AND chat IS NULL",
                     params![conversation.0, at as i64],
                 );
                 self.sql(ended).map(drop)
@@ -183,7 +251,8 @@ impl State {
             .map(|other| other.map(|key| key as SessionKey))
     }
 
-    /// Forgets session `key`'s conversations, for its deletion. One that another session is on becomes that one's.
+    /// Forgets session `key`'s conversations, for its deletion. One that another session is on becomes that one's, and a chat's
+    /// stays the chat's.
     pub(super) fn delete_conversations(&self, key: SessionKey) -> Result<(), StateError> {
         self.sql(self.conn().execute(
             "UPDATE sessions SET conversation = NULL WHERE id = ?1",
@@ -201,21 +270,23 @@ impl State {
             match self.other_session_on(conversation, key)? {
                 Some(other) => self.give_conversation(conversation, other)?,
                 None => {
-                    self.sql(
-                        self.conn()
-                            .execute("DELETE FROM conversations WHERE id = ?1", params![conversation.0]),
-                    )?;
+                    for change in [
+                        "UPDATE conversations SET session = NULL WHERE id = ?1 AND chat IS NOT NULL",
+                        "DELETE FROM conversations WHERE id = ?1 AND chat IS NULL",
+                    ] {
+                        self.sql(self.conn().execute(change, params![conversation.0]))?;
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    /// Forgets `conversations`, whose file was deleted. One a session is on stays.
+    /// Forgets `conversations`, whose file was deleted. One a session is on, or a chat's, stays.
     pub fn forget_left(&self, conversations: &[ConversationId]) -> Result<(), StateError> {
         for conversation in conversations {
             self.sql(self.conn().execute(
-                "DELETE FROM conversations WHERE id = ?1 \
+                "DELETE FROM conversations WHERE id = ?1 AND chat IS NULL \
                  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.conversation = conversations.id)",
                 params![conversation.0],
             ))?;
@@ -225,7 +296,8 @@ impl State {
 }
 
 /// The position after session ?1's last conversation, in a statement.
-const NEXT_POSITION: &str = "(SELECT ifnull(max(position) + 1, 0) FROM conversations WHERE session = ?1)";
+const NEXT_POSITION: &str =
+    "(SELECT ifnull(max(position) + 1, 0) FROM conversations WHERE session = ?1 AND chat IS NULL)";
 
 #[cfg(test)]
 mod tests {

@@ -38,7 +38,7 @@ struct SessionPicker: View {
         let labels = handler.store.statusLabels
         switch row {
         case .chat(let chat):
-            let reference: String? = if case .parent(_, let item) = chat.scope { item.reference } else { nil }
+            let reference: String? = if case .parent(_, let item) = chat.subject { item.reference } else { nil }
             let status: [PickerAccessory] =
                 chat.live.map { live in
                     [.badge(chat.session.map(labels.word) ?? labels.word(live.status), tone(live.status))]
@@ -115,7 +115,7 @@ struct SessionPicker: View {
 
     /// A chat's kind tag: Assistant, Project, or its parent's kind.
     private static func kind(_ chat: ChatEntry) -> String {
-        switch chat.scope {
+        switch chat.subject {
         case .app: "Assistant"
         case .project: "Project"
         case .parent: chat.parentKind?.label ?? "Chat"

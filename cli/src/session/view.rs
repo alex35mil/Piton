@@ -4733,7 +4733,7 @@ mod tests {
                 "chats": [
                     crate::daemon::ChatEntry {
                         chat: 1,
-                        scope: crate::chat::ChatScope::App,
+                        subject: crate::chat::ChatSubject::App,
                         created_at: 1,
                         name: "Assistant".into(),
                         parent: None,
@@ -4749,7 +4749,7 @@ mod tests {
                     },
                     crate::daemon::ChatEntry {
                         chat: 2,
-                        scope: crate::chat::ChatScope::Project { project: app_project() },
+                        subject: crate::chat::ChatSubject::Project { project: app_project() },
                         created_at: 1,
                         name: "app's agent".into(),
                         parent: None,
@@ -4773,7 +4773,7 @@ mod tests {
                     },
                     crate::daemon::ChatEntry {
                         chat: 3,
-                        scope: crate::chat::ChatScope::Parent {
+                        subject: crate::chat::ChatSubject::Parent {
                             project: app_project(),
                             item: crate::relations::TrackerItem {
                                 id: "github:me/app#10".parse().unwrap(),
