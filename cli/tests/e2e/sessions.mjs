@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
 import { liveSession, plainOf, projectID } from "./config.mjs";
-import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const connect = (ctx) => viewClient(join(ctx.dir, "state/piton.sock"));
 /// The rows `query` gives, each its columns joined with `|`.
@@ -153,12 +153,11 @@ await runCases({
         };
         const failed = await start("Failed", { kind: "source" }, { model: "nowhere/none", reviewers: [{ kind: "follow" }] });
         await until(async () => (await entry(c, failed)).state === "failed", "it didn't fail");
-        // Its remote takes long enough for the restart to interrupt it.
-        const slow = join(ctx.dir, "slow-upload-pack");
-        writeFileSync(slow, '#!/bin/sh\nsleep 20\nexec git-upload-pack "$@"\n', { mode: 0o755 });
-        git(ctx.source, "config", "remote.origin.uploadpack", slow);
+        // Its checkout waits, so the restart interrupts it.
+        const checkout = pausedCheckout(ctx);
         const waiting = await start("Waiting", { kind: "new_worker" }, { thinking: "low", reviewers: [{ kind: "follow" }] });
-        await until(async () => (await entry(c, waiting)).step === "worker", "it isn't at its worker");
+        await until(async () => checkout.reached(), "it didn't get to its checkout");
+        assert.equal((await entry(c, waiting)).step, "worker");
         const file = await piFile(c, live);
         const kept = () => Promise.all([stopped, failed].map((key) => entry(c, key)));
         const before = await kept();
@@ -174,6 +173,7 @@ await runCases({
         assert.deepEqual([cut.state, cut.step, cut.error.kind], ["failed", "worker", "interrupted"], JSON.stringify(cut));
         assert.deepEqual([cut.checkout, cut.workspace, cut.choice.thinking], [{ kind: "new_worker" }, undefined, "low"]);
         assert.deepEqual([cut.gates, plainOf(cut.draft.text)], [gates, "the prompt of Waiting"]);
+        checkout.release();
         const past = (await history(ctx, c)).map((s) => [s.kind, s.key, s.worker]);
         assert.deepEqual(past.sort(), [["archived", archived, "gone"], ["session", stopped, undefined]]);
         // Discarded and deleted, they're gone for good.

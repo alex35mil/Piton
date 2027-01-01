@@ -19,6 +19,7 @@ use crate::{
     launch::Env,
     project::{
         self, ProjectError, Relation, SHARED_PATH,
+        depot::{Depot, DepotRefusal},
         remote::{self, RemoteRetry},
         update::{self, Blocked, GitRunner, ProtectedFilesAnswer, UpdateError, UpdateTarget},
     },
@@ -376,6 +377,12 @@ impl From<project::place::PlaceRefusal> for WorkerRefusal {
     }
 }
 
+impl From<DepotRefusal> for WorkerRefusal {
+    fn from(e: DepotRefusal) -> Self {
+        Self::Failed { message: e.to_string() }
+    }
+}
+
 impl From<UpdateError> for WorkerRefusal {
     fn from(e: UpdateError) -> Self {
         match e {
@@ -573,12 +580,15 @@ impl Cloned {
 
     /// Brings the clone to its base branch at the remote's commit (`remote::branch_tip`, `update::reset_worker`), telling
     /// `phase` what it does; a refusal or failure discards it.
-    pub fn reset(self, git: &dyn GitRunner, phase: &dyn Fn(WorkerPhase)) -> Result<WorkerInfo> {
+    pub fn reset(self, git: &dyn GitRunner, depot: &Depot, phase: &dyn Fn(WorkerPhase)) -> Result<WorkerInfo> {
         let worker = &self.worker;
         let branch = worker.base.branch();
         phase(WorkerPhase::Remote { retry: None });
         let retrying = |retry| phase(WorkerPhase::Remote { retry: Some(retry) });
-        let tip = remote::branch_tip(git, &worker.path, branch, &retrying);
+        let tip = remote::branch_tip(git, depot, &worker.path, branch, &retrying).and_then(|tip| {
+            remote::prepare_checkout(git, depot, &worker.path, &tip, &retrying)?;
+            Ok(tip)
+        });
         phase(WorkerPhase::Local);
         let reset = tip.and_then(|tip| {
             update::reset_worker(git, &worker.source, &worker.path, branch, &tip, &self.update, self.rule)
@@ -628,7 +638,9 @@ pub fn create(
     filter: &crate::config::KeptGrants,
     git: &dyn GitRunner,
 ) -> Result<WorkerInfo> {
-    clone(request, found, mise, paths, filter)?.reset(git, &|_| {})
+    let cloned = clone(request, found, mise, paths, filter)?;
+    let depot = project::depot::tests::of(&cloned.worker.source);
+    cloned.reset(git, &depot, &|_| {})
 }
 
 /// Where a worker of `source` named `slug` lives: `<parent>/<repo>.workers/<slug>`. A source with no parent (the file

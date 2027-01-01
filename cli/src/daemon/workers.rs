@@ -132,6 +132,8 @@ impl Daemon {
             .as_deref()
             .and_then(crate::relations::TrackerItemId::parse)
             .and_then(|item| self.work_base(&source, &item));
+        // Opened first: a remote it can't sign in to is refused before anything is made.
+        let opened = self.open_depot(&CheckoutPlace::kept_source(&source)?).await?;
         let cloned =
             blocking(move || crate::project::clone_worker(&request, found, mise.as_ref(), &paths, &filter)).await?;
         // As a launch in the worker finds it, so the reset's sandbox is that launch's: a worker of `source`, or nothing.
@@ -141,11 +143,11 @@ impl Daemon {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
         let git = match CheckoutPlace::kept_worker(&source, &made.unwrap_or_default()) {
-            Ok(worker) => self.checkout_git(&worker).await,
+            Ok(worker) => self.checkout_git(&worker, opened).await,
             Err(refusal) => Err(refusal.into()),
         };
-        let git = match git {
-            Ok(git) => git,
+        let (git, depot) = match git {
+            Ok(ready) => ready,
             Err(refusal) => {
                 blocking(move || {
                     cloned.discard();
@@ -156,7 +158,7 @@ impl Daemon {
             }
         };
         let worker = blocking(move || {
-            cloned.reset(&git, &|now| {
+            cloned.reset(&git, &depot, &|now| {
                 phase.send_replace(now);
             })
         })
@@ -200,24 +202,6 @@ impl Daemon {
             .ok()
             .and_then(|place| self.trust_state(&place.workspace()).ok())
             .map_or_else(crate::config::KeptGrants::none, |trust| trust.filter())
-    }
-
-    /// Git for a checkout (a new worker, or a source after shipping), run in the sandbox a launch there gets, with the
-    /// source's trust decision.
-    pub(super) async fn checkout_git(&self, place: &CheckoutPlace) -> Result<crate::launch::git::CheckoutGit> {
-        let workspace = &place.workspace();
-        let filter = self.source_filter(workspace.source());
-        crate::launch::git::CheckoutGit::for_workspace(
-            &self.config(),
-            &self.integrations,
-            &self.base_env,
-            workspace,
-            &filter,
-        )
-        .await
-        .map_err(|e| WorkerRefusal::InvalidConfiguration {
-            message: format!("can't sandbox Git for {}: {e}", workspace.checkout.display()),
-        })
     }
 }
 

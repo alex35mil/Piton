@@ -51,6 +51,8 @@ load when they read the area's files.
 | `mise run cli:test:unit` | Rust unit tests and the e2e suites that need no daemon socket |
 | `mise run cli:test:sockets` | The e2e suites against the debug daemon over its socket (pi in host mode) |
 | `mise run cli:test:host` | The e2e suites that run pi in the real sandbox, on a signed copy of the build (host only) |
+| `mise run cli:test:keychain` | Git's keychain helper against your real login keychain: adds one made-up entry, reads it, and removes it. In no other task, and never with a saved rule: it takes a yes each time (host only) |
+| `mise run cli:test:keychain-gh` | The same for GitHub's `gh`, which keeps its logins in the keychain: one made-up entry of its own, and a yes of its own (host only) |
 | `mise run cli:lint` | Formatting (pinned nightly rustfmt), then clippy with warnings as errors |
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |

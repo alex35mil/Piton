@@ -235,7 +235,8 @@ the real secrets into the requests its rules allow. Before that:
 - The daemon's Git on a checkout (`CheckoutGit`: a new worker's checkout, the source's update after shipping)
   is resolved through the same `prepare_sandbox` as a launch in that checkout, so fnox's files are closed to it too,
   it's refused where launches are, and hooks never run in a sandbox that can read the keychain.
-  That Git doesn't run behind the proxy: it authenticates as an agent's Git does without fnox.
+  That Git doesn't run behind the proxy and has no login; the depot's Git, outside the sandbox, runs no fnox either
+  ("The project's depot").
 
 fnox starts the command even when a secret can't be resolved, and refuses only the requests that need it. The
 session reads fnox's startup warnings from stderr (`StartupLog`; the format of fnox 1.48, pinned by a unit test) and
@@ -559,15 +560,90 @@ says "worker".
 
   Each outcome is logged with how long it took, and the workflow reports it in one line. A failure never undoes the
   merge. A pull request merged outside the workflow updates nothing.
+- **The project's depot** (`project/depot/`, `daemon/depots.rs`): a bare repository of the daemon's own for each project,
+  `git/<project's number>/origin.git` in the state folder, which every sandbox is closed to. It's the only place the daemon
+  talks to a remote from, outside the sandbox, with the login the user's Git has: their SSH agent and keys, or their
+  credential helper. It's a cache: when it's gone or damaged, it's made again. The first time it takes the history the
+  clone has, so that isn't downloaded twice.
+  - **Moving commits.** Git's own two ends do it: the daemon's Git starts `git upload-pack` or `git receive-pack` for the
+    clone inside the clone's sandbox. So a clone's hooks and settings run only there, and the Git with the login never opens
+    a clone as its repository. A push into the clone moves `refs/remotes/origin/<branch>` and brings the tags a fetch would.
+    It runs the clone's hooks for received commits, where a fetch runs only `reference-transaction`.
+  - **Without a login** (`launch/sandbox/git_login.rs`): everything the daemon runs in a clone (transfers, checkout, the
+    hook before a push) runs with SSH agents, Git's credential cache, the keychain, launching apps, and the files of Git
+    logins closed (the usual ones, and those the user's settings and `ssh -G` name for this project's remotes: a key in
+    `~/.ssh` that isn't used for them stays as the user's configuration has it). That's where it ends, on purpose: a setting
+    may hold any command, so a search for every login file it names can't be shown to be complete. A login kept elsewhere is the
+    user's to close, and [daemon.md](daemon.md) says which setups are recommended. From the daemon's environment it gets
+    only variables known to be for no login (`for_the_project`), and then what the project's tools set. The tools run that
+    way too. The user's credential helper is asked there as well, before the tools run and after: when it gives any login, or
+    ends in a way that isn't known to mean "none" or "closed", it's refused.
+  - **Only login setups Piton knows** (`setups.rs`). Proving any helper, script, or `ssh` setting safe can't be done, so
+    there's one list, and the rest is refused before it runs. Each refusal says which setting, where, and what to do instead;
+    "Git logins Piton can use" in [daemon.md](daemon.md) has the same text, which a test compares.
+    - **Helpers:** `osxkeychain`, `store`, and `cache` from Git's own folder, and `gh`. Git says which of them apply to an
+      address (`credential fill` with helpers that only report being asked). Piton then asks each one itself, since Git
+      gives the same message for a helper that failed and one without a login.
+    - **`ssh`** never gets the user's files, since asking it what applies already runs what they name (`Match exec`). It
+      gets a copy (`ssh.rs`) with every setting that isn't known replaced by a mark that starts nothing. `ssh -G` on the
+      copy, with the command Git will run, then says which sections apply, marks included, also for each host on the way.
+  - **Never in an environment or an argument** of a process, helpers included. The depot's settings are in a file only the
+    user can read, in Piton's own words, and the Git that signs in gets a fixed list of variables.
+  - **What names a file:** each setting, `ssh` setting, and variable that's passed on is sorted by what it names
+    (`project/passed_on.rs`). A file that can hold a login, such as a client certificate's, is closed to the clone.
+  - **Settings** are the user's and the system's, as Git resolves them for the source, so `includeIf "gitdir:…"` picks
+    the right key. The checkout's own don't sign in. One in a file, or a program it runs, that this project's agents may
+    write is refused before it's used, `ssh`'s included.
+  - **The address** is `remote.origin.url` (for a push `pushurl`) in the source's own `.git/config`, without what it
+    includes. Git in the source has to come to the same one, with `insteadOf` and included files, or it's refused.
+    Only `https`, `http`, `ssh`, and folders on this
+    Mac are used, after the user's `insteadOf`: for any other address Git would run another program, so it's refused, and
+    the depot's Git has every other protocol off. A remote that's a folder on this Mac needs no login, so its end runs in the
+    clone's sandbox. Piton remembers the addresses beside the depot (`address.json`) the first time
+    it sees them: when a project is opened, or at a launch, before pi starts. Later launches don't look again: an address is
+    compared when the depot is opened, before anything signs in. From then on another one is refused in every project until the
+    user removes that file, since a command they approved may write the source's settings also where
+    `allow_git_control_files` is off (`launch/sandbox/grant.rs`). The refusal lists every difference with both addresses. A
+    submodule's changed or new address refuses only that submodule, once it would be fetched; one that's gone stays
+    remembered. Nothing is written while something differs.
+  - **Programs** (`programs.rs`): `git`, what it starts from its own folder (`git-remote-http`, `git-remote-https`), `git-lfs`,
+    `ssh`, and the helpers are looked for as Git does, and run by the full path that was looked at; Git itself starts its own programs
+    and `git-lfs`, from the same folders in the same order. One is refused when this project's agents may write it, a link
+    on the way to it, or a folder one of these is in, and looked at again after the project's tools ran. A `git` or
+    `git-lfs` that's a version manager's shim (a link to another program, or a script) is refused too, and so is such a
+    `gh`: it decides itself what it runs. Apple's `/usr/bin/git` only chooses an installed one too. Piton asks
+    `xcode-select -p` which, without any variables, and runs that one by its full path; it knows Apple's by the library
+    they're linked with. Folders agents may write aren't in the depot's `PATH`, and the folder of Git's own programs comes
+    first there, so a helper that starts `git` by its name gets the same one.
+  - **Submodules** each have a depot too, with the address in the source's settings (`git submodule init` writes it), never
+    the one in the submodule's own, which agents may write. Which ones are fetched follows `fetch.recurseSubmodules`,
+    `submodule.recurse`, and `submodule.<name>.fetchRecurseSubmodules`, the user's and the source's, in Git's own order. One without such an address (inside another submodule) isn't
+    fetched: when the checkout needs its commit (`submodule.recurse`), creation is refused and says how the user fetches it
+    in the source, after a look at the addresses there. The clone's record of the branch moves only after them, so a retry
+    still sees which changed.
+    One whose login Piton doesn't use is refused only when the commit that's fetched has it fetched: settings decide first,
+    then that commit's `.gitmodules`, which can only leave one out. One that can't be read refuses. A helper that was
+    asked for it is asked inside the sandbox like the others. A login written into a submodule's own address refuses always,
+    fetched or not, like one in the remote's.
+  - **Two steps** (`project/remote.rs`): `branch_tip` brings the commits, `prepare_checkout` what checking them out needs (a
+    partial clone's content, large files, the look at inner submodules). A source's branch that only moves skips the second.
+  - **Git LFS**, when the user's checkouts use it: the depot downloads the files the target needs and the clone lacks, and
+    `git lfs clean` in the clone's sandbox stores each under the hash it computes. The checkout then downloads nothing. A
+    committed `.lfsconfig` never decides where the daemon signs in: an address it names is refused until the user confirms
+    it with `git config lfs.url` in the source. Large files inside a submodule aren't brought.
+  - **Pushing** (`push.rs`; submitting through the daemon will be its caller): exactly the approved commit to exactly one
+    branch, never forced, to the address Git would push to. The project's `pre-push` hook runs first (`git hook run`), in the
+    clone's sandbox; Git LFS's own leaves the upload to the depot (`GIT_LFS_SKIP_PUSH`), which takes the files out through the
+    sandbox and checks their hashes. A dropped connection is tried again after a look at the remote, so a push that
+    arrived is no error.
 - **Updating a checkout.** Two checkouts are updated: a new worker, checked out at the remote's commit of its base,
   and the source's branch after shipping. A sandboxed agent may have worked in either (the worker's clone is a copy of
   the source's working tree, hooks and all), so what Git runs there (hooks, `core.fsmonitor`, and the files they read,
-  including ones Git ignores, like husky's `.husky/_/`) may be the agent's. The daemon fetches, checks out, cleans,
+  including ones Git ignores, like husky's `.husky/_/`) may be the agent's. The daemon checks out, cleans,
   and fast-forwards inside the sandbox a launch in that checkout gets (`CheckoutGit`), with every hook on: the user's
-  hooks keep running, contained, and no Git that could run them runs on the host. The fetch authenticates the way the
-  agent's Git does (SSH through the SSH agent with `~/.ssh/config` and `known_hosts` readable, as the `standard`
-  profile grants; HTTPS with the keychain readable, a `"read"` entry in `[sandbox.filesystem]`); when it can't,
-  creation is refused naming that (`fetch`). Commands that run hooks have no limit. The target is the commit `git ls-remote` reports, never a
+  hooks keep running, contained, and no Git that could run them runs on the host. The commits come through the
+  project's depot (below), which signs in with the user's Git login; nothing that runs in the checkout has it.
+  When signing in fails, creation is refused naming that (`fetch`). Commands that run hooks have no limit. The target is the commit `git ls-remote` reports, never a
   remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host,
   with the daemon's own Git:
   - **The daemon's own Git** (`project/git.rs`) is the one place that starts Git on the host, here and for everything
@@ -581,18 +657,16 @@ says "worker".
     counts where it matters, deleting a worker and updating the source (there `submodule.<name>.ignore` and `diff.ignoreSubmodules` apply): Git reads the submodule's index and files with
     the checkout's settings.
     When the project's settings add an extension to Git LFS, which would run it, no filter runs.
-  - It ignores `refs/replace/` and fetches no object. Where an update needs content a partial
-    clone lacks, the same command runs in the sandbox first, which fetches it. Elsewhere it stays missing until Git in
+  - It ignores `refs/replace/` and fetches no object. Content of the update that a partial
+    clone lacks is given to it from the depot. Elsewhere it stays missing until Git in
     the clone fetches it: the context panel then shows no diff, the explorer an error for that file, and a change to
     work reported Ready isn't noticed.
   - **A connection that stalls or drops** (`project/remote.rs`): a Git command that talks to the remote and prints
     nothing for 30 s is ended with everything it started, over SSH and HTTPS alike. The fetch goes through `index-pack`
     with `--progress`, so it prints as data arrives (in blocks of about 64 KB: from about 2 KB/s up), and one that's
     still receiving has no time limit. The read (`ls-remote`, then `fetch`) is tried up to three times, 2 s apart, only
-    when the connection failed: Git, ssh, and curl's messages say so. A refused login, a missing branch, a host the
-    sandbox refuses, or anything else fails at once, and only a refused login gets the setup advice.
-  - **Submodules** are fetched by a second `git fetch`, with 5 minutes of silence instead: Git doesn't show their
-    progress. The tracking ref moves only after them, so a retry still sees which ones changed.
+    when the connection failed: Git, ssh, and curl's messages say so. A refused login, a missing branch,
+    or anything else fails at once, and only a refused login gets the setup advice.
   - An update that changes protected files needs the user, since the sandbox can't write them. For a new worker those
     are its `.pi/` and fnox files that differ from the target on disk or in the index, or are untracked: the worker
     would get files the user didn't run in the source, and pi loads them there. For the source they're its `.piton/`,
@@ -4637,7 +4711,7 @@ writable from the sandbox, which runs the real `ssh` with `ProxyCommand=piton ga
   fnox (`Route::Upstream`); connections wait up to 10 s for it. fnox 1.50 with
   permissive egress tunnels any port (checked: `CONNECT github.com:22` returns the SSH banner).
 - **Git for workers** (`launch/git.rs`) gets a gate of its own while it runs, decided by the source's policy alone
-  (nobody to ask), dialing directly.
+  (nobody to ask), dialing directly. The depot's Git, which runs nothing of the project, isn't filtered.
 - `piton sandbox gate` (hidden) starts a gate for a workspace's policy for the host probe.
 
 Known limits: in `standard` and `yolo` the network is open, so anything readable can leave, and localhost TCP services are reachable; a trusted provider host is reachable by anything in pi's process; an app

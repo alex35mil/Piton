@@ -838,7 +838,7 @@ fn every_place_that_changes_files_is_known() {
     /// A checkout's files as Git has them, when it's updated.
     const AS_GIT_HAS_THEM: [(&str, usize); 1] = [("project/update.rs", 4)];
     /// Files of Piton's own, in its folders, pi's, or the temporary one.
-    const NEVER_A_PROJECTS: [(&str, usize); 26] = [
+    const NEVER_A_PROJECTS: [(&str, usize); 33] = [
         ("agent/lift.rs", 2),
         ("agent/socket.rs", 1),
         ("browser/install.rs", 4),
@@ -860,6 +860,14 @@ fn every_place_that_changes_files_is_known() {
         ("previews/files.rs", 5),
         // A whole worker, moved aside and removed; its link to the source's work files goes first, as a link.
         ("project/deletion.rs", 4),
+        // The daemon's own repositories, and what's remembered beside them, in its state folder.
+        ("project/depot/large_files.rs", 3),
+        ("project/depot/login.rs", 1),
+        ("project/depot/mod.rs", 1),
+        ("project/depot/partial.rs", 4),
+        ("project/depot/push.rs", 3),
+        ("project/depot/remembered.rs", 3),
+        ("project/depot/ssh.rs", 1),
         // Opens Git's settings, and a review's record, to read them.
         ("project/mod.rs", 2),
         // Copies of ignore files, in a temporary folder.

@@ -48,12 +48,22 @@ fn fed(mut command: Command, input: &[u8]) -> Result<Vec<u8>, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("can't run git: {}", explain(&e)))?;
-    let written = match child.stdin.take() {
-        Some(mut stdin) => stdin.write_all(input),
-        None => Ok(()),
-    };
+    let stdin = child.stdin.take();
+    // Written beside the reading: a command that prints while it still reads would wait for us, and we for it.
+    let (ran, written) = std::thread::scope(|scope| {
+        let writing = scope.spawn(move || match stdin {
+            Some(mut stdin) => stdin.write_all(input),
+            None => Ok(()),
+        });
+        let ran = child.wait_with_output();
+        let written = writing.join();
+        (
+            ran,
+            written.unwrap_or_else(|_| Err(std::io::Error::other("the writer ended"))),
+        )
+    });
     // A command that ended early says why itself.
-    let out = stdout(child.wait_with_output())?;
+    let out = stdout(ran)?;
     written.map_err(|e| format!("can't write to git: {e}"))?;
     Ok(out)
 }
@@ -61,6 +71,44 @@ fn fed(mut command: Command, input: &[u8]) -> Result<Vec<u8>, String> {
 /// The command itself, for callers that need more than stdout (an index of their own).
 pub fn command(dir: &Path, args: &[&str]) -> Result<Command, String> {
     prepared(dir, dir, args, &[])
+}
+
+/// Git in the daemon's own repository at `repository` (`project/depot`), the only one that signs in to a remote: with the
+/// settings in the file `settings` alone, by the program `git` its caller looked at (`depot/programs.rs`), the environment `env` alone, and no hooks.
+pub(super) fn own(git: &Path, repository: &Path, settings: &Path, env: &crate::launch::Env) -> Command {
+    let mut command = crate::processes::command(git);
+    command.arg("-C").arg(repository);
+    for setting in [
+        "core.hooksPath=/dev/null",
+        // Through `index-pack`, which prints while data comes in: silence is then a stalled connection.
+        "fetch.unpackLimit=1",
+        // Only what Git reaches itself, whatever an address or a redirect says (`depot/address.rs` refuses it first).
+        "protocol.allow=never",
+        "protocol.https.allow=always",
+        "protocol.http.allow=always",
+        "protocol.ssh.allow=always",
+        "protocol.file.allow=always",
+    ] {
+        command.args(["-c", setting]);
+    }
+    command
+        .env_clear()
+        .envs(env)
+        .env("GIT_CONFIG_GLOBAL", settings)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null());
+    command
+}
+
+/// The program `git` in `dir` with the environment `env` alone, to read which settings apply there: nothing of the checkout runs.
+pub(super) fn settings(git: &Path, dir: &Path, env: &crate::launch::Env) -> Command {
+    let mut command = crate::processes::command(git);
+    command.arg("-C").arg(dir).env_clear().envs(env).stdin(Stdio::null());
+    command
 }
 
 /// `git <args>` in `dir`, with `env` naming the repository's parts, for a folder Git wouldn't look one up from.
@@ -219,16 +267,12 @@ fn base(dir: &Path, env: &[(&str, &Path)]) -> Command {
     ] {
         command.args(["-c", setting]);
     }
-    // The repository is the one at `dir`, whatever this process inherited.
-    let parts = [
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE",
-    ];
-    for inherited in NAMES_ANOTHER.into_iter().chain(parts) {
-        command.env_remove(inherited);
-    }
+    // Neither another repository nor a login, whatever this process inherited.
+    let inherited =
+        std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+    command
+        .env_clear()
+        .envs(super::variables::for_reading(&inherited.collect()));
     command
         .env("GIT_PAGER", "cat")
         // A read never takes the index's lock to refresh it, so it never changes the checkout (and never sets off the
@@ -361,11 +405,7 @@ impl Settings {
     /// Switches the hooks off, and puts the filters back to the user's own. Through the environment, since a name may
     /// hold a `=`, which `-c` would split at.
     fn neutralize(self, command: &mut Command) {
-        // After the ones the daemon was started with.
-        let mut count: usize = std::env::var("GIT_CONFIG_COUNT")
-            .ok()
-            .and_then(|count| count.parse().ok())
-            .unwrap_or(0);
+        let mut count = 0;
         let mut set = |section: &str, name: &OsStr, variable: &str, value: &OsStr| {
             let mut key = OsString::from(section);
             key.push(name);
@@ -450,6 +490,26 @@ fn agents_folders(dir: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// More than a pipe holds, both ways: a command that answers while it's still being asked.
+    #[test]
+    fn a_long_question_gets_its_long_answer() {
+        let checkout = Checkout::new();
+        let path = checkout.path.clone();
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let missing = format!("{}\n", "1".repeat(40)).repeat(5_000);
+            let _ = told.send(feed(&path, &["cat-file", "--batch-check"], missing.as_bytes()));
+        });
+        let answer = heard
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("it hangs");
+        let answer = String::from_utf8(answer.unwrap()).unwrap();
+        assert_eq!(answer.lines().filter(|line| line.ends_with(" missing")).count(), 5_000);
+        // One that ends without reading it all says why itself.
+        let refused = feed(&checkout.path, &["cat-file", "--no-such-option"], &vec![b'x'; 1 << 20]);
+        assert!(refused.unwrap_err().contains("no-such-option"));
+    }
 
     /// A checkout with one commit, and programs that leave their name when they run.
     struct Checkout {
