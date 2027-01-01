@@ -315,5 +315,72 @@
       }
     ],
     "waiting": 0
+  },
+  {
+    "id": "q6",
+    "class": "notice",
+    "title": "Let Piton send GHE_TOKEN to ghe.acme.com?",
+    "asker": {
+      "kind": "piton"
+    },
+    "subject": {
+      "kind": "text",
+      "text": "/p/app"
+    },
+    "notes": [
+      {
+        "text": "The project's files name this server. Whoever runs it gets the token.",
+        "tone": "warning"
+      },
+      {
+        "text": "Your answer is only for exactly this. When any of it changes, Piton asks again.",
+        "tone": "plain"
+      }
+    ],
+    "details": [
+      {
+        "title": "What you allow",
+        "lines": [
+          "Used as: the forge",
+          "Server: ghe.acme.com",
+          "Repository: acme/app",
+          "Token: the value of GHE_TOKEN",
+          "The clone fetches from https://ghe.acme.com/acme/app.git",
+          "The clone pushes to https://ghe.acme.com/acme/app.git"
+        ],
+        "role": "approved"
+      }
+    ],
+    "fields": [
+      {
+        "id": "decision",
+        "label": "Decision",
+        "kind": "choice",
+        "options": [
+          {
+            "id": "deny",
+            "label": "Don't allow",
+            "recommended": false
+          },
+          {
+            "id": "allow",
+            "label": "Allow",
+            "recommended": false
+          }
+        ],
+        "own": false
+      }
+    ],
+    "answers": [
+      {
+        "label": "Save",
+        "answer": "send"
+      },
+      {
+        "label": "Not now",
+        "answer": "dismiss"
+      }
+    ],
+    "waiting": 0
   }
 ]

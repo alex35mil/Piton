@@ -184,6 +184,10 @@ impl SessionTask {
                 let question = asked.question();
                 (Ask::SessionStart(asked), question)
             }
+            Ask::Agreement(asked) => {
+                let question = asked.question();
+                (Ask::Agreement(asked), question)
+            }
             Ask::SourceUpdate(asked) => {
                 let question = asked.question();
                 (Ask::SourceUpdate(asked), question)
@@ -305,6 +309,7 @@ impl SessionTask {
                     | Ask::Worker(_)
                     | Ask::SessionStart(_)
                     | Ask::SourceUpdate(_)
+                    | Ask::Agreement(_)
                     | Ask::ProjectApp(_)
                     | Ask::Lift(_)
                     | Ask::Save(_)
@@ -380,6 +385,13 @@ impl SessionTask {
                     Ok(())
                 }
                 Err(unfit) => Err((Ask::SessionStart(asked), unfit)),
+            },
+            Ask::Agreement(asked) => match crate::agent::agreement_question::read_answer(answer) {
+                Ok(answer) => {
+                    asked.answer(answer);
+                    Ok(())
+                }
+                Err(unfit) => Err((Ask::Agreement(asked), unfit)),
             },
             Ask::SourceUpdate(asked) => match crate::agent::source_updates::read_answer(answer) {
                 Ok(answer) => {

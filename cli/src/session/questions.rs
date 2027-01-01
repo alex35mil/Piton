@@ -53,6 +53,8 @@ pub enum Ask {
     SessionStart(agent::session_starts::Asked),
     /// Updating the source's branch after shipping changes protected files.
     SourceUpdate(agent::source_updates::Asked),
+    /// What the project's files propose, such as another server for its token.
+    Agreement(agent::agreement_question::Asked),
     /// Starting a project app on the host, or in another one's place.
     ProjectApp(Box<agent::project_apps::Asked>),
     /// An explicit lift from code in pi's process.
@@ -198,6 +200,7 @@ impl Ask {
             Ask::Worker(_) => "worker",
             Ask::SessionStart(_) => "start",
             Ask::SourceUpdate(_) => "source_update",
+            Ask::Agreement(_) => "agreement",
             Ask::ProjectApp(_) => "project_app",
             Ask::Lift(_) => "lift",
             Ask::Approval(_) => "approval",
@@ -221,7 +224,7 @@ impl Ask {
             | Ask::Approval(_)
             | Ask::Save(_) => Class::Approval,
             Ask::Form(_) | Ask::Pick(_) | Ask::Extension(_) => Class::Input,
-            Ask::Process(_) => Class::Notice,
+            Ask::Process(_) | Ask::Agreement(_) => Class::Notice,
         }
     }
 
@@ -239,6 +242,7 @@ impl Ask {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::SourceUpdate(_)
+                | Ask::Agreement(_)
                 | Ask::ProjectApp(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
@@ -260,6 +264,7 @@ impl Ask {
             Ask::Worker(asked) => asked.abandoned(),
             Ask::SessionStart(asked) => asked.abandoned(),
             Ask::SourceUpdate(asked) => asked.abandoned(),
+            Ask::Agreement(asked) => asked.abandoned(),
             Ask::ProjectApp(asked) => asked.abandoned(),
             Ask::Lift(lift) => lift.reply.is_closed(),
             Ask::Approval(approval) => approval.reply.is_closed(),
@@ -284,7 +289,7 @@ impl Ask {
             | Ask::Form(_)
             | Ask::Pick(_)
             | Ask::Extension(_) => true,
-            Ask::Process(_) | Ask::Network(_) => false,
+            Ask::Process(_) | Ask::Network(_) | Ask::Agreement(_) => false,
         }
     }
 
@@ -311,6 +316,9 @@ impl Ask {
             // Nothing waits on its answer, and the block stays: it's asked again.
             (ask @ Ask::Process(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
             (Ask::Process(_), Unanswered::TimedOut | Unanswered::AskerLeft) => Left::Nothing,
+            // No run asked it: it's still open.
+            (ask @ Ask::Agreement(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
+            (Ask::Agreement(_), Unanswered::TimedOut | Unanswered::AskerLeft) => Left::Nothing,
             // The connections keep waiting.
             (ask @ Ask::Network(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
             (Ask::Network(network), Unanswered::TimedOut | Unanswered::AskerLeft) => {
@@ -459,6 +467,7 @@ impl Shown {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::SourceUpdate(_)
+                | Ask::Agreement(_)
                 | Ask::ProjectApp(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
@@ -612,6 +621,7 @@ impl Questions {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
+            | Ask::Agreement(_)
             | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
@@ -642,6 +652,7 @@ impl Questions {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::SourceUpdate(_)
+                | Ask::Agreement(_)
                 | Ask::ProjectApp(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
@@ -697,6 +708,7 @@ impl Questions {
                         | Ask::Worker(_)
                         | Ask::SessionStart(_)
                         | Ask::SourceUpdate(_)
+                        | Ask::Agreement(_)
                         | Ask::ProjectApp(_)
                         | Ask::Lift(_)
                         | Ask::Approval(_)
@@ -789,6 +801,7 @@ impl Questions {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
+            | Ask::Agreement(_)
             | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
@@ -985,6 +998,7 @@ impl Entry {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
+            | Ask::Agreement(_)
             | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
@@ -1092,6 +1106,7 @@ mod tests {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
+            | Ask::Agreement(_)
             | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)

@@ -15,7 +15,7 @@ import { GitHubLabelsSchema, LinearLabelsSchema } from "./labels/labels.js"
 import { linearPriorityNumber } from "./records.js"
 
 /*
- * The shapes of `[workflows.tracker]` and `[workflows.forge]` with the code's key names: the types the code reads, and the input schemas of
+ * The shapes of `[workflows.tracker]` and `[forge]` with the code's key names: the types the code reads, and the input schemas of
  * the setup tools that produce them. piton's config module owns their rules (which values are valid, which must be
  * distinct, the reserved label groups): `loadIntegrationRoles` reads tables it validated, and setup checks a table with
  * `validateIntegration` before changing anything at a provider. Keep these to shape: types, keys, and enums.
@@ -139,8 +139,14 @@ export const DisabledRoleSchema = Type.Object(
 )
 export type DisabledRole = Static<typeof DisabledRoleSchema>
 
-/** Why a role is off: no table anywhere in the chain, or a table that turns it off. */
-export type RoleOff = { state: "off"; reason: "absent" } | { state: "off"; reason: "disabled"; file: string }
+/**
+ * Why a role is off: no table anywhere in the chain, a table that turns it off, or a server these tools can't work with.
+ * They know only github.com, and would send another server's token there. The daemon reads such a role itself.
+ */
+export type RoleOff =
+    | { state: "off"; reason: "absent" }
+    | { state: "off"; reason: "disabled"; file: string }
+    | { state: "off"; reason: "otherServer"; host: string; file: string }
 export type Role<T> = { state: "on"; config: T } | RoleOff
 
 /** The project's two integration roles. Each is optional: a step that needs one refuses when it's off. */
@@ -170,6 +176,8 @@ export function roleOffReason(role: RoleName, off: RoleOff): string {
             return `isn't configured: no [${role}] in ${repositoryConfigFile("shared")} or a parent folder's`
         case "disabled":
             return `is turned off (provider = "none" in ${off.file})`
+        case "otherServer":
+            return `is on ${off.host}, and the workflow tools work only with github.com yet`
     }
 }
 
@@ -272,12 +280,12 @@ export const integrationDataKeys: DataKeys = (at) => {
     return tail === "labels.groups" || (at.length >= 2 && at[at.length - 2] === "*" && at[at.length - 1] === "values")
 }
 
-/** `[workflows.tracker]` and `[workflows.forge]` as the code names their keys. */
+/** `[workflows.tracker]` and `[forge]` as the code names their keys. */
 export function integrationsFromFile(value: unknown): unknown {
     return camelKeys(value, integrationDataKeys)
 }
 
-/** `[workflows.tracker]` or `[workflows.forge]` as the file names their keys, for setup to write. */
+/** `[workflows.tracker]` or `[forge]` as the file names their keys, for setup to write. */
 export function integrationsToFile(value: unknown): unknown {
     return snakeKeys(value, integrationDataKeys)
 }
@@ -291,15 +299,19 @@ export function loadIntegrationRoles(cwd: string): IntegrationRoles {
     const settings = resolveSettings(cwd)
     return {
         tracker: role<TrackerConfig>(section(settings["workflows.tracker"])),
-        forge: role<GitHubForge>(section(settings["workflows.forge"])),
+        forge: role<GitHubForge>(section(settings["forge"])),
     }
 }
 
 /** A resolved role with the code's key names. Its config is valid: piton checked it. */
 function role<T>(resolved: ResolvedRole): Role<T> {
     switch (resolved.state) {
-        case "on":
+        case "on": {
+            // piton names the host only when it isn't github.com.
+            const { host } = resolved.config as { host?: string }
+            if (host !== undefined) return { state: "off", reason: "otherServer", host, file: resolved.path }
             return { state: "on", config: integrationsFromFile(resolved.config) as T }
+        }
         case "off":
             switch (resolved.reason) {
                 case "absent":

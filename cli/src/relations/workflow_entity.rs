@@ -7,10 +7,16 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Kept, TrackerItem, TrackerItemId, TrackerItemView};
-use crate::session::{
-    SessionKey,
-    context::{Checks, PullState},
+use super::{
+    Kept, TrackerItem, TrackerItemId, TrackerItemView,
+    tracker_item::{hosted, hosted_name},
+};
+use crate::{
+    config::tables::integration::GitHubHost,
+    session::{
+        SessionKey,
+        context::{Checks, PullState},
+    },
 };
 
 /// An entity's kind.
@@ -150,14 +156,27 @@ pub enum WorkflowEntityRef {
     TrackerItem { item: TrackerItemId },
 }
 
-/// A forge repository, `<owner>/<repo>`, lowercased (GitHub's names are case-insensitive).
+/// A forge repository, lowercased (GitHub's names are case-insensitive): `<owner>/<repo>` on github.com,
+/// `<host>/<owner>/<repo>` on another server.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Repository(String);
 
 impl Repository {
+    /// The repository `configured` names on `host`.
+    pub fn on(host: &GitHubHost, configured: &crate::config::tables::integration::Repository) -> Self {
+        let (owner, repo) = (configured.owner.as_str(), configured.repo.as_str());
+        Repository(hosted(host, &owner.to_lowercase(), &repo.to_lowercase()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// `<owner>/<repo>`, as its own server names it.
+    pub fn name(&self) -> &str {
+        let repo = self.0.rfind('/').unwrap_or_default();
+        self.0[..repo].rfind('/').map_or(&self.0, |host| &self.0[host + 1..])
     }
 }
 
@@ -165,10 +184,9 @@ impl TryFrom<String> for Repository {
     type Error = String;
 
     fn try_from(name: String) -> Result<Self, Self::Error> {
-        let part = |p: &str| !p.is_empty() && !p.contains(['/', '#']) && !p.contains(char::is_whitespace);
-        match name.split_once('/') {
-            Some((owner, repo)) if part(owner) && part(repo) => Ok(Repository(name.to_lowercase())),
-            Some(_) | None => Err(format!("{name:?} isn't a forge repository (<owner>/<repo>)")),
+        match hosted_name(&name) {
+            Some((host, owner, repo)) => Ok(Repository(hosted(&host, &owner, &repo))),
+            None => Err(format!("{name:?} isn't a forge repository ([<host>/]<owner>/<repo>)")),
         }
     }
 }

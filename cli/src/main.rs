@@ -1,4 +1,6 @@
+mod address;
 mod agent;
+mod agreements;
 mod apps;
 mod browser;
 mod chat;

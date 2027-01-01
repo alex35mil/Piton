@@ -1,15 +1,17 @@
-//! `[workflows.forge]`: where pull requests go. Off when missing, or with `provider = "none"`.
+//! `[forge]`: where a project's pull requests go. Off when missing, or with `provider = "none"`. It needs neither a
+//! tracker nor the workflows. What a file sets here is a proposal: another server than github.com, or another repository
+//! than the clone's, counts once the user agreed (`crate::agreements`).
 
 use serde::{Deserialize, Serialize};
 use toml::{Spanned, de::DeValue};
 
 use super::{
     ReadError, Table,
-    integration::{GitHubProvider, McpServerName, Providers, Repository, RoleTable, read_provider},
+    integration::{GitHubHost, GitHubProvider, McpServerName, Providers, Repository, RoleTable, read_provider},
 };
 use crate::config::model::key::Issue;
 
-/// `[workflows.forge]` as written.
+/// `[forge]` as written.
 pub type ForgeTable = RoleTable<ForgeProvider>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
@@ -21,7 +23,7 @@ pub enum ForgeProvider {
 impl Providers for ForgeProvider {
     const TABLE: Table = Table::Forge;
     const NAMES: &'static [&'static str] = &["github"];
-    const ROLE: &'static str = "Where the workflows' pull requests go.";
+    const ROLE: &'static str = "Where the project's pull requests go, with or without a tracker and the workflows.";
 
     fn read(provider: &str, value: Spanned<DeValue<'_>>) -> Option<Result<Self, ReadError>> {
         match provider {
@@ -43,7 +45,11 @@ impl Providers for ForgeProvider {
 pub struct GitHubForge {
     /// `github`.
     pub provider: GitHubProvider,
-    /// The GitHub MCP server the workflows call.
+    /// The GitHub server: `github.com` when unset, or a company's own GitHub Enterprise, like `ghe.example.com`. Piton
+    /// asks before it sends anything to another server than github.com.
+    #[serde(default, skip_serializing_if = "GitHubHost::is_github_com")]
+    pub host: GitHubHost,
+    /// The GitHub MCP server whose token Piton uses, and which the workflows call.
     pub mcp_server: McpServerName,
     /// The repository pull requests go to.
     pub repository: Repository,

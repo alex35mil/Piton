@@ -11,6 +11,8 @@
 
 - `guided/reload.ts`: the reload after a server is registered. The tool can't reload, so `agent_settled` sends `/piton-setup-reload`, and `session_start` with the reason `reload` goes on with setup once, by the mark in the kept answers.
 
+`other-server.ts` stops guided setup, and every tool here that reaches a provider or writes a setting, in a project with a role on another server than github.com.
+
 Registers the setup-owned `inspect_project_setup`, `prepare_artifacts`, `configure_mcp`, `inspect_permissions`, `configure_permissions`, `inspect_linear_workspace`, `preview_linear_status_setup`, `apply_linear_status_setup`, the named GitHub inspection/preview/apply operations, the label setup operations, and side-effect-free `render_incoming_pr_intake` tools.
 
 `incoming-pr-intake.ts` renders an opt-in fork-only metadata workflow with a verified full-commit Action pin, exact selected Project/repository, Actions secret name and activation prerequisites. It only adds membership, relying on the native Backlog default; no Status writes, contributor checkout/execution, credentials, provider changes or deployment. Setup inspection includes the managed `.github/workflows/incoming-pr-project.yml` path, and the exact local file requires approval. See [automation](../../references/pr/automation.md).

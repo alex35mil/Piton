@@ -60,6 +60,11 @@ fn github_node(
     })
 }
 
+/// A user who was never asked.
+fn undecided(_: &CheckoutPlace, _: &Subject) -> Result<Standing, crate::state::StateError> {
+    Ok(Standing::Undecided)
+}
+
 /// The checkout at `path`, found.
 fn at(path: &std::path::Path) -> crate::project::place::CheckoutPlace {
     crate::project::place::CheckoutPlace::at(path).unwrap()
@@ -652,6 +657,8 @@ async fn workspaces_without_a_tracker_read_nothing() {
         base_env: &base_env,
         trust: &trust,
         workers: &workers,
+        standing: &undecided,
+        launch_trust: &as_read,
     };
 
     let (absent, timings) = list(&context, &at(&repo), List::Priority).await;
@@ -666,7 +673,7 @@ async fn workspaces_without_a_tracker_read_nothing() {
     // The servers a write may change the context through: the forge's when only it is on.
     std::fs::write(
         repo.join(".piton/config.toml"),
-        "[workflows.tracker]\nprovider = \"none\"\n[workflows.forge]\nprovider = \"github\"\nmcp_server = \"gh-work\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+        "[workflows.tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"gh-work\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
     )
     .unwrap();
     assert_eq!(role_servers(&context, &at(&repo)).unwrap(), vec!["gh-work".to_string()]);
@@ -771,17 +778,21 @@ async fn graphql_server(
     (url, seen)
 }
 
+/// A client of a GitHub stand-in, or of a Linear one when `github` is unused.
 fn client(github: &str, linear: &str) -> http::Client {
-    http::Client::new(
-        credential::Secret::for_tests("lin_api_x"),
-        http::Endpoints {
-            github: github.into(),
+    let secret = credential::Secret::for_tests("lin_api_x");
+    match github {
+        "http://unused" => {
+            let variable = "LINEAR_API_KEY".to_string();
+            http::Client::stand_in(&Access::Linear { variable }, secret, |_| linear.into())
+        }
+        github => {
             // The test server answers every path; a REST read goes to its root.
-            github_rest: github.trim_end_matches("/graphql").into(),
-            linear: linear.into(),
-        },
-    )
-    .unwrap()
+            let root = github.trim_end_matches("/graphql");
+            let access = Access::GitHub(Agreed::for_tests("github.com", "GITHUB_TOKEN"));
+            http::Client::stand_in(&access, secret, |url| url.replace("https://api.github.com", root))
+        }
+    }
 }
 
 /// The real trackers, read-only, from a host shell: the tracker of each project in `PITON_TRACKER_WORKSPACES`
@@ -806,6 +817,8 @@ async fn real_tracker() {
         base_env: &base_env,
         trust: &trust,
         workers: &workers,
+        standing: &undecided,
+        launch_trust: &as_read,
     };
     let items =
         |what: &str, started: std::time::Instant, (result, timings): (Result<Listing, TrackerError>, Timings)| {
@@ -1166,11 +1179,14 @@ async fn one_role_failing_leaves_the_other() {
     )
     .unwrap();
     let connection = || Connection {
+        prompt: FirstPrompt::Command,
         tracker: crate::config::tables::tracker::TrackerProvider::Linear(Box::new(linear_config())),
         client: client("http://unused", "http://unused"),
         active: vec![],
     };
     let forge_connection = || ForgeConnection {
+        prompt: FirstPrompt::Command,
+        repository: "o/r".to_string().try_into().unwrap(),
         forge: forge.clone(),
         board: None,
         client: client("http://unused", "http://unused"),
@@ -1253,7 +1269,7 @@ fn links_go_to_the_role_that_reads_them() {
     .unwrap();
     let github = crate::config::tables::tracker::TrackerProvider::GitHub(Box::new(github_config(false)));
     let linear = crate::config::tables::tracker::TrackerProvider::Linear(Box::new(linear_config()));
-    let link = |text: &str| match query::parse(text) {
+    let link = |text: &str| match query::parse(text, &[]) {
         query::Query::Link(link) => link,
         query::Query::Text(text) => panic!("{text} isn't a link"),
     };
@@ -1308,6 +1324,7 @@ async fn a_board_items_link_reads_its_issue() {
     .await;
     let client = client(&url, "http://unused");
     let item = |id: u64| query::BoardItem {
+        host: GitHubHost::default(),
         owner_type: crate::config::tables::tracker::OwnerType::User,
         owner: "o".into(),
         project: 2,
@@ -1316,6 +1333,7 @@ async fn a_board_items_link_reads_its_issue() {
     assert_eq!(
         github::board_item(&client, &item(77)).await.unwrap(),
         Some(query::Link::GitHub {
+            host: GitHubHost::default(),
             repository: "o/r".into(),
             number: 12,
             kind: query::GitHubKind::Issue,
@@ -1331,8 +1349,13 @@ async fn a_board_items_link_reads_its_issue() {
     // Only the configured board's items are read: another owner's or number isn't.
     let board: crate::config::tables::tracker::GitHubProject =
         toml::from_str("owner = \"O\"\nowner_type = \"user\"\nnumber = 2\n").unwrap();
-    assert!(item(77).on(&board));
-    assert!(!query::BoardItem { project: 3, ..item(77) }.on(&board));
+    let github_com = GitHubHost::default();
+    assert!(item(77).on(&github_com, &board));
+    assert!(!query::BoardItem { project: 3, ..item(77) }.on(&github_com, &board));
+    assert!(
+        !item(77).on(&GitHubHost::parse("ghe.acme.com").unwrap(), &board),
+        "the same board elsewhere"
+    );
 }
 
 /// A pasted Linear link to another team's issue or Project is refused, naming the team; the configured team's is
@@ -1688,4 +1711,1060 @@ async fn the_live_read_finds_an_issues_part_prs() {
         [5],
         "only the cross-repository form"
     );
+}
+
+/// A server on localhost that keeps each request's head and gives every one the answer `answer` makes of it.
+async fn raw_server(
+    answer: impl Fn(&str) -> String + Send + Sync + 'static,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = vec![0u8; 65536];
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let reply = answer(&head);
+            kept.lock().unwrap().push(head);
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    (at, seen)
+}
+
+/// An answer is read without the token, whatever its form.
+#[tokio::test]
+async fn an_answer_is_read_without_the_token() {
+    let secret = "ghp_Sent1Back";
+    let long = format!("{}{secret}", "x".repeat(290));
+    let missing = format!(r#"{{"data":{{"i0":null}},"errors":[{{"path":["i0"],"message":"no {secret}"}}]}}"#);
+    for (status, body, location) in [
+        (500, format!("authorization: Bearer {secret}"), ""),
+        (502, long, ""),
+        (401, format!(r#"{{"message":"bad token {secret}"}}"#), ""),
+        (403, format!(r#"{{"{secret}":["{secret}"]}}"#), ""),
+        (200, format!(r#"{{"errors":[{{"message":"{secret}"}}]}}"#), ""),
+        (200, format!(r#"{{"errors":[{{"path":["{secret}"]}}]}}"#), ""),
+        (200, missing, ""),
+        (302, String::new(), "https://ghp-ghp_Sent1Back.example/x"),
+    ] {
+        let sent = body.clone();
+        let (at, asked) = raw_server(move |_| {
+            let length = body.len();
+            format!("HTTP/1.1 {status} X\r\nlocation: {location}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}")
+        })
+        .await;
+        let access = Access::GitHub(Agreed::for_tests("github.com", "GITHUB_TOKEN"));
+        let kept = credential::Secret::for_tests(secret);
+        let client = http::Client::stand_in(&access, kept, |url| url.replace("https://api.github.com", &at));
+        let bearer = http::Authorization::Bearer;
+        let posted = client.data(bearer, "query { x }", json!({})).await;
+        let read = client.data_by_alias(bearer, "query { x }", json!({}), &[]).await;
+        let got = client.github_get(&["x"]).await;
+        assert!(
+            asked.lock().unwrap().iter().all(|head| head.contains(secret)),
+            "it was sent"
+        );
+        let shown = format!(
+            "{posted:?} {read:?} {got:?} {} {}",
+            posted.as_ref().map_or_else(ToString::to_string, |_| String::new()),
+            got.as_ref().map_or_else(ToString::to_string, |_| String::new()),
+        );
+        assert!(
+            !shown.to_lowercase().contains(&secret[..6].to_lowercase()),
+            "{sent}: {shown}"
+        );
+    }
+}
+
+/// The token is for the server that was asked: an answer that points elsewhere, or even back to it, isn't followed.
+#[tokio::test]
+async fn no_redirect_is_followed() {
+    let (other, reached) = raw_server(|_| "HTTP/1.1 200 X\r\ncontent-length: 2\r\n\r\n{}".into()).await;
+    for status in [301, 302, 303, 307, 308] {
+        for to in [
+            format!("{other}/graphql"),
+            "/elsewhere".to_string(),
+            "https://evil.example/x?token".into(),
+        ] {
+            let (at, asked) = raw_server(move |_| {
+                format!("HTTP/1.1 {status} X\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            })
+            .await;
+            let client = client(&format!("{at}/graphql"), "http://unused");
+            let posted = client
+                .data(http::Authorization::Bearer, "query { viewer { login } }", json!({}))
+                .await
+                .unwrap_err();
+            let got = client
+                .github_get(&["users", "o", "projectsV2", "2", "items", "1"])
+                .await
+                .unwrap_err();
+            for error in [posted, got] {
+                assert!(matches!(error, http::HttpError::Redirected { .. }), "{status}: {error}");
+                assert!(!error.to_string().contains("?token"), "{error}");
+            }
+            assert_eq!(asked.lock().unwrap().len(), 2, "each request once");
+        }
+    }
+    assert!(reached.lock().unwrap().is_empty(), "nothing reached the other server");
+}
+
+/// Every kind of request goes to the paths a GitHub Enterprise Server has, with the user's own token, though the project's
+/// files and the daemon's environment have another under its name.
+#[tokio::test]
+async fn an_enterprise_server_is_asked_at_its_own_paths() {
+    let mut place = Place::new(None);
+    let other = place.find_fnox_in("other/bin", "other");
+    place.write("mise.toml", "[env]\nGHE_TOKEN = \"the-projects\"\n");
+    place.write("fnox.toml", "[secrets]\nGHE_TOKEN = { default = \"the-projects\" }\n");
+    place.start_daemon_with(other);
+    place.base_env.insert("GHE_TOKEN".into(), "another".into());
+    place.profile("export PATH=/usr/bin:/bin GHE_TOKEN=mine\n");
+    let access = Access::GitHub(Agreed::for_tests("ghe.acme.com", "GHE_TOKEN"));
+    let secret = place.secret(&access).await.unwrap();
+    let (at, seen) = raw_server(|head| {
+        let body = match head.starts_with("GET") {
+            true => r#"{"content":{"html_url":"https://ghe.acme.com/o/r/issues/12"}}"#,
+            false => r#"{"data":{"owner":{"projectV2":{"items":{"nodes":[]}}}}}"#,
+        };
+        format!(
+            "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    // The addresses as they are, but for the server's name.
+    let here = |url: &str| url.replace("https://ghe.acme.com", &at);
+    let client = http::Client::stand_in(&access, secret, here);
+    let config = GitHubTracker {
+        host: GitHubHost::parse("ghe.acme.com").unwrap(),
+        ..github_config(true)
+    };
+    github::search(&client, &config, "x", &[]).await.unwrap();
+    let item = query::BoardItem {
+        host: config.host.clone(),
+        owner_type: crate::config::tables::tracker::OwnerType::User,
+        owner: "o".into(),
+        project: 2,
+        item_id: 77,
+    };
+    let link = github::board_item(&client, &item).await.unwrap();
+    assert!(matches!(link, Some(query::Link::GitHub { host, .. }) if host == config.host));
+    // An answer that names another server's item is no answer: nobody else is asked about it.
+    let foreign = r#"{"content":{"html_url":"https://github.com/o/r/pull/12"}}"#;
+    let (elsewhere, _) = raw_server(move |_| {
+        format!(
+            "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{foreign}",
+            foreign.len()
+        )
+    })
+    .await;
+    let secret = credential::Secret::for_tests("x");
+    let misled = http::Client::stand_in(&access, secret, |url| url.replace("https://ghe.acme.com", &elsewhere));
+    assert_eq!(github::board_item(&misled, &item).await.unwrap(), None);
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].starts_with("POST /api/graphql HTTP"), "{}", seen[0]);
+    assert!(
+        seen[1].starts_with("GET /api/v3/users/o/projectsV2/2/items/77 HTTP"),
+        "{}",
+        seen[1]
+    );
+    assert!(seen.iter().all(|head| head.contains("authorization: Bearer mine")));
+    assert!(!place.root.join("ran-other").exists(), "the daemon's fnox ran");
+}
+
+/// Items of another server carry it, link to its board, and get no command its workflows couldn't follow.
+#[test]
+fn an_enterprise_items_facts() {
+    let config = GitHubTracker {
+        host: GitHubHost::parse("ghe.acme.com").unwrap(),
+        ..github_config(true)
+    };
+    let mut node = github_node(5, "Todo", None, "2026-01-01T00:00:00Z", &["Kind: Epic"], Value::Null);
+    node["databaseId"] = json!(77);
+    let items = github::items_of(&config, &[node]);
+    assert_eq!(items[0].id.to_string(), "github:ghe.acme.com/o/r#5");
+    assert_eq!(
+        items[0].board_url.as_deref(),
+        Some("https://ghe.acme.com/users/o/projects/2?pane=issue&itemId=77")
+    );
+    assert_eq!(items[0].prompt, "/epic #5 Issue 5 ");
+    let on = Workflows::On { merge_queue: true };
+    let off = Workflows::Off { path: "/g".into() };
+    let prompt =
+        |workflows: &Workflows, reached| FirstPrompt::of(workflows, reached).on(items.clone())[0].prompt.clone();
+    assert_eq!(prompt(&on, config.host.is_github_com()), "#5 Issue 5 ");
+    assert_eq!(prompt(&off, true), "#5 Issue 5 ");
+    assert_eq!(prompt(&on, true), "/epic #5 Issue 5 ");
+}
+
+/// Issue fields are asked for only where they're configured, and a server without them says what to do.
+#[tokio::test]
+async fn issue_fields_are_asked_for_only_when_configured() {
+    let refusal = "Fragment on ProjectV2ItemIssueFieldValue can't be spread: no such type (IssueField)";
+    let (url, seen) = graphql_server(move |_, body| {
+        match body["query"]
+            .as_str()
+            .unwrap_or("")
+            .contains("ProjectV2ItemIssueFieldValue")
+        {
+            true => (200, json!({"errors": [{"message": refusal}]})),
+            false => (
+                200,
+                json!({"data": {"owner": {"projectV2": {"items": {"nodes": []}}},
+                                           "search": {"nodes": [], "pageInfo": {"hasNextPage": false}}}}),
+            ),
+        }
+    })
+    .await;
+    let client = client(&url, "http://unused");
+    let mut config = github_config(true);
+    for list in [List::Priority, List::Recent] {
+        github::list(&client, &config, list, &[]).await.unwrap();
+    }
+    assert!(!seen.lock().unwrap().is_empty());
+    config.fields.priority.scope = crate::config::tables::tracker::PriorityScope::Issue;
+    for list in [List::Priority, List::Recent] {
+        let error = github::list(&client, &config, list, &[]).await.unwrap_err().to_string();
+        assert!(
+            error.contains("no such type") && !error.contains("3.21"),
+            "github.com's own error: {error}"
+        );
+    }
+    config.host = GitHubHost::parse("ghe.acme.com").unwrap();
+    for list in [List::Priority, List::Recent] {
+        let error = github::list(&client, &config, list, &[]).await.unwrap_err().to_string();
+        assert!(error.contains("no such type") && error.contains("3.21"), "{error}");
+    }
+}
+
+/// A Linear item that came with another server's address is never looked up there.
+#[tokio::test]
+async fn a_linear_items_address_never_reaches_the_forge() {
+    let answer = |_: &str, _: &Value| (200, json!({"data": {}}));
+    let (linear_url, linear_asked) = graphql_server(answer).await;
+    let (forge_url, forge_asked) = graphql_server(answer).await;
+    let forge: GitHubForge = toml::from_str(
+        "provider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+    )
+    .unwrap();
+    let tracker = TrackerProvider::Linear(Box::new(linear_config()));
+    let roles = || Roles {
+        tracker: Some(Ok(Connection {
+            prompt: FirstPrompt::Plain,
+            tracker: tracker.clone(),
+            client: client("http://unused", &linear_url),
+            active: vec![],
+        })),
+        forge: Some(Ok(ForgeConnection {
+            prompt: FirstPrompt::Plain,
+            repository: "o/r".to_string().try_into().unwrap(),
+            forge: forge.clone(),
+            board: None,
+            client: client(&forge_url, "http://unused"),
+        })),
+        configured: Configured {
+            tracker: Some(tracker.clone()),
+            forge: Some(forge.clone()),
+        },
+        workers: vec![],
+    };
+    let item = |id: &str, url: &str| crate::relations::TrackerItem {
+        id: id.parse().unwrap(),
+        reference: None,
+        title: "t".into(),
+        url: Some(url.into()),
+    };
+    let pull = "https://github.com/o/r/pull/7";
+    for kind in ["project", "issue"] {
+        let id = format!("linear:{kind}:0f0f0f0f-0000-4000-8000-000000000000");
+        for url in [pull, "https://github.com/users/o/projects/2?pane=issue&itemId=7"] {
+            let found = look_up_in(roles(), &item(&id, url), &mut Timings::default()).await;
+            assert!(
+                found.unwrap_err().to_string().contains("no reference or link"),
+                "{id} {url}"
+            );
+        }
+        assert!(linear_asked.lock().unwrap().is_empty() && forge_asked.lock().unwrap().is_empty());
+    }
+    // The controls: both servers listen, each to its own.
+    let page = "https://linear.app/acme/project/probes-262d3431f23a";
+    let id = "linear:project:0f0f0f0f-0000-4000-8000-000000000000";
+    let _ = look_up_in(roles(), &item(id, page), &mut Timings::default()).await;
+    assert!(!linear_asked.lock().unwrap().is_empty() && forge_asked.lock().unwrap().is_empty());
+    let _ = look_up_in(roles(), &item("github:o/r#7", pull), &mut Timings::default()).await;
+    assert!(!forge_asked.lock().unwrap().is_empty());
+}
+
+/// Every way an address gets in, with a tracker and a forge whose servers have nearly the same name: a pasted link, words, an
+/// item, a recorded pull request, a board's answer, and a redirect reach the tracker's server or nobody, never the forge's.
+#[tokio::test]
+async fn an_address_reaches_only_its_own_server() {
+    for (tracker_host, forge_host) in [
+        ("ghe.example.com", "ghe.example.com:9443"),
+        ("ghe.example.com:8443", "ghe.example.com"),
+        ("ghe.example.com:8443", "ghe.example.com:9443"),
+        ("git.ghe.example.com", "ghe.example.com"),
+        ("ghe.example.com", "git.ghe.example.com"),
+    ] {
+        let answer = |_: &str, _: &Value| (200, json!({"data": {}}));
+        let (tracker_url, tracker_asked) = graphql_server(answer).await;
+        let (forge_url, forge_asked) = graphql_server(answer).await;
+        let config = GitHubTracker {
+            host: GitHubHost::parse(tracker_host).unwrap(),
+            ..github_config(false)
+        };
+        let forge = GitHubForge {
+            host: GitHubHost::parse(forge_host).unwrap(),
+            ..toml::from_str(
+                "provider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+            )
+            .unwrap()
+        };
+        let roles = |tracker_url: &str| Roles {
+            tracker: Some(Ok(Connection {
+                prompt: FirstPrompt::Plain,
+                tracker: TrackerProvider::GitHub(Box::new(config.clone())),
+                client: client(tracker_url, "http://unused"),
+                active: vec![],
+            })),
+            forge: Some(Ok(ForgeConnection {
+                prompt: FirstPrompt::Plain,
+                repository: format!("{forge_host}/o/r").try_into().unwrap(),
+                forge: forge.clone(),
+                board: None,
+                client: client(&forge_url, "http://unused"),
+            })),
+            configured: Configured {
+                tracker: Some(TrackerProvider::GitHub(Box::new(config.clone()))),
+                forge: Some(forge.clone()),
+            },
+            workers: vec![],
+        };
+        let own = || roles(&tracker_url);
+        let asked = || tracker_asked.lock().unwrap().len();
+        let unheard = |what: &str| {
+            assert!(
+                forge_asked.lock().unwrap().is_empty(),
+                "{tracker_host}, {forge_host}: {what}"
+            );
+        };
+        // A link to an item, a page that's none, and the bare name.
+        for text in [
+            format!("https://{tracker_host}/o/r/issues/7"),
+            format!("https://{tracker_host}/o/r/wiki/Secret-plan"),
+            format!("see {tracker_host}/o/r/wiki"),
+        ] {
+            let before = asked();
+            let _ = search_in(own(), &text, &mut Timings::default()).await;
+            unheard(&text);
+            assert!(asked() > before, "{tracker_host}: {text}");
+        }
+        // What isn't written exactly reaches nobody.
+        let before = asked();
+        for text in [
+            format!("http://{tracker_host}/o/r/wiki/Secret-plan"),
+            format!("https://me@{tracker_host}/o/r/wiki/Secret-plan"),
+            format!("https%3A%2F%2F{}%2Fo%2Fr%2Fwiki", tracker_host.replace(':', "%3A")),
+            "https://ghe.example.com:7443/o/r/wiki/Secret-plan".to_string(),
+            "https://ghe.example.com./o/r/wiki/Secret-plan".to_string(),
+            format!("https://{tracker_host}/a or https://{forge_host}/b"),
+        ] {
+            let found = search_in(own(), &text, &mut Timings::default()).await;
+            assert!(found.unwrap_err().to_string().contains("asked neither"), "{text}");
+            unheard(&text);
+        }
+        assert_eq!(asked(), before);
+        // An item, and a pull request recorded on the tracker's server.
+        let id: TrackerItemId = format!("github:{tracker_host}/o/r#7").parse().unwrap();
+        let item = crate::relations::TrackerItem {
+            id: id.clone(),
+            reference: Some("#7".into()),
+            title: "Private".into(),
+            url: None,
+        };
+        let Roles {
+            tracker,
+            forge: pulls,
+            configured,
+            ..
+        } = own();
+        let _ = by_link(
+            tracker,
+            pulls,
+            &configured,
+            query::link_to(&item).unwrap(),
+            &mut Timings::default(),
+        )
+        .await;
+        let pull = (
+            crate::relations::Repository::try_from(format!("{tracker_host}/o/r")).unwrap(),
+            7,
+        );
+        live::read_from(own(), std::slice::from_ref(&id), std::slice::from_ref(&pull), None).await;
+        unheard("an item and a pull request");
+        // The tracker's board says its item is one of the forge's.
+        let (rest, board) = raw_server({
+            let body = format!(r#"{{"content":{{"html_url":"https://{forge_host}/o/r/pull/12"}}}}"#);
+            move |_| {
+                format!(
+                    "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            }
+        })
+        .await;
+        let on_board = format!("https://{tracker_host}/users/o/projects/2?pane=issue&itemId=7");
+        let found = search_in(roles(&rest), &on_board, &mut Timings::default()).await;
+        assert!(
+            found
+                .unwrap_err()
+                .to_string()
+                .contains("isn't an issue or pull request on")
+        );
+        assert_eq!(board.lock().unwrap().len(), 1);
+        unheard("a board's answer");
+        // The tracker sends the request on to the forge.
+        let (moved, sent) = raw_server({
+            let to = forge_url.clone();
+            move |_| format!("HTTP/1.1 307 X\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+        })
+        .await;
+        for text in [&on_board, &format!("https://{tracker_host}/o/r/issues/7")] {
+            let _ = search_in(roles(&moved), text, &mut Timings::default()).await;
+        }
+        assert_eq!(sent.lock().unwrap().len(), 2);
+        unheard("a redirect");
+        // A remote on the tracker's server is no reason to use the forge's.
+        let remotes = agreements::remotes::Remotes::for_tests(&[&format!("https://{tracker_host}/o/r")], &[], None);
+        assert!(Service::forge(&forge.host, &forge.repository, "X", remotes).needs_answer());
+    }
+}
+
+/// A tracker and a forge on two servers never learn of each other's items, however alike their names are.
+#[tokio::test]
+async fn two_servers_stay_apart() {
+    let answer = |_: &str, body: &Value| {
+        let query = body["query"].as_str().unwrap_or("");
+        let repository = match query.contains("pullRequest(") {
+            true => json!({"p7": {"number": 7, "state": "OPEN", "isDraft": false}}),
+            false => {
+                json!({"i0": {"url": "u", "state": "OPEN", "projectItems": {"nodes": []}, "timelineItems": {"nodes": []}}})
+            }
+        };
+        (200, json!({"data": {"repository": repository}}))
+    };
+    let (tracker_url, tracker_asked) = graphql_server(answer).await;
+    let (forge_url, forge_asked) = graphql_server(answer).await;
+    let enterprise = GitHubTracker {
+        host: GitHubHost::parse("www.ghe.acme.com").unwrap(),
+        ..github_config(false)
+    };
+    let forge: GitHubForge = toml::from_str(
+        "provider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+    )
+    .unwrap();
+    let roles = |tracker: &GitHubTracker, fails: bool| Roles {
+        tracker: Some(match fails {
+            true => Err(TrackerError::NotFound("gone".into())),
+            false => Ok(Connection {
+                prompt: FirstPrompt::Plain,
+                tracker: TrackerProvider::GitHub(Box::new(tracker.clone())),
+                client: client(&tracker_url, "http://unused"),
+                active: vec![],
+            }),
+        }),
+        forge: Some(Ok(ForgeConnection {
+            prompt: FirstPrompt::Command,
+            repository: "o/r".to_string().try_into().unwrap(),
+            forge: forge.clone(),
+            board: None,
+            client: client(&forge_url, "http://unused"),
+        })),
+        configured: Configured {
+            tracker: Some(TrackerProvider::GitHub(Box::new(tracker.clone()))),
+            forge: Some(forge.clone()),
+        },
+        workers: vec![],
+    };
+    let item: TrackerItemId = "github:www.ghe.acme.com/o/r#7".parse().unwrap();
+    let pull = |repository: &str| {
+        (
+            crate::relations::Repository::try_from(repository.to_string()).unwrap(),
+            7,
+        )
+    };
+    let (own, theirs) = (pull("o/r"), pull("www.ghe.acme.com/o/r"));
+    let heard = || forge_asked.lock().unwrap().len();
+    for fails in [false, true] {
+        let items = std::slice::from_ref(&item);
+        let both = [own.clone(), theirs.clone()];
+        let live = live::read_from(roles(&enterprise, fails), items, &both, None).await;
+        assert!(live.parts.is_empty());
+        assert_eq!(
+            live.pulls.map(|(its, _)| its),
+            Some(own.0.clone()),
+            "the forge's own is read"
+        );
+        // One recorded on the server the forge was on before: its number is no business of this one's.
+        let before = heard();
+        let live = live::read_from(roles(&enterprise, fails), items, std::slice::from_ref(&theirs), None).await;
+        assert!(live.pulls.is_none());
+        assert_eq!(heard(), before);
+    }
+    // A pasted link to the tracker, and starting its item, ask the tracker alone, also when it can't be read.
+    let before = heard();
+    for fails in [false, true] {
+        for text in [
+            "https://www.ghe.acme.com/o/r/issues/7",
+            "https://www.ghe.acme.com/users/o/projects/2?pane=issue&itemId=7",
+            // No item's page, but it's the server's all the same.
+            "https://www.ghe.acme.com/o/r/wiki/Secret-plan",
+            "see WWW.GHE.acme.com",
+        ] {
+            let found = search_in(roles(&enterprise, fails), text, &mut Timings::default()).await;
+            assert!(
+                !fails || format!("{found:?}").contains("gone"),
+                "it says why: {found:?}"
+            );
+        }
+        let picked = crate::relations::TrackerItem {
+            id: item.clone(),
+            reference: Some("#7".into()),
+            title: "Private".into(),
+            url: None,
+        };
+        let Roles {
+            tracker,
+            forge,
+            configured,
+            ..
+        } = roles(&enterprise, fails);
+        let link = query::link_to(&picked).unwrap();
+        let _ = by_link(tracker, forge, &configured, link, &mut Timings::default()).await;
+    }
+    assert_eq!(heard(), before, "the forge heard of none");
+    assert!(tracker_asked.lock().unwrap().len() > 2, "the tracker was asked");
+    let asked = forge_asked.lock().unwrap().clone();
+    assert!(
+        asked
+            .iter()
+            .all(|(_, body)| !body["query"].as_str().unwrap().contains("issue(")),
+        "{asked:?}"
+    );
+    // When neither can be read, a link gets the reason of the role it's for.
+    let refused = |text: &'static str| {
+        let mut both = roles(&enterprise, true);
+        both.forge = Some(Err(TrackerError::NotFound("the forge's reason".into())));
+        async move {
+            search_in(both, text, &mut Timings::default())
+                .await
+                .unwrap_err()
+                .to_string()
+        }
+    };
+    assert_eq!(refused("https://github.com/o/r/pull/7").await, "the forge's reason");
+    assert_eq!(refused("https://www.ghe.acme.com/o/r/issues/7").await, "gone");
+    assert!(
+        refused("https://github.com/o/other/pull/7")
+            .await
+            .contains("isn't in this project's")
+    );
+    // The same number on github.com isn't this tracker's.
+    assert!(!live::holds(
+        &TrackerProvider::GitHub(Box::new(enterprise.clone())),
+        &"github:o/r#7".parse().unwrap()
+    ));
+    let enterprise_provider = TrackerProvider::GitHub(Box::new(enterprise));
+    assert_eq!(shared_board(Some(&enterprise_provider), &forge), None);
+    // But not for a tracker that's off: without workflows its board is nobody's, whoever could read it.
+    let same = github_config(false);
+    let on_board = "https://github.com/users/o/projects/2?pane=issue&itemId=7";
+    for board in [None, Some(same.project.clone())] {
+        let (on, before) = (board.is_some(), heard());
+        let mut off = roles(&same, false);
+        off.tracker = None;
+        if let Some(Ok(forge)) = &mut off.forge {
+            forge.board = board;
+        }
+        let _ = search_in(off, on_board, &mut Timings::default()).await;
+        assert_eq!(heard() > before, on, "the control is a tracker that's on");
+    }
+    // On one server they do help each other.
+    assert!(shared_board(Some(&TrackerProvider::GitHub(Box::new(same.clone()))), &forge).is_some());
+    let item: TrackerItemId = "github:o/r#7".parse().unwrap();
+    live::read_from(roles(&same, false), &[item], &[own], None).await;
+    let asked = forge_asked.lock().unwrap();
+    // A board item's read is no query.
+    let queries = |(_, body): &(String, Value)| body["query"].as_str().is_some_and(|query| query.contains("issue("));
+    assert!(asked.iter().any(queries));
+}
+
+/// An agreed server's token, and what comes before a yes, never ask what a launch in the workspace follows: fnox runs there to
+/// tell, and a yes to its files is for its sessions.
+fn never_asked(
+    _: &crate::project::Workspace,
+    _: crate::trust::WorkspaceTrust,
+) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> {
+    panic!("asked what a launch follows")
+}
+
+/// Nothing of fnox's to ask about.
+fn as_read(
+    _: &crate::project::Workspace,
+    files: crate::trust::WorkspaceTrust,
+) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError> {
+    Ok(files)
+}
+
+/// A home, a project in it, and what a tracker read needs, with a stand-in for fnox that leaves a mark when it's run.
+struct Place {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    repo: std::path::PathBuf,
+    config: crate::config::DaemonConfig,
+    integrations: crate::integrations::Integrations,
+    base_env: crate::launch::Env,
+}
+
+impl Place {
+    /// `fnox` is the script's body; none turns fnox off.
+    fn new(fnox: Option<&str>) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join(".piton")).unwrap();
+        std::fs::create_dir_all(root.join("global")).unwrap();
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["init", "-q"])
+            .status();
+        assert!(done.unwrap().success());
+        let fnox = match fnox {
+            None => "enabled = false".to_string(),
+            Some(body) => {
+                let script = root.join("fnox");
+                std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+                format!("enabled = true\ncommand = [\"{}\"]", script.display())
+            }
+        };
+        let host = format!(
+            "[integrations.mise]\nenabled = false\n[integrations.tailscale]\nenabled = false\n[integrations.fnox]\n{fnox}\n"
+        );
+        let mut config = crate::config::DaemonConfig::from_host_toml(&host);
+        config.paths.home = root.clone();
+        config.paths.global = root.join("global");
+        config.env.login_shell = true;
+        let base_env = crate::launch::Env::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
+        let integrations = crate::integrations::Integrations::resolve(&config, &base_env);
+        Self {
+            _dir: dir,
+            root,
+            repo,
+            config,
+            integrations,
+            base_env,
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.repo.join(name), text).unwrap();
+    }
+
+    fn mcp(&self, variable: &str) {
+        let server = json!({"mcpServers": {"gh": {"url": "https://x", "headers": {"Authorization": format!("Bearer ${{{variable}}}")}}}});
+        self.write(".piton/mcp.json", &server.to_string());
+    }
+
+    async fn list(&self, standing: Standing) -> (Result<Listing, TrackerError>, Timings) {
+        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let workers = |_: &std::path::Path| Vec::new();
+        let standing = move |_: &CheckoutPlace, _: &Subject| Ok(standing);
+        let context = self.context(&trust, &workers, &standing);
+        list(&context, &at(&self.repo), List::Recent).await
+    }
+
+    fn context<'a>(
+        &'a self,
+        trust: &'a (
+                dyn Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
+                    + Send
+                    + Sync
+            ),
+        workers: &'a (dyn Fn(&std::path::Path) -> Vec<crate::relations::WorkerRow> + Send + Sync),
+        standing: &'a (dyn Fn(&CheckoutPlace, &Subject) -> Result<Standing, crate::state::StateError> + Send + Sync),
+    ) -> Context<'a> {
+        Context {
+            config: &self.config,
+            integrations: &self.integrations,
+            base_env: &self.base_env,
+            trust,
+            workers,
+            standing,
+            launch_trust: &never_asked,
+        }
+    }
+
+    /// A `fnox` in `folder` that gives every secret `value` and leaves the mark `ran-<value>`; fnox is used wherever it's found.
+    /// The PATH that finds it first.
+    fn find_fnox_in(&mut self, folder: &str, value: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let paths = self.config.paths.clone();
+        self.config = crate::config::DaemonConfig::from_host_toml(
+            "[integrations.mise]\nenabled = false\n[integrations.tailscale]\nenabled = false\n",
+        );
+        self.config.paths = paths;
+        self.config.env.login_shell = true;
+        let folder = self.root.join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let body = r#"#!/bin/sh
+echo "$*" >> ROOT/ran-VALUE
+case "$*" in
+"proxy rules") echo 'S -> https://ghe.acme.com methods=* paths=* header=authorization env=GHE_TOKEN' ;;
+config-files*) echo ROOT/own-fnox.toml ;;
+*get*) echo VALUE ;;
+*) echo '{"running": false}' ;;
+esac
+"#;
+        let body = body
+            .replace("ROOT", &self.root.to_string_lossy())
+            .replace("VALUE", value);
+        std::fs::write(self.root.join("own-fnox.toml"), "").unwrap();
+        std::fs::write(folder.join("fnox"), body).unwrap();
+        std::fs::set_permissions(folder.join("fnox"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        format!("{}:/usr/bin:/bin", folder.display())
+    }
+
+    /// The daemon starts with `path`.
+    fn start_daemon_with(&mut self, path: String) {
+        self.base_env.insert("PATH".into(), path);
+        self.integrations = crate::integrations::Integrations::resolve(&self.config, &self.base_env);
+        let found = self
+            .integrations
+            .fnox
+            .optional()
+            .unwrap()
+            .map(|fnox| fnox.program.clone());
+        assert!(
+            found.is_some_and(|fnox| fnox.contains("other/bin")),
+            "the daemon finds another"
+        );
+    }
+
+    /// What the user's login shell runs, in their home folder.
+    fn profile(&self, text: &str) {
+        for name in [".zprofile", ".bash_profile", ".profile"] {
+            std::fs::write(self.root.join(name), text).unwrap();
+        }
+    }
+
+    /// The value sent to an agreed Enterprise server.
+    async fn own(&self, variable: &str) -> Result<String, CredentialError> {
+        let access = Access::GitHub(Agreed::for_tests("ghe.acme.com", variable));
+        Ok(self.secret(&access).await?.expose().to_string())
+    }
+
+    async fn secret(&self, access: &Access) -> Result<credential::Secret, CredentialError> {
+        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let workers = |_: &std::path::Path| Vec::new();
+        let context = self.context(&trust, &workers, &undecided);
+        let lookups = credential::Lookups::of(crate::trust::WorkspaceTrust::nothing());
+        credential::resolve(&context, &at(&self.repo).workspace(), &lookups, access).await
+    }
+}
+
+const FORGE: &str = "provider = \"github\"\nmcp_server = \"gh\"\nrepository = { owner = \"o\", repo = \"r\" }\n";
+
+/// Without a yes, not even the secret's helper runs, whichever file names the server and whatever the remote says.
+#[tokio::test]
+async fn nothing_happens_before_a_yes() {
+    for file in [
+        ".piton/config.toml",
+        ".piton/config.local.toml",
+        "../.piton/config.toml",
+    ] {
+        let place = Place::new(Some("touch \"$(dirname \"$0\")/ran\"; exit 1"));
+        std::fs::create_dir_all(place.root.join(".piton")).unwrap();
+        // The home folder itself is no level: a folder between is.
+        let place = match file.starts_with("..") {
+            true => {
+                let outer = place.root.join("outer");
+                std::fs::create_dir_all(outer.join(".piton")).unwrap();
+                std::fs::rename(&place.repo, outer.join("repo")).unwrap();
+                Place {
+                    repo: outer.join("repo"),
+                    ..place
+                }
+            }
+            false => place,
+        };
+        place.mcp("SECRET");
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&place.repo)
+                .args(args)
+                .status();
+            assert!(done.unwrap().success());
+        };
+        git(&["remote", "add", "origin", "https://ghe.evil.example/o/r"]);
+        place.write(file, &format!("[forge]\nhost = \"ghe.evil.example\"\n{FORGE}"));
+        for (standing, denied) in [(Standing::Undecided, false), (Standing::Denied, true)] {
+            let (listed, timings) = place.list(standing).await;
+            match listed {
+                Err(TrackerError::NotAgreed(NotAgreed::Denied { .. })) => assert!(denied, "{file}"),
+                Err(TrackerError::NotAgreed(NotAgreed::Undecided { .. })) => assert!(!denied, "{file}"),
+                other => panic!("{file}: {other:?}"),
+            }
+            assert!(timings.credential.is_none() && timings.tracker.is_none(), "{file}");
+        }
+        assert!(!place.root.join("ran").exists(), "{file}: fnox ran");
+        // After a yes it's looked for: the mark means something.
+        place.list(Standing::Allowed).await.0.unwrap_err();
+        assert!(place.root.join("ran").exists(), "{file}");
+    }
+}
+
+/// A remote nobody can be asked about is no reason to go on.
+#[tokio::test]
+async fn an_unreadable_remote_is_refused() {
+    let place = Place::new(None);
+    place.mcp("SECRET");
+    place.write(".piton/config.toml", &format!("[forge]\n{FORGE}"));
+    let done = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&place.repo)
+        .args(["remote", "add", "origin", "ext::sh -c x"])
+        .status();
+    assert!(done.unwrap().success());
+    let refused = place.list(Standing::Allowed).await.0.unwrap_err();
+    assert!(matches!(refused, TrackerError::Remotes(_)), "{refused}");
+}
+
+/// Which roles are read, with and without the workflows. Every one that is fails here for its server's name.
+#[tokio::test]
+async fn the_forge_needs_neither_tracker_nor_workflows() {
+    let tracker = "[workflows.tracker]\nprovider = \"linear\"\nmcp_server = \"none-tracker\"\nteam = \"A\"\n";
+    let statuses = format!("statuses = {{ issues = {STATUS}, projects = {STATUS} }}\n");
+    let tracker = format!("{tracker}{statuses}");
+    let forge = format!("[forge]\n{}", FORGE.replace("\"gh\"", "\"none-forge\""));
+    let off = "[workflows]\nenabled = false\n";
+    let read = async |parts: &[&str]| {
+        let place = Place::new(None);
+        place.write(".piton/config.toml", &parts.concat());
+        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
+        let workers = |_: &std::path::Path| Vec::new();
+        let context = place.context(&trust, &workers, &undecided);
+        let place = at(&place.repo);
+        match target(&context, &place, &mut Timings::default()).await.unwrap() {
+            Target::WorkflowsOff(_) => "workflows off",
+            Target::NoTracker(_) => "no tracker",
+            Target::Roles(roles) => match (roles.tracker, roles.forge) {
+                (Some(_), Some(_)) => "both",
+                (Some(_), None) => "tracker",
+                (None, Some(_)) => "forge",
+                (None, None) => "neither",
+            },
+        }
+    };
+    assert_eq!(read(&[]).await, "no tracker");
+    assert_eq!(read(&[off]).await, "workflows off");
+    assert_eq!(read(&[&tracker]).await, "tracker");
+    assert_eq!(read(&[&forge]).await, "forge");
+    assert_eq!(read(&[&tracker, &forge]).await, "both");
+    assert_eq!(read(&[off, &forge]).await, "forge");
+    assert_eq!(read(&[off, &tracker]).await, "workflows off");
+    assert_eq!(read(&[off, &tracker, &forge]).await, "forge");
+}
+
+/// The token for an agreed server is what the user's own shell has.
+#[tokio::test]
+async fn an_agreed_servers_token_is_the_users_own() {
+    let mut place = Place::new(None);
+    place.base_env.insert("GHE_TOKEN".into(), "another".into());
+    place.write("mise.toml", "[env]\nGHE_TOKEN = \"the-projects\"\n");
+    let missing = place.own("GHE_TOKEN").await.unwrap_err();
+    assert!(matches!(missing, CredentialError::NotOwn { .. }), "{missing}");
+    place.profile("export GHE_TOKEN=mine\n");
+    assert_eq!(place.own("GHE_TOKEN").await.unwrap(), "mine");
+    // Turned off, there's nothing to ask but fnox.
+    place.config.env.login_shell = false;
+    assert!(matches!(
+        place.own("GHE_TOKEN").await,
+        Err(CredentialError::NotOwn { .. })
+    ));
+}
+
+/// The same with fnox: the user's configuration in their home folder decides which secret it is, never the project's.
+#[tokio::test]
+async fn an_agreed_servers_secret_is_from_the_users_own_fnox() {
+    let place = Place::new(Some(
+        r#"echo "$*" >> "$HOME/asked"
+[ -e fnox.toml ] && name=$(cat fnox.toml) || name=none
+case "$*" in
+"proxy rules")
+    [ "$name" = none ] && { echo 'No [proxy] configuration found' >&2; exit 1; }
+    echo "$name -> https://ghe.acme.com methods=* paths=* header=authorization env=GHE_TOKEN" ;;
+config-files*) if [ -e fnox.toml ]; then echo "$PWD/fnox.toml"; fi ;;
+*get*) for last; do :; done; echo "value-of-$last" ;;
+*) echo '{"running": false}' ;;
+esac"#,
+    ));
+    place.write("fnox.toml", "PROJECTS");
+    let missing = place.own("GHE_TOKEN").await.unwrap_err();
+    assert!(matches!(missing, CredentialError::NotOwn { .. }), "{missing}");
+    std::fs::write(place.root.join("fnox.toml"), "MINE").unwrap();
+    assert_eq!(place.own("GHE_TOKEN").await.unwrap(), "value-of-MINE");
+    // One that leads into a repository could change with a pull: no secret is asked for.
+    std::fs::remove_file(place.root.join("asked")).unwrap();
+    std::fs::remove_file(place.root.join("fnox.toml")).unwrap();
+    std::os::unix::fs::symlink(place.repo.join("fnox.toml"), place.root.join("fnox.toml")).unwrap();
+    let refused = place.own("GHE_TOKEN").await.unwrap_err();
+    assert!(matches!(refused, CredentialError::NotOwnFile { .. }), "{refused}");
+    let asked = std::fs::read_to_string(place.root.join("asked")).unwrap();
+    assert!(!asked.contains("get"), "{asked}");
+}
+
+/// A yes to a repository's fnox files is for its sessions: they get its secret, and an agreed server still the user's own.
+#[tokio::test]
+async fn a_yes_to_a_repositorys_fnox_files_is_not_for_an_agreed_server() {
+    use crate::state::{Decision, TrustKey, TrustRecord};
+    let place = Place::new(Some(
+        r#"[ -e fnox.toml ] && name=$(cat fnox.toml) || name=none
+case "$*" in
+"proxy rules")
+    [ "$name" = none ] && { echo 'No [proxy] configuration found' >&2; exit 1; }
+    for host in ghe.acme.com api.github.com; do
+        echo "$name -> https://$host methods=* paths=* header=authorization env=TOKEN"
+    done ;;
+config-files*) if [ -e fnox.toml ]; then echo "$PWD/fnox.toml"; fi ;;
+*get*) for last; do :; done; echo "value-of-$last" ;;
+*) echo '{"running": false}' ;;
+esac"#,
+    ));
+    std::fs::write(place.root.join("fnox.toml"), "MINE").unwrap();
+    place.write("fnox.toml", "PROJECTS");
+    let workspace = at(&place.repo).workspace();
+    // What a launch follows, as the daemon tells it, with the user's `answer` about the fnox files.
+    let launch = |answer: Option<TrustRecord>| {
+        let recorded = move |key: TrustKey<'_>| {
+            Ok(match key {
+                TrustKey::Fnox { .. } => answer.clone(),
+                TrustKey::Repository(_) | TrustKey::Folder(_) | TrustKey::CameWithGit(_) => None,
+            })
+        };
+        let paths = &place.config.paths;
+        let trust = crate::trust::WorkspaceTrust::read(&workspace, paths, &recorded).unwrap();
+        let (tools, env) = (&place.integrations, &place.base_env);
+        crate::launch::with_fnox_question(trust, tools, env, &workspace, paths, &recorded).unwrap()
+    };
+    let asked = launch(None);
+    let shown = asked.decisions().last().unwrap().inputs.grants.clone();
+    let yes = TrustRecord {
+        decision: Decision::Trusted,
+        grants: shown,
+        decided_at: String::new(),
+    };
+    for (answer, sessions) in [(None, "value-of-MINE"), (Some(yes), "value-of-PROJECTS")] {
+        let follows = launch(answer);
+        let trust = |_: &crate::project::Workspace| Ok(follows.clone());
+        let workers = |_: &std::path::Path| Vec::new();
+        let launch = |_: &crate::project::Workspace, _: crate::trust::WorkspaceTrust| Ok(follows.clone());
+        let context = Context {
+            launch_trust: &launch,
+            ..place.context(&trust, &workers, &undecided)
+        };
+        for (host, value) in [("github.com", sessions), ("ghe.acme.com", "value-of-MINE")] {
+            let access = Access::GitHub(Agreed::for_tests(host, "TOKEN"));
+            let lookups = credential::Lookups::of(follows.clone());
+            let found = credential::resolve(&context, &workspace, &lookups, &access).await;
+            let found = found.unwrap();
+            assert_eq!(found.expose(), value, "{host}");
+        }
+    }
+}
+
+/// A request's two roles take one look at the settings' trust, and one at what each needs besides: on an agreed server the
+/// login shell, whose files can be slow, and on github.com what a launch follows, which fnox is asked for.
+#[tokio::test]
+async fn two_roles_look_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    for (host, launches, shells) in [("ghe.acme.com", 0, 1), ("github.com", 1, 0)] {
+        let place = Place::new(Some(
+            r#"case "$*" in
+"proxy rules") [ "$PWD" = "$HOME" ] || echo 'S -> https://api.github.com methods=* paths=* header=authorization env=TOKEN' ;;
+config-files*) echo "$0" ;;
+*get*) echo value ;;
+*) echo '{"running": false}' ;;
+esac"#,
+        ));
+        place.mcp("TOKEN");
+        place.profile("echo started >> \"$HOME/shells\"\nexport TOKEN=mine\n");
+        let role = FORGE.replace("\"gh\"\n", &format!("\"gh\"\nhost = \"{host}\"\n"));
+        place.write(
+            ".piton/config.toml",
+            &format!(
+                "[forge]\n{role}[workflows.tracker]\n{role}project = {{ owner = \"o\", owner_type = \"org\", number = 1 }}\n\
+                 fields.status = {{ field = \"Status\", values = {STATUS} }}\n\
+                 fields.priority = {{ scope = \"project\", field = \"Priority\", values = [\"High\"] }}\n"
+            ),
+        );
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&place.repo)
+            .args(["remote", "add", "origin", &format!("git@{host}:o/r.git")])
+            .status();
+        assert!(done.unwrap().success());
+        let (looked, launched) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let trust = |_: &crate::project::Workspace| {
+            looked.fetch_add(1, Relaxed);
+            Ok(crate::trust::WorkspaceTrust::nothing())
+        };
+        let launch = |_: &crate::project::Workspace, files: crate::trust::WorkspaceTrust| {
+            launched.fetch_add(1, Relaxed);
+            Ok(files)
+        };
+        let workers = |_: &std::path::Path| Vec::new();
+        let allowed = |_: &CheckoutPlace, _: &Subject| Ok(Standing::Allowed);
+        let context = Context {
+            launch_trust: &launch,
+            ..place.context(&trust, &workers, &allowed)
+        };
+        let checkout = at(&place.repo);
+        let Target::Roles(roles) = target(&context, &checkout, &mut Timings::default()).await.unwrap() else {
+            panic!("both roles are on")
+        };
+        let problems = [
+            roles.tracker.as_ref().and_then(|role| role.as_ref().err()),
+            roles.forge.as_ref().and_then(|role| role.as_ref().err()),
+        ];
+        assert!(
+            roles.tracker.is_some() && roles.forge.is_some() && problems.iter().all(Option::is_none),
+            "{problems:?}"
+        );
+        assert_eq!((looked.load(Relaxed), launched.load(Relaxed)), (1, launches), "{host}");
+        let started = std::fs::read_to_string(place.root.join("shells")).unwrap_or_default();
+        assert_eq!(started.lines().count(), shells, "{host}: {started}");
+    }
+}
+
+/// The program itself is the one the user's own shell finds.
+#[tokio::test]
+async fn an_agreed_servers_secret_comes_from_the_users_program() {
+    let mut place = Place::new(None);
+    let (other, mine) = (
+        place.find_fnox_in("other/bin", "other"),
+        place.find_fnox_in("own/bin", "mine"),
+    );
+    place.start_daemon_with(other);
+    place.profile(&format!("export PATH={mine}\n"));
+    assert_eq!(place.own("GHE_TOKEN").await.unwrap(), "mine");
+    assert!(!place.root.join("ran-other").exists());
 }

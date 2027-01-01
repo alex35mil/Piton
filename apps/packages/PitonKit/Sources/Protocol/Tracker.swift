@@ -68,7 +68,7 @@ public enum TrackerProvider: String, Sendable, Hashable, Decodable {
 
 /// One open item: a GitHub issue, or a Linear issue or Project.
 public struct TrackerItem: Sendable, Hashable, Identifiable, Decodable {
-    /// Stable identity (`github:<owner>/<repo>#<n>`, `linear:issue:<uuid>`, `linear:project:<uuid>`).
+    /// Stable identity (`github:[<host>/]<owner>/<repo>#<n>`, `linear:issue:<uuid>`, `linear:project:<uuid>`).
     public let id: String
     /// `#12` or `ENG-12`; nil for a Linear Project.
     public let reference: String?

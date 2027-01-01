@@ -1684,7 +1684,7 @@ impl State {
         }
     }
 
-    /// The item an entity in `source` is for whose reference (`#12`, `ENG-12`) or link is `reference`, with the entity's
+    /// The item an entity in `source` is for whose reference (`#12`, `ENG-12`), link, or ID is `reference`, with the entity's
     /// kind when it's started; none when no entity there is for such an item.
     pub fn workflow_entity_item(
         &self,
@@ -1696,13 +1696,14 @@ impl State {
             .tx
             .query_row(
                 "SELECT i.id FROM workflow_entities e JOIN tracker_items i ON i.id = e.tracker_item \
-                 WHERE e.source = ?1 AND (i.reference = ?2 OR i.url = ?2) ORDER BY e.id LIMIT 1",
+                 WHERE e.source = ?1 AND (i.reference = ?2 OR i.url = ?2 OR i.id = ?2) ORDER BY e.id LIMIT 1",
                 params![source.to_string_lossy(), reference],
                 |row| row.get(0),
             )
             .optional()
             .map_err(|e| tx.sql(e))?;
-        let Some(id) = id.and_then(|id| TrackerItemId::parse(&id)) else {
+        // One that can't be read is an error, never no record.
+        let Some(id) = id.map(|id| tx.tracker_item_id(&id)).transpose()? else {
             return Ok(None);
         };
         let item = tx.tracker_item_view(&id.to_string())?.item;
@@ -2083,6 +2084,7 @@ pub(super) mod tests {
 
     pub(in crate::state) fn id(n: u64) -> TrackerItemId {
         TrackerItemId::GitHub {
+            host: Default::default(),
             owner: "o".into(),
             repo: "r".into(),
             number: n,
@@ -2344,6 +2346,44 @@ pub(super) mod tests {
             state,
             checks: Some(Checks::Passing),
         }
+    }
+
+    /// Two servers' pull requests of one name and number are two, over a restart, and each hears only of its own.
+    #[test]
+    fn pull_requests_of_two_servers_stay_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Path::new(SOURCE);
+        let enterprise = Repository::try_from("ghe.acme.com/O/R".to_string()).unwrap();
+        {
+            let state = open(&dir);
+            for n in [30, 31] {
+                state.start_workflow_entity(source, &task(n, None), 1, 1).unwrap();
+            }
+            let theirs = PullRequestFacts {
+                repository: enterprise.clone(),
+                url: "https://ghe.acme.com/o/r/pull/7".into(),
+                ..pull(7, None)
+            };
+            state
+                .record_pull_request(source, Path::new("tasks/30-t"), &pull(7, None), 1)
+                .unwrap();
+            state
+                .record_pull_request(source, Path::new("tasks/31-t"), &theirs, 1)
+                .unwrap();
+        }
+        let state = open(&dir);
+        let merged = [(7, PullState::Merged, None)];
+        state.read_pull_requests(&enterprise, merged, 2).unwrap();
+        let states = |n: u64| -> Vec<(String, Option<PullState>)> {
+            let work = state.work(source, &id(n)).unwrap().unwrap();
+            let pulls = work.pull_requests.into_iter();
+            pulls.map(|p| (p.url, p.state.map(|kept| kept.value))).collect()
+        };
+        assert_eq!(states(30), [("https://github.com/o/r/pull/7".to_string(), None)]);
+        assert_eq!(
+            states(31),
+            [("https://ghe.acme.com/o/r/pull/7".to_string(), Some(PullState::Merged))]
+        );
     }
 
     /// Part PRs a live read found: the ones the relations don't have become the Task's next parts, on a started Task and

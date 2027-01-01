@@ -40,6 +40,7 @@
 //!   by the user as a protected write.
 
 mod agent_conversations;
+pub mod agreement_question;
 pub mod answer;
 pub mod approval;
 pub mod block;

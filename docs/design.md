@@ -351,7 +351,8 @@ The daemon logs each request's steps and their times (configuration, workers, cr
 
 The credential is the one a session in the workspace would send, read under the user's trust decision (never a new
 question): the variable the tracker's MCP registration authorizes with (`Authorization: Bearer ${VAR}`, from all MCP
-files when pi trusts the project, the global ones otherwise). Behind fnox, when a `[[proxy.rules]]` secret rule for the
+files when pi trusts the project, the global ones otherwise; a local GitHub server's is in its `env`). A server the user agreed
+to gets the user's own instead ("Agreements"). Behind fnox, when a `[[proxy.rules]]` secret rule for the
 tracker's API host (`api.github.com`, `api.linear.app`) fills that variable, `fnox get <secret>` resolves it, run as
 the launch runs fnox; a variable fnox fills only for other hosts or from a lease holds a placeholder, which is an error
 naming the missing rule. Otherwise the variable comes from the environment a sandboxed session gets there (prepared only
@@ -676,18 +677,18 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
 - `project.open {project}` → a project chosen for a new session: `{state: "trust_needed", needed}` when the user
   hasn't decided its repository's trust (asked before any prompt), else `{state: "ready", project: {id, path, name,
   workflows, tracker, defaults: {checkout, runtime, choice}, first_open}}`. `workflows` is `off`, `not_set_up` (on, but the source checkout has no `.piton/`: a
-  candidate for project setup), or `ready`; `tracker` is `available` when there's a tracker or a GitHub forge.
+  candidate for project setup), or `ready`; `tracker` is `available` when there's a tracker or a GitHub forge, and with workflows off when there's a forge.
   `first_open` is true when Piton has never worked in it: no session was ever created there (its `last_used_at` in the state database) and its chat never had a message (a favorite's chat is saved before it's used). Computed under the trust the user gave. Where the flow goes next is its trigger's,
   never the project's, with one exception: New Session's empty prompt on a `first_open` project opens the project's
   chat instead ("Chats").
 - `workspaces.tree` lists grouping folders and projects only: workers and the `<repo>.workers` folders that hold
   them are left out.
-- `tracker.issues` and `tracker.search` merge the tracker's items and the `[workflows.forge]`'s incoming pull requests (open
+- `tracker.issues` and `tracker.search` merge the tracker's items and the `[forge]`'s incoming pull requests (open
   ones not authored by the user, read with the forge role's own credential, newest first on Recent and in searches),
   each role read on its own: one that fails is a `problem` next to the other's items. Each item carries its `prompt`,
   the one rule for every client (`tracker::prompt_for`): `/epic <ref> <title> `, `/task <ref> <title> `,
   `/pr <ref> <title> `, or `<ref> <title> ` for an unclassified issue (no Epic Kind label), which the agent classifies
-  (the workflow context tells it to). An item on the configured GitHub Project board (an issue, or a pull request
+  (the workflow context tells it to), and for what the workflows can't work on: with them off, or on another server than github.com. An item on the configured GitHub Project board (an issue, or a pull request
   added to it) carries `board_url`, its pane on the board, read in the same request (the board item's `databaseId`),
   so the apps show it without another request.
 
@@ -3825,18 +3826,18 @@ Three families of files, each read by its own consumer:
 
 Keys are snake_case. A project file's tables are each parsed on their own, so a bad value in `[workflows.tracker]` never stops
 permission checks. A table inside another can be a part of its own: `[workflows]` is read without `[workflows.branches]`,
-`[workflows.tracker]`, and `[workflows.forge]`, and `[tools]` without `[tools.web_search]`. `Table`
+and `[workflows.tracker]`, and `[tools]` without `[tools.web_search]`. `Table`
 (`cli/src/config/model/tables/`) lists the parts with their paths, where each may be set, and what changing it can do. A
 syntax error, or an unknown top-level key, fails every table of that file. Every error names the line, and a table's error
 also names the dotted key at fault (`line 42, workflows.tracker.fields.status.values.in_progress: ...`). A host or client file has one schema and is read whole.
 
-`[workflows.tracker]` and `[workflows.forge]` are typed like every other table (`model/tables/tracker/`, `forge.rs`): a sum type over
+`[workflows.tracker]` and `[forge]` are typed like every other table (`model/tables/tracker/`, `forge.rs`): a sum type over
 `provider` (`none`, `github`, `linear` for the tracker; `none`, `github` for the forge), with the rules the schema can't
 express checked there too: distinct Status options, distinct Project fields, the reserved `kind` and `gate`
 label groups, unique label names where an item sees them (the GitHub repository; each Linear
 catalog), Linear's reserved names, GitHub's 100-character label descriptions, and keep and retired lists that name
 each unmanaged label once. Their rules have no other implementation: setup checks a table before changing anything at
-a provider with `piton config validate workflows.tracker|workflows.forge <json>`, which reads one table's value with the same code, no
+a provider with `piton config validate workflows.tracker|forge <json>`, which reads one table's value with the same code, no
 file or placement rules involved.
 
 - **Chains.** `.piton/` is read from the source checkout (a worker's source; the checkout around a subfolder), then
@@ -3849,13 +3850,54 @@ file or placement rules involved.
   the daemon for it (`facts`); a pi started outside Piton uses `XDG_CONFIG_HOME`, then `~/.config`.
 - **Where a key may be set** is fixed by Piton, declared next to each table's type, and enforced by the reader (a
   file that breaks it fails that table, naming the key):
-  - `[workflows.tracker]`, `[workflows.forge]`: a project or parent folder only, never the global tier, where they'd become every
+  - `[workflows.tracker]`, `[forge]`: a project or parent folder only, never the global tier, where they'd become every
     repository's.
   - `tools.web_search.api_key`: a `config.local.toml` only (a secret).
-  - `workflows.branches.username` and `trust.reconfirm`: the user's own files, never a repository's committed `config.toml`
-    (a personal value; a repository can't choose how its own grants are re-checked).
+  - `workflows.branches.username`, `trust.reconfirm`, and `shipping.lands_by`: never a repository's committed `config.toml`
+    (a personal value; a repository can't choose how its own grants are re-checked, or how work lands). `lands_by` in a
+    parent's or the local file is only a proposal ("Agreements").
   - Everything else, every `[sandbox]` and `[tools.permissions]` key included: either file, any level. What a
     repository's committed file grants is decided by trust instead (below).
+- **Agreements** (#1145, `cli/src/agreements/`). What a project's files propose and only the user can agree to: a tracker or forge on
+  another server than github.com, a forge whose repository isn't where the clone's `origin` leads, and another way for work
+  to land than the global file's or the default. Trust can't be this agreement: with `reconfirm = "never"` it covers what's
+  committed later.
+  - **No file proves who wrote it,** so none is exempt. A remote that agrees with the setting vouches for nothing either: a
+    clone of a hostile server has both. Whose a file is (below) tells only whether it came with a Git repository, so it exempts
+    none from the question either. A local file that did is read as the committed one, which can't hold `lands_by` at all.
+  - **An answer is for a `Subject`,** a snapshot of all the question showed, compared whole and kept by project number
+    (`state/agreements.rs`): role, host, repository, the token's variable, and every fetch and push address of
+    `origin` as it's written (a worker's whole set when it differs, also by one it lacks), a login that may be a secret
+    replaced by a mark.
+    A remote is the forge's own only when the whole text is `https://github.com/<owner>/<repo>`,
+    `git@github.com:<owner>/<repo>`, or `ssh://git@github.com/<owner>/<repo>`, with or without `.git`. No address is taken
+    apart to tell where it leads, since Git, SSH, and curl each read one in their own way: any other spelling is asked about.
+    One that may hold a password Piton can't leave out for sure, or that Git hands to another program (any scheme but its own), is refused. So is a clone
+    without a configured `origin` when Git would still go somewhere for that name: a file in `.git/remotes` or `.git/branches`,
+    a rewritten name, or a folder. The addresses also tell the repository from another one put at the project's path, so a
+    tracker's and a landing's answers have them too. Without a remote it's the commit the history starts at; a repository
+    without either is refused.
+    Its ID is a hash of it, so an answer on the command line is never for something that changed since.
+  - **It can't be skipped:** `tracker::target` is the only place that connects, and a GitHub client needs an `Agreed`, which only
+    `Service::agree` makes, and for a tracker on github.com a constructor that can name no other server. It carries the
+    repository too, and a request can't name another address. Before that the credential isn't looked for. What Piton can't
+    tell (an address it can't read, a Git error) is refused.
+  - **The token for an agreed server** is found only in the user's own setup: a login shell started in their home folder with
+    a bare environment, and fnox there, the program found on that shell's PATH. Nothing of a project's counts.
+  - **No redirect is followed** by a request with a token.
+  - **Asking:** a session asks as it starts (`agent/agreement_question.rs`), as a notice nothing waits on; each subject in one
+    session at a time. "Not now", and Escape in pi.nvim, decide nothing. The first option is the no, where a client's
+    highlight starts. The channel has no request that answers.
+  - **Two servers stay apart:** item IDs and repositories carry a host other than github.com
+    (`github:ghe.acme.com/<owner>/<repo>#<n>`), and the tracker and the forge use each other's connection only on the same one. A
+    link, an item's start, and a recorded pull request ask only the server they're on, by the configuration, whether or not
+    it can be read. Words that name one of the project's servers go only to the roles there, and to nobody when it can't be
+    told which.
+  - **One reader of addresses** (`address.rs`): a server is a scheme, a host, and a port, the scheme's own filled in. What isn't
+    written exactly (stray spaces, a login in a pasted link, another spelling of a number) is refused, never tidied up. Read by
+    it: the setting's `host`, items' and repositories' IDs, a pasted link, words, and a board's answer. None of these decides
+    whether the user is asked. `project/remote.rs` reads a host on its own, only to name it in a message.
+  - **A server's answers are read without the token** (`tracker/http.rs`).
 - **Whose a file is** (`config/read/ownership.rs`, the only code that looks; `config::Owner`). The global tier is the
   user's own. Otherwise:
   - A folder above the project is the user's own unless a `.git` of any kind is in it or above it, below the home folder:
@@ -3928,9 +3970,11 @@ file or placement rules involved.
     matches none.
   - `[workflows]`: `enabled` and `merge_queue`, any file at any level, the nearest value of each wins. It resolves to `on`
     (no level sets `enabled`, or the nearest sets `true`) with `merge_queue` (`true` unless the nearest says `false`), or `off` with the file whose `false` decided it. A launch loads the workflows only
-    when it's on ("Launching pi"); `piton config check` prints it. It's independent of `[workflows.tracker]` and `[workflows.forge]`: on
+    when it's on ("Launching pi"); `piton config check` prints it. It's independent of `[workflows.tracker]` and `[forge]`: on
     without either, the workflows load so `/project-setup` can add them.
-  - `[workflows.tracker]` and `[workflows.forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
+  - `[shipping]`: `lands_by` of the global file, else the default (`pull-request` with a forge, `local-merge` without), and as
+    `proposed` what the nearest other file sets when it differs. `pull-request` without a forge is an error.
+  - `[workflows.tracker]` and `[forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
     including one a farther level sets. Each resolves to a role: `on` with its file and validated config, or `off`
     because no level has the table (`absent`) or the nearest says `provider = "none"` (`disabled`, with its file).
   - `POLICIES.md` and rules: combined, farthest first (a level's `POLICIES.local.md` after its `POLICIES.md`). The pi
@@ -3991,7 +4035,7 @@ file or placement rules involved.
   local?, section?}` writes it (`section` for a client setting). The daemon edits with `toml_edit`, keeping
   comments and order, writes through a dotfiles symlink, and rereads before writing so a hand edit isn't lost. The
   apps edit the host file's keys (not `development.socket`, a test override), the client file, and the global `[chats]`, `[sandbox]`,
-  `[tools.bash]`, `[workers]`, `[sessions]`, `[models]`, and `[workflows]` keys Settings lists; `pi.package`, `[development]`, `[tools.permissions]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
+  `[tools.bash]`, `[workers]`, `[sessions]`, `[models]`, and `[workflows]` keys Settings lists; `pi.package`, `[development]`, `[tools.permissions]`, `[tools.web_search]`, `[workflows.tracker]`, and `[forge]` are edited
   in the file. The apps never write repository or parent-folder files. A change is checked against the schema before
   it's written. The daemon watches the global folder (and a symlink's target folder): edits apply at once; `logging.file`,
   `daemon.login_shell`, and `[integrations]` wait for a restart and show as pending; a file that can't be used keeps its last good

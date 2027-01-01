@@ -34,6 +34,7 @@
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `project_apps` and
 //! `project_app_host_answers` (`crate::project_apps`), and `merge_queues` (`crate::merge_queue`).
 
+mod agreements;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "its callers come with the next Tasks of #1070")

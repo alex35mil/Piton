@@ -915,6 +915,10 @@ function composeTracker(view: WorkflowEntityView, workflow: WorkflowRecord, dire
     switch (state.provider) {
         case "github":
             if (item.provider !== "github") throw new Error(`${directory}'s item isn't a GitHub issue`)
+            if (item.host !== undefined)
+                throw new Error(
+                    `${directory}'s item is on ${item.host}, and the workflow tools work only with github.com yet`,
+                )
             return {
                 provider: "github",
                 repository: { owner: item.owner, repo: item.repo },

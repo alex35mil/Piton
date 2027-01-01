@@ -36,7 +36,7 @@ function changes(config: ProjectConfigFixture): { shared: Record<string, unknown
     if (config.branchFormat !== undefined) shared["workflows.branches.format"] = config.branchFormat
     if (config.username !== undefined) local["workflows.branches.username"] = config.username
     if (config.tracker !== undefined) shared["workflows.tracker"] = integrationsToFile(config.tracker)
-    if (config.forge !== undefined) shared["workflows.forge"] = integrationsToFile(config.forge)
+    if (config.forge !== undefined) shared["forge"] = integrationsToFile(config.forge)
     if (config.permissions !== undefined) shared["tools.permissions"] = permissionsTable(config.permissions)
     for (const runtime of ["host", "sandbox"] as const) {
         const rules = config.runtimePermissions?.[runtime]
@@ -71,7 +71,7 @@ export function writeProjectConfig(root: string, config: ProjectConfigFixture): 
 }
 
 /**
- * Replaces a repository's `[workflows.tracker]` and `[workflows.forge]` in `.piton/config.toml` with tables piton refuses, by hand:
+ * Replaces a repository's `[workflows.tracker]` and `[forge]` in `.piton/config.toml` with tables piton refuses, by hand:
  * `piton config set` won't write a file the resolver can't read. Other tables stay; a role left out is removed. Values as
  * the code names them; each table is one line of inline TOML.
  */
@@ -85,12 +85,14 @@ export function writeInvalidIntegrations(root: string, tables: { tracker?: unkno
                     .join(", ")} }`
               : JSON.stringify(value)
     const lines = Object.entries(tables).flatMap(([table, value]) =>
-        value === undefined ? [] : [`workflows.${table} = ${inline(integrationsToFile(value))}`],
+        value === undefined
+            ? []
+            : [`${table === "tracker" ? "workflows.tracker" : table} = ${inline(integrationsToFile(value))}`],
     )
     const file = path.join(fs.realpathSync(root), ".piton", "config.toml")
     // Clear both roles through the binary, so the rest of the file is kept as written; then add the tables in front of
     // its first `[table]`, where a top-level key must go.
-    writeConfig(root, { "workflows.tracker": null, "workflows.forge": null })
+    writeConfig(root, { "workflows.tracker": null, forge: null })
     const rest = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : ""
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, `${lines.join("\n")}\n${rest}`)

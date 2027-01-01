@@ -88,10 +88,41 @@ pub enum SessionArg {
 /// `.zshenv` and `.zprofile` (where the user's setup puts PATH, `PI_CODING_AGENT_DIR`, and `mise env`) without
 /// interactive-only setup (prompt, direnv hooks). Anything printed before the marker is ignored.
 pub async fn login_shell_env() -> Option<Env> {
-    const MARKER: &str = "__PITON_ENV__";
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    shell_env(&mut Command::from(crate::processes::command(&shell))).await
+}
+
+/// What a login needs before the user's own files add to it, and nothing else.
+pub fn bare_env(home: &Path) -> Env {
+    let user = nix::unistd::User::from_uid(nix::unistd::getuid()).ok().flatten();
+    let name = user.as_ref().map(|user| user.name.clone()).unwrap_or_default();
+    let shell = user.map_or_else(|| PathBuf::from("/bin/zsh"), |user| user.shell);
+    [
+        ("HOME", home.to_string_lossy().into_owned()),
+        ("USER", name.clone()),
+        ("LOGNAME", name),
+        ("SHELL", shell.to_string_lossy().into_owned()),
+        ("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into()),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), value))
+    .collect()
+}
+
+/// The environment of the user's own login shell alone: started in `home` with
+/// [`bare_env`]. None when it can't be read; there's no fallback.
+pub async fn own_shell_env(home: &Path) -> Option<Env> {
+    let bare = bare_env(home);
+    let mut command = Command::from(crate::processes::command(bare.get("SHELL")?));
+    command.current_dir(home).env_clear().envs(&bare);
+    shell_env(&mut command).await
+}
+
+/// What `command`, a shell, exports as a login shell.
+async fn shell_env(command: &mut Command) -> Option<Env> {
+    const MARKER: &str = "__PITON_ENV__";
     let script = format!("printf '{MARKER}'; env -0");
-    let child = Command::from(crate::processes::command(&shell))
+    let child = command
         .args(["-l", "-c", &script])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)

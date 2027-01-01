@@ -23,8 +23,8 @@ use crate::config::{
         paths::{Scope, Sharing},
         tables::{
             BranchesTable, ChatsTable, Files, ForgeTable, Levels, ModelsTable, ProjectAppsTable, ReadError, Rule,
-            RulesTable, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrackerTable, TrustTable,
-            WebSearchTable, WorkersTable, WorkflowsTable,
+            RulesTable, SandboxTable, SessionsTable, ShippingTable, Table, TableValue, ToolsTable, TrackerTable,
+            TrustTable, WebSearchTable, WorkersTable, WorkflowsTable, integration::GitHubHost,
         },
     },
 };
@@ -49,6 +49,23 @@ pub struct McpFile {
 
 /// A part's value in a parsed file, without the parts inside it.
 type PartValue<'a> = Spanned<DeValue<'a>>;
+
+/// Where a role is, as its nearest table says, also when that table can't be used: what tells a client that works only with the
+/// usual servers whether it may touch the role. Serialized with `state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RoleServer {
+    /// github.com or Linear, or no table names one.
+    Usual,
+    Other {
+        host: GitHubHost,
+        path: PathBuf,
+    },
+    /// The file can't be read far enough to tell.
+    Unclear {
+        path: PathBuf,
+    },
+}
 
 /// One `config[.local].toml`, syntax-checked, its top-level keys known, ready to read table by table. Keeps the text:
 /// each table is read from the parsed document, so an error names its key and line.
@@ -227,6 +244,35 @@ impl ConfigDoc {
         Ok(Some(value))
     }
 
+    /// The server `table`, an integration role's, names as its `host`: read on its own, so it's known also when the rest of the
+    /// table is broken. `None` when the file doesn't have the table.
+    pub fn role_server(&self, table: Table) -> Option<RoleServer> {
+        let path = self.origin.path.clone();
+        let host = |value: &DeValue<'_>| {
+            let unclear = RoleServer::Unclear { path: path.clone() };
+            let DeValue::Table(role) = value else { return unclear };
+            let Some(host) = role.get("host") else {
+                return RoleServer::Usual;
+            };
+            match host.get_ref().as_str().map(GitHubHost::parse) {
+                Some(Ok(host)) if host.is_github_com() => RoleServer::Usual,
+                Some(Ok(host)) => RoleServer::Other {
+                    host,
+                    path: path.clone(),
+                },
+                Some(Err(_)) | None => unclear,
+            }
+        };
+        let document = match self.document() {
+            Ok(document) => document,
+            Err(_) => return Some(RoleServer::Unclear { path }),
+        };
+        match self.find(document.get_ref(), table) {
+            Ok(value) => value.map(|value| host(value.get_ref())),
+            Err(_) => Some(RoleServer::Unclear { path }),
+        }
+    }
+
     /// Refuses `key` when this file may not hold it.
     fn check_rule(&self, key: &str, rule: Rule) -> Result<(), ConfigError> {
         use LevelKind::{Global, Parent, Repository};
@@ -280,6 +326,7 @@ impl ConfigDoc {
                 Table::Sessions => self.part::<SessionsTable>(table).map(drop_value)?,
                 Table::Chats => self.part::<ChatsTable>(table).map(drop_value)?,
                 Table::Apps => self.part::<ProjectAppsTable>(table).map(drop_value)?,
+                Table::Shipping => self.part::<ShippingTable>(table).map(drop_value)?,
             }
         }
         Ok(())
@@ -318,6 +365,7 @@ pub fn validate_table(table: &str, value: &serde_json::Value) -> Result<serde_js
         Table::Sessions => back::<SessionsTable>(&doc, table),
         Table::Chats => back::<ChatsTable>(&doc, table),
         Table::Apps => back::<ProjectAppsTable>(&doc, table),
+        Table::Shipping => back::<ShippingTable>(&doc, table),
     }
 }
 
@@ -547,7 +595,6 @@ mod tests {
             ("[branches]\nformat = \"tracker\"\n", "branches"),
             ("[tracker]\nprovider = \"github\"\n", "tracker"),
             ("[tracker.labels.groups.kind]\n", "tracker"),
-            ("[forge]\nprovider = \"github\"\n", "forge"),
             ("[web_search]\napi_key = \"k\"\n", "web_search"),
         ] {
             for (level, sharing) in [
@@ -560,6 +607,15 @@ mod tests {
                 assert!(err.contains(&format!("unknown key `{key}`")), "{text:?}: {err}");
             }
         }
+        // The forge moved out of `[workflows]`, which refuses it there.
+        let d = doc(
+            "[workflows.forge]\nprovider = \"none\"\n",
+            LevelKind::Repository,
+            Sharing::Shared,
+        )
+        .unwrap();
+        let err = d.part::<WorkflowsTable>(Table::Workflows).unwrap_err().to_string();
+        assert!(err.contains("workflows.forge"), "{err}");
     }
 
     /// A table's error names its key and the line that sets it; a syntax error keeps toml's own message.
@@ -648,13 +704,13 @@ mod tests {
         assert!(d.part::<WebSearchTable>(Table::WebSearch).is_err());
 
         // Only the tables inside are set: the file sets nothing of the outer one's own.
-        let d = read("[workflows.forge]\nprovider = \"none\"\n[tools.web_search]\napi_key = \"k\"\n");
+        let d = read("[workflows.tracker]\nprovider = \"none\"\n[tools.web_search]\napi_key = \"k\"\n");
         assert!(d.part::<WorkflowsTable>(Table::Workflows).unwrap().is_none());
         assert!(d.part::<ToolsTable>(Table::Tools).unwrap().is_none());
 
         for (text, at) in [
             (
-                "[workflows.forge]\nprovider = \"none\"\n[workflows]\nenabld = true\n",
+                "[workflows.tracker]\nprovider = \"none\"\n[workflows]\nenabld = true\n",
                 "line 4, workflows.enabld",
             ),
             (
@@ -698,6 +754,7 @@ mod tests {
                 Table::Sessions => d.part::<SessionsTable>(table).map(drop),
                 Table::Chats => d.part::<ChatsTable>(table).map(drop),
                 Table::Apps => d.part::<ProjectAppsTable>(table).map(drop),
+                Table::Shipping => d.part::<ShippingTable>(table).map(drop),
                 Table::Workers | Table::Tools => Ok(()),
             }
         };
@@ -756,6 +813,15 @@ mod tests {
         assert!(part(name, Repository, Local, Table::Branches).is_ok());
         assert!(part(name, Parent, Shared, Table::Branches).is_ok());
         assert!(part(name, Global, Shared, Table::Branches).is_ok());
+        // How work lands: never in a repository's committed file.
+        let lands = "[shipping]\nlands_by = \"push-only\"\n";
+        assert!(matches!(
+            part(lands, Repository, Shared, Table::Shipping),
+            Err(ConfigError::NotInProjectConfig { .. })
+        ));
+        for (level, sharing) in [(Repository, Local), (Parent, Shared), (Global, Shared)] {
+            assert!(part(lands, level, sharing, Table::Shipping).is_ok());
+        }
         // Base rule switches: any file at any level.
         let switch = "[rules]\ncode-structure = false\n";
         for level in [Global, Parent, Repository] {

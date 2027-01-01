@@ -120,6 +120,20 @@ pub enum ControlRequest {
     TrustLocalFiles {
         workspace: PathBuf,
     },
+    /// What the project's files propose and the user said to it (`piton agreements status`).
+    AgreementsStatus {
+        workspace: PathBuf,
+    },
+    /// The user's answer to the subject `id` names (`piton agreements allow|deny`): refused when nothing has it now.
+    AgreementsAnswer {
+        workspace: PathBuf,
+        id: String,
+        answer: crate::agreements::Answer,
+    },
+    /// Forgets the project's answers (`piton agreements reset`).
+    AgreementsReset {
+        workspace: PathBuf,
+    },
     /// The host logging policy in effect (`piton logging status`, the collector).
     Logging,
     /// Switch host logging until the policy expires or the daemon restarts.
@@ -181,6 +195,9 @@ pub enum ControlResponse {
     TrustChanged {
         source: PathBuf,
         trust: crate::trust::TrustState,
+    },
+    Agreements {
+        agreements: super::Agreements,
     },
     Error {
         message: String,

@@ -389,10 +389,10 @@ fn keep_and_retired_lists_name_unmanaged_labels_once() {
 #[test]
 fn the_forge_is_github_or_off() {
     let forge = json!({"provider": "github", "mcp_server": "github", "repository": {"owner": "o", "repo": "r"}});
-    assert_eq!(validate_table("workflows.forge", &forge).unwrap(), forge);
-    assert!(validate_table("workflows.forge", &json!({"provider": "none"})).is_ok());
-    assert!(validate_table("workflows.forge", &json!({"provider": "linear"})).is_err());
-    assert!(validate_table("workflows.forge", &with(forge, "/repository", Value::Null)).is_err());
+    assert_eq!(validate_table("forge", &forge).unwrap(), forge);
+    assert!(validate_table("forge", &json!({"provider": "none"})).is_ok());
+    assert!(validate_table("forge", &json!({"provider": "linear"})).is_err());
+    assert!(validate_table("forge", &with(forge, "/repository", Value::Null)).is_err());
     assert!(validate_table("nope", &json!({})).is_err());
 }
 

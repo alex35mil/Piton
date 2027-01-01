@@ -2,6 +2,7 @@
 //! (crate::daemon). `config`, `setup`, `state`, `service`, and `completion` work on files and the system directly; the
 //! rest are clients of the daemon over its Unix socket.
 
+mod agreements;
 mod attach;
 mod config;
 mod control;
@@ -150,6 +151,12 @@ enum Cmd {
         #[usage(subcommand)]
         action: StateAction,
     },
+    /// What only you can allow in a project: another server for its token, another repository for its pull requests, or
+    /// another way for its work to land.
+    Agreements {
+        #[usage(subcommand)]
+        action: AgreementsAction,
+    },
     /// Whether a repository's committed grants apply, and pi loads its project files: your decision, per source
     /// checkout.
     Trust {
@@ -288,6 +295,24 @@ enum TrustAction {
         #[usage(long)]
         local_files: bool,
     },
+}
+
+#[derive(Subcommands)]
+enum AgreementsAction {
+    /// Show what the project's files propose that only you can allow: another server for its token, another repository
+    /// for its pull requests, another way for work to land. Each has an ID.
+    Status {
+        /// Workspace (default: current directory).
+        workspace: Option<PathBuf>,
+        #[usage(long)]
+        json: bool,
+    },
+    /// Allow what ID names, exactly as `status` shows it.
+    Allow { id: String, workspace: Option<PathBuf> },
+    /// Don't allow what ID names. Piton doesn't ask about it again.
+    Deny { id: String, workspace: Option<PathBuf> },
+    /// Forget your answers for the project: Piton asks again.
+    Reset { workspace: Option<PathBuf> },
 }
 
 #[derive(Subcommands)]
@@ -540,6 +565,7 @@ pub fn main() -> ExitCode {
         | Cmd::Worker { .. }
         | Cmd::State { .. }
         | Cmd::Trust { .. }
+        | Cmd::Agreements { .. }
         | Cmd::Setup { .. }
         | Cmd::Sandbox { .. }
         | Cmd::Logging { .. }
@@ -564,6 +590,7 @@ pub fn main() -> ExitCode {
         | Cmd::Worker { .. }
         | Cmd::State { .. }
         | Cmd::Trust { .. }
+        | Cmd::Agreements { .. }
         | Cmd::Setup { .. }
         | Cmd::Logging { .. }
         | Cmd::Service { .. } => match crate::agent::facts::View::current() {
@@ -603,6 +630,7 @@ pub fn main() -> ExitCode {
         | Cmd::Worker { .. }
         | Cmd::State { .. }
         | Cmd::Trust { .. }
+        | Cmd::Agreements { .. }
         | Cmd::Logging { .. }
         | Cmd::Sandbox { .. }
         | Cmd::Service { .. }
@@ -720,6 +748,7 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
         Cmd::Worker { action, json } => worker::run(&config, action, json).await,
         Cmd::Logging { action } => logging::run(action, &config).await,
         Cmd::State { action } => state(action, &config).await,
+        Cmd::Agreements { action } => agreements::run(action, &config).await,
         Cmd::Trust { action } => trust::run(action, &config).await,
         Cmd::Setup { action, json } => setup(action, json, &config).await,
     }

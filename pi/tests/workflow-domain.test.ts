@@ -1,6 +1,11 @@
 import "./host-runtime.ts"
 import { writeProjectConfig } from "./config-fixture.ts"
-import { loadIntegrationRoles, requireTracker } from "../workflows/extensions/integrations/config.ts"
+import {
+    loadIntegrationRoles,
+    requireForge,
+    requireTracker,
+    validateIntegration,
+} from "../workflows/extensions/integrations/config.ts"
 
 import assert from "node:assert/strict"
 import * as cp from "node:child_process"
@@ -21,7 +26,7 @@ import {
     readPlanTaskDirectories,
     taskParent,
 } from "../workflows/extensions/__lib/entity.ts"
-import { entityRelations } from "../workflows/extensions/__lib/entity-record.ts"
+import { entityRelations, parseItemId } from "../workflows/extensions/__lib/entity-record.ts"
 import { refusedStatus, writeEntityStatus, writeRawStatus } from "./fake-daemon.ts"
 import { readParent, readPlanTaskProgress } from "../workflows/extensions/__lib/parent.ts"
 import { acceptPlanTasks, assertAcceptedTaskList } from "../workflows/extensions/__lib/plan-task-acceptance.ts"
@@ -738,6 +743,37 @@ describe("workflow domain", () => {
             fs.rmSync(linear, { recursive: true, force: true })
             fs.rmSync(github, { recursive: true, force: true })
         }
+    })
+
+    it("treats a role on another server than github.com as off, so nothing is sent for it", () => {
+        const cwd = temporaryRepository()
+        try {
+            const roles = loadIntegrationRoles(cwd)
+            const tracker = requireTracker(roles, "test")
+            const repository = { owner: "acme", repo: "app" }
+            const forge = { provider: "github", host: "ghe.acme.com", mcpServer: "github", repository }
+            writeProjectConfig(cwd, { tracker: { ...tracker, host: "ghe.acme.com" }, forge })
+            const file = path.join(fs.realpathSync(cwd), ".piton", "config.toml")
+            const off = { state: "off", reason: "otherServer", host: "ghe.acme.com", file }
+            assert.deepEqual(loadIntegrationRoles(cwd), { tracker: off, forge: off })
+            // Every step that would call GitHub gets its configuration here.
+            assert.throws(() => requireTracker(loadIntegrationRoles(cwd), "x"), /ghe\.acme\.com.*only with github\.com/)
+            assert.throws(() => requireForge(loadIntegrationRoles(cwd), "x"), /ghe\.acme\.com.*only with github\.com/)
+            // github.com named outright is the default.
+            writeProjectConfig(cwd, { tracker, forge: { ...forge, host: "github.com" } })
+            assert.equal(loadIntegrationRoles(cwd).forge.state, "on")
+            assert.deepEqual(validateIntegration("forge", forge), forge)
+            assert.throws(() => validateIntegration("forge", { ...forge, host: "https://ghe.acme.com" }), /forge\.host/)
+        } finally {
+            fs.rmSync(cwd, { recursive: true, force: true })
+        }
+    })
+
+    it("reads an item's ID with and without its server", () => {
+        const parts = { provider: "github", owner: "acme", repo: "app", number: 5 }
+        assert.deepEqual(parseItemId("github:acme/app#5"), parts)
+        assert.deepEqual(parseItemId("github:ghe.acme.com/acme/app#5"), { ...parts, host: "ghe.acme.com" })
+        assert.throws(() => parseItemId("github:a/b/c/d#5"), /isn't a tracker item ID/)
     })
 
     it("returns the labels to create new work with, from its Kind and selection", async () => {

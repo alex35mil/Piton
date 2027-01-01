@@ -96,6 +96,7 @@ fn print(response: ControlResponse, json: bool) -> ExitCode {
         | ControlResponse::TrustNeeded { .. }
         | ControlResponse::Trust { .. }
         | ControlResponse::TrustChanged { .. }
+        | ControlResponse::Agreements { .. }
         | ControlResponse::Error { .. } => ExitCode::from(1),
     };
     if json {
@@ -164,6 +165,7 @@ fn print(response: ControlResponse, json: bool) -> ExitCode {
         | ControlResponse::TrustNeeded { .. }
         | ControlResponse::Trust { .. }
         | ControlResponse::TrustChanged { .. }
+        | ControlResponse::Agreements { .. }
         | ControlResponse::Error { .. }) => return report(Ok(other)),
     }
     code

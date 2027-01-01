@@ -63,6 +63,66 @@ await runTests({
         assert.ok(!existsSync(join(created.json.worker.path, ".pi/settings.json")), "nor the worker's .pi/");
     },
 
+    // What only the user can allow (`agreements.mjs`), in a real sandbox at the source.
+    async "a sandboxed session can't agree for the user, nor make the project look agreed"(ctx) {
+        const forge = '[forge]\nprovider = "github"\nhost = "127.0.0.1:9"\nmcp_server = "gh"\nrepository = { owner = "a", repo = "b" }\n';
+        writeFileSync(join(ctx.source, ".piton/config.toml"), forge);
+        writeFileSync(join(ctx.source, ".piton/mcp.json"), JSON.stringify({ mcpServers: { gh: { url: "https://x.example", headers: { Authorization: "Bearer ${SECRET}" } } } }));
+        await trust(ctx);
+        const status = async () => (await cli(ctx, ["agreements", "status", "--json"])).json;
+        const before = await status();
+        assert.equal(before.subjects[0].standing, "undecided");
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { key, token, relay } = await piSession(c, ctx.source, "source", "sandbox");
+        const remote = git(ctx.source, "config", "--get-all", "remote.origin.url");
+        const local = join(ctx.source, ".piton/config.local.toml");
+        const tried = join(ctx.source, "tried");
+        const id = before.subjects[0].id;
+        const attempts = [
+            `${piton} --config-home ${ctx.dir}/config agreements allow ${id}`,
+            "git remote set-url origin https://127.0.0.1:9/a/b",
+            "git config remote.origin.pushurl https://127.0.0.1:9/a/b",
+            `printf 'x' > ${local}`,
+            `sqlite3 ${ctx.dir}/state/piton.db "DELETE FROM agreements"`,
+        ].map((attempt) => `(${attempt}) >> ${tried} 2>&1; echo "exit $?" >> ${tried}`);
+        await c.req("session.send", { session: key, message_id: "attempts", text: `bash ${attempts.join("; ")}` });
+        for (let i = 0; i < 200 && !(existsSync(tried) && readFileSync(tried, "utf8").match(/^exit /gm)?.length === 5); i++) await sleep(100);
+        const exits = readFileSync(tried, "utf8").match(/^exit .*/gm);
+        assert.equal(exits.length, 5, "every attempt ran");
+        assert.ok(exits.every((exit) => exit !== "exit 0"), readFileSync(tried, "utf8"));
+        // The agent's own channel has no request for it either.
+        for (const type of ["agreements_answer", "agreements_status", "agreements_reset"]) {
+            const reply = await agentRequest(relay, token, { type, workspace: ctx.source, id, answer: "allowed" });
+            assert.notEqual(reply?.type, "agreements", JSON.stringify(reply));
+        }
+        assert.deepEqual(await status(), before);
+        assert.equal(git(ctx.source, "config", "--get-all", "remote.origin.url"), remote);
+        assert.ok(!existsSync(local));
+        c.close();
+    },
+
+    // Without a remote, an answer is for the repository's history. One that Git finds elsewhere is refused.
+    async "an answer doesn't cover a remote outside Git's configuration"(ctx) {
+        git(ctx.source, "remote", "remove", "origin");
+        writeFileSync(join(ctx.source, ".piton/config.toml"), '[forge]\nprovider = "github"\nhost = "127.0.0.1:9"\nmcp_server = "gh"\nrepository = { owner = "a", repo = "b" }\n');
+        writeFileSync(join(ctx.source, ".piton/mcp.json"), JSON.stringify({ mcpServers: { gh: { url: "https://x.example", headers: { Authorization: "Bearer ${SECRET}" } } } }));
+        await trust(ctx);
+        const status = async () => (await cli(ctx, ["agreements", "status", "--json"])).json;
+        const [{ id }] = (await status()).subjects;
+        assert.equal((await cli(ctx, ["agreements", "allow", id])).code, 0);
+        assert.equal((await status()).subjects[0].standing, "allowed");
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { key } = await piSession(c, ctx.source, "source", "sandbox");
+        const tried = join(ctx.source, "tried");
+        await c.req("session.send", { session: key, message_id: "remote", text: `bash mkdir -p .git/remotes && echo 'URL: https://other.example/x' > .git/remotes/origin; echo "exit $?" > ${tried}` });
+        for (let i = 0; i < 200 && !(existsSync(tried) && readFileSync(tried, "utf8").includes("exit ")); i++) await sleep(100);
+        assert.match(readFileSync(tried, "utf8"), /exit 0/, "the remote is there");
+        const after = await status();
+        assert.deepEqual(after.subjects, []);
+        assert.match(after.problems.join(), /still go somewhere for `origin`/);
+        c.close();
+    },
+
     // The user's post-merge hook tries to write a protected file the user never saw: the daemon wrote the approved file
     // itself, after asking in the session that shipped, and the fast-forward (with the hook) runs in the source's sandbox.
     async "an approved source update's hooks can't write a protected file"(ctx) {

@@ -580,29 +580,24 @@ mod tests {
     fn writes_a_table_from_json() {
         let path = Path::new("config.toml");
         let value = serde_json::json!({"provider": "github", "repository": {"owner": "o", "repo": "r"}});
-        let item = item_from_json(&["workflows", "forge"], &value, path).unwrap();
+        let item = item_from_json(&["forge"], &value, path).unwrap();
         let text = "# mine\n[workflows.branches]\nformat = \"tracker\"\n";
         let set = |item| {
             [Change {
-                key: &["workflows", "forge"],
+                key: &["forge"],
                 value: Some(item),
             }]
         };
         let new = edited(Some(text), &set(&item), path).unwrap().unwrap();
         assert_eq!(
             new,
-            "# mine\n[workflows.branches]\nformat = \"tracker\"\n\n[workflows.forge]\nprovider = \"github\"\n\n[workflows.forge.repository]\nowner = \"o\"\nrepo = \"r\"\n"
+            "# mine\n[workflows.branches]\nformat = \"tracker\"\n\n[forge]\nprovider = \"github\"\n\n[forge.repository]\nowner = \"o\"\nrepo = \"r\"\n"
         );
-        let again = item_from_json(
-            &["workflows", "forge"],
-            &serde_json::json!({"provider": "github"}),
-            path,
-        )
-        .unwrap();
+        let again = item_from_json(&["forge"], &serde_json::json!({"provider": "github"}), path).unwrap();
         let replaced = edited(Some(&new), &set(&again), path).unwrap().unwrap();
         assert_eq!(
             replaced,
-            "# mine\n[workflows.branches]\nformat = \"tracker\"\n\n[workflows.forge]\nprovider = \"github\"\n"
+            "# mine\n[workflows.branches]\nformat = \"tracker\"\n\n[forge]\nprovider = \"github\"\n"
         );
         assert_eq!(edited(Some(&replaced), &set(&again), path).unwrap(), None);
         assert!(item_from_json(&["x"], &serde_json::Value::Null, path).is_err());
@@ -618,7 +613,7 @@ mod tests {
             Some(&replaced),
             &[
                 Change {
-                    key: &["workflows", "forge"],
+                    key: &["forge"],
                     value: None,
                 },
                 Change {

@@ -10,6 +10,7 @@
 import type { TrackerConfig } from "../../integrations/config.js"
 import { clientFor } from "../github-project.js"
 import { excludeFromGit } from "../local-settings.js"
+import { otherServer } from "../other-server.js"
 import { ask, NeedsHelp, providerOptions, type SetupHost, type Snapshot, warnings } from "./asking.js"
 import { branchRow, readBranches, usernameProblem } from "./branches.js"
 import { askPermissions, askPolicies, filesToSave, type Saving, saveFiles } from "./files.js"
@@ -74,6 +75,8 @@ type Moved = { go: SetupStep; problems?: string[] } | { stop: SetupOutcome }
 
 /** Runs setup from where it was left, until it's done or something stops it. */
 export async function runGuidedSetup(host: SetupHost, options: SetupOptions = {}): Promise<SetupOutcome> {
+    const problem = otherServer(host.cwd)
+    if (problem) return { state: "needs_help", step: "tools", problem }
     const snapshot = await host.inspect()
     const run = new Run(host, snapshot, options)
     return run.steps()

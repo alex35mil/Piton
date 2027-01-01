@@ -9,7 +9,10 @@ paths:
 every new file.
 
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
-  `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
+  `state`, `trust`, `agreements` (what a project's files propose and only the user can agree to: another server for its token,
+  another way for work to land; `remotes.rs` the clone's remotes as they're written, never taken apart; `address.rs`, beside it, is the only
+  reader of an address where it decides which agreed server gets a project's text; `daemon/agreements.rs` asks and records,
+  `state/agreements.rs` the table, `agent/agreement_question.rs` the question, `commands/agreements.rs` the command), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
   them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for; `state/items.rs`,
@@ -105,7 +108,7 @@ every new file.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`
-  (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, `source_updates.rs`, and what code in pi's
+  (`command_question.rs`, `agreement_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, `source_updates.rs`, and what code in pi's
   process asks: `approval.rs`, an approval such as a permission prompt, `save.rs`, several files written with one
   approval, `form.rs`, a form, and `preview_picks.rs`, a pick of a preview's variant); showing and answering
   them is `session/task/asking.rs`. A new kind is a variant of `Ask` with a `Question`, never a dialog of its own.

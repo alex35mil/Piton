@@ -9,7 +9,7 @@ use super::{
     live::{github_item, holds, item_state},
 };
 use crate::{
-    config::tables::tracker::TrackerProvider,
+    config::tables::{integration::GitHubHost, tracker::TrackerProvider},
     relations::{TrackerItem, TrackerItemId, blocker::finished},
 };
 
@@ -41,7 +41,6 @@ pub(super) async fn blocking(
             let (owner, repo) = (config.repository.owner.as_str(), config.repository.repo.as_str());
             let data = client
                 .data(
-                    client.endpoints().github.as_str(),
                     Authorization::Bearer,
                     &query,
                     json!({"owner": owner, "repo": repo, "number": number, "status": config.fields.status.field.as_str()}),
@@ -53,7 +52,7 @@ pub(super) async fn blocking(
                     let state = github_item(node, config);
                     !state.status.as_ref().and_then(finished).unwrap_or(state.closed)
                 })
-                .filter_map(|node| github_issue(node, owner, repo))
+                .filter_map(|node| github_issue(node, &config.host, owner, repo))
                 .collect()
         }
         (TrackerProvider::Linear(_), TrackerItemId::LinearIssue { id }) => {
@@ -103,14 +102,7 @@ pub(super) async fn blocking(
 }
 
 async fn linear(client: &Client, query: &str, id: &str) -> Result<Value, TrackerError> {
-    Ok(client
-        .data(
-            client.endpoints().linear.as_str(),
-            Authorization::Key,
-            query,
-            json!({ "id": id }),
-        )
-        .await?)
+    Ok(client.data(Authorization::Key, query, json!({ "id": id })).await?)
 }
 
 fn nodes<'a>(data: &'a Value, at: &str) -> &'a [Value] {
@@ -122,12 +114,13 @@ fn text<'a>(node: &'a Value, at: &str) -> Option<&'a str> {
 }
 
 /// An issue of `owner/repo` by its number; another repository's by its full reference.
-fn github_issue(node: &Value, owner: &str, repo: &str) -> Option<TrackerItem> {
+fn github_issue(node: &Value, host: &GitHubHost, owner: &str, repo: &str) -> Option<TrackerItem> {
     let number = node.get("number")?.as_u64()?;
     let (its_owner, its_repo) = (text(node, "/repository/owner/login")?, text(node, "/repository/name")?);
     let own = its_owner.eq_ignore_ascii_case(owner) && its_repo.eq_ignore_ascii_case(repo);
     Some(TrackerItem {
         id: TrackerItemId::GitHub {
+            host: Box::new(host.clone()),
             owner: its_owner.to_lowercase(),
             repo: its_repo.to_lowercase(),
             number,

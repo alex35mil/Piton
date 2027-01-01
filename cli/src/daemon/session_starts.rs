@@ -182,6 +182,20 @@ struct FoundItem {
     start: ItemStart,
 }
 
+impl FoundItem {
+    /// Work the relations record, with the prompt a listed item of its kind gets.
+    fn recorded(item: TrackerItem, kind: WorkflowEntityKind, workflows: &crate::config::Workflows) -> Self {
+        use crate::tracker::{ItemKind, Parent, first_prompt};
+        let start = ItemStart::of_recorded(kind);
+        let kind = match kind {
+            WorkflowEntityKind::Epic => ItemKind::Epic,
+            WorkflowEntityKind::Task | WorkflowEntityKind::ParentTask => ItemKind::Task { parent: Parent::None },
+        };
+        let prompt = first_prompt(workflows, &item.id, &kind, item.reference.as_deref(), &item.title);
+        Self { item, prompt, start }
+    }
+}
+
 /// What a planned start is.
 #[derive(Debug, Clone)]
 pub enum Planned {
@@ -531,37 +545,50 @@ impl Daemon {
     }
 
     /// The item `reference` names in `project`: the relations' record first (its first prompt from the recorded kind),
-    /// else the tracker's search, as the apps' tracker step finds it: the only search an agent's start makes.
+    /// or for a planned Task that has none yet, what its own server says), else the tracker's search, as the apps' tracker step
+    /// finds it: the only search an agent's start makes.
     async fn find_item(&self, project: &Path, reference: &str) -> Result<FoundItem, StartRefusal> {
         let not_found = |message: String| StartRefusal::ItemNotFound {
             reference: reference.to_string(),
             message,
         };
-        let recorded = lock(&self.state).workflow_entity_item(project, reference.trim());
-        match recorded {
+        // An item's ID says which server it's on, so that one alone is asked for it.
+        let id = crate::relations::TrackerItemId::parse(reference.trim());
+        let canonical = id.as_ref().map(ToString::to_string);
+        let wanted = canonical.as_deref().unwrap_or(reference.trim());
+        let recorded = lock(&self.state).workflow_entity_item(project, wanted);
+        let known = match recorded {
             Ok(Some((item, Some(kind)))) => {
-                let start = ItemStart::of_recorded(kind);
-                let kind = match kind {
-                    crate::relations::WorkflowEntityKind::Epic => crate::tracker::ItemKind::Epic,
-                    crate::relations::WorkflowEntityKind::Task | crate::relations::WorkflowEntityKind::ParentTask => {
-                        crate::tracker::ItemKind::Task {
-                            parent: crate::tracker::Parent::None,
-                        }
-                    }
-                };
-                let prompt = crate::tracker::prompt_for(&kind, item.reference.as_deref(), &item.title);
-                return Ok(FoundItem { item, prompt, start });
+                let place = self.project_source(project).map_err(|e| not_found(e.to_string()))?;
+                // One that can't be read loads them, and the session says what's wrong.
+                let workflows = crate::config::resolve_workflows(&place.workspace(), &self.config().paths)
+                    .unwrap_or(crate::config::Workflows::On { merge_queue: true });
+                return Ok(FoundItem::recorded(item, kind, &workflows));
             }
-            // A planned Task not started yet has no kind recorded: the tracker says.
-            Ok(Some((_, None)) | None) => {}
-            Err(e) => crate::log!("relations: can't look {reference} up in {}: {e}", project.display()),
-        }
+            Ok(Some((item, None))) => Some(item),
+            Ok(None) => id.map(|id| TrackerItem {
+                id,
+                reference: None,
+                title: wanted.to_string(),
+                url: None,
+            }),
+            // It may be recorded, on one server: asking every role for its reference would tell the others.
+            Err(e) => {
+                crate::log!("relations: can't look {reference} up in {}: {e}", project.display());
+                return Err(not_found(format!("what Piton recorded of it can't be read: {e}")));
+            }
+        };
         let place = self.project_source(project).map_err(|e| not_found(e.to_string()))?;
-        match self.tracker_search(&place, reference.trim()).await {
+        // A reference alone is asked of every role, and could name another server's work: a known item is asked for as itself.
+        let listing = match &known {
+            Some(item) => self.tracker_item(&place, item).await,
+            None => self.tracker_search(&place, wanted).await,
+        };
+        match listing {
             Ok(Listing::Ready { items, .. }) => {
-                let wanted = reference.trim();
-                let found = items.into_iter().find(|item| {
-                    item.reference.as_deref() == Some(wanted) || item.url == wanted || item.id.to_string() == wanted
+                let found = items.into_iter().find(|item| match &known {
+                    Some(known) => item.id == known.id,
+                    None => item.reference.as_deref() == Some(wanted) || item.url == wanted,
                 });
                 match found {
                     Some(found) => Ok(FoundItem {
@@ -1073,6 +1100,25 @@ mod tests {
         assert!(lines.contains(&"In its worker: 12-fix-login".to_string()));
         assert!(lines.contains(&"Models: profile deep".to_string()));
         assert!(lines.contains(&"Gates: plan asks you, submit asks you, ship on its own".to_string()));
+    }
+
+    /// Recorded work starts with its command only where the workflows can work on it.
+    #[test]
+    fn recorded_work_starts_as_a_listed_item_does() {
+        let prompt = |id: &str, workflows| {
+            let item = TrackerItem {
+                id: id.parse().unwrap(),
+                reference: Some("#12".into()),
+                title: "Fix login".into(),
+                url: None,
+            };
+            FoundItem::recorded(item, WorkflowEntityKind::Task, &workflows).prompt
+        };
+        let on = || crate::config::Workflows::On { merge_queue: true };
+        let off = crate::config::Workflows::Off { path: "/g".into() };
+        assert_eq!(prompt("github:o/app#12", on()), "/task #12 Fix login ");
+        assert_eq!(prompt("github:o/app#12", off), "#12 Fix login ");
+        assert_eq!(prompt("github:ghe.acme.com/o/app#12", on()), "#12 Fix login ");
     }
 
     /// A Task that became a parent after it was planned starts its chat; anything else starts as planned.

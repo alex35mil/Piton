@@ -11,6 +11,13 @@ use crate::{
     session::{StopReason, lock},
 };
 
+fn agreements(result: Result<super::Agreements, super::agreements::AgreementError>) -> ControlResponse {
+    match result {
+        Ok(agreements) => ControlResponse::Agreements { agreements },
+        Err(e) => ControlResponse::Error { message: e.to_string() },
+    }
+}
+
 impl Daemon {
     pub(super) async fn control(self: &Arc<Self>, request: ControlRequest) -> ControlResponse {
         match request {
@@ -45,6 +52,15 @@ impl Daemon {
                 trust_response(self.reset_trust(&super::TrustTarget::of(about, workspace)))
             }
             ControlRequest::TrustLocalFiles { workspace } => trust_response(self.claim_local_files(&workspace)),
+            ControlRequest::AgreementsStatus { workspace } => {
+                agreements(Self::agreement_place(&workspace).and_then(|place| self.agreements(&place)))
+            }
+            ControlRequest::AgreementsAnswer { workspace, id, answer } => agreements(
+                Self::agreement_place(&workspace).and_then(|place| self.answer_agreement(&place, &id, answer)),
+            ),
+            ControlRequest::AgreementsReset { workspace } => {
+                agreements(Self::agreement_place(&workspace).and_then(|place| self.reset_agreements(&place)))
+            }
             ControlRequest::Stop { session } => {
                 let Some(handle) = self.find(&session) else {
                     return ControlResponse::Error {
@@ -107,6 +123,13 @@ impl Daemon {
                 }
             }
         }
+    }
+}
+
+impl Daemon {
+    /// The project a command names by a folder in it.
+    fn agreement_place(workspace: &std::path::Path) -> Result<CheckoutPlace, super::agreements::AgreementError> {
+        Ok(CheckoutPlace::containing(workspace)?.of_its_project()?)
     }
 }
 

@@ -77,10 +77,8 @@ async fn github(
     number: u64,
     lifecycle: Lifecycle,
 ) -> Result<(), TrackerError> {
-    let url = client.endpoints().github.clone();
     let data = client
         .data(
-            &url,
             Authorization::Bearer,
             "query($owner: String!, $repo: String!, $number: Int!, $field: String!) { \
              repository(owner: $owner, name: $repo) { issue(number: $number) { projectItems(first: 20) { nodes { id \
@@ -112,7 +110,6 @@ async fn github(
     let id = |pointer: &str| node.pointer(pointer).and_then(Value::as_str).unwrap_or_default();
     client
         .data(
-            &url,
             Authorization::Bearer,
             "mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) { \
              updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, \
@@ -165,8 +162,7 @@ async fn linear_project(client: &Client, id: &str, wanted: &str) -> Result<(), T
 }
 
 async fn linear(client: &Client, query: &str, variables: Value) -> Result<Value, TrackerError> {
-    let url = client.endpoints().linear.clone();
-    Ok(client.data(&url, Authorization::Key, query, variables).await?)
+    Ok(client.data(Authorization::Key, query, variables).await?)
 }
 
 fn succeeded(data: &Value, pointer: &str) -> Result<(), TrackerError> {

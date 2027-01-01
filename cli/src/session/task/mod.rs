@@ -762,6 +762,7 @@ impl SessionTask {
             SessionCmd::Protected(ask) => self.protected(ask),
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
+            SessionCmd::AgreementQuestion { asked } => self.enqueue(Ask::Agreement(asked)),
             SessionCmd::SourceUpdateQuestion { asked } => self.enqueue(Ask::SourceUpdate(asked)),
             SessionCmd::ProjectAppQuestion { asked } => self.enqueue(Ask::ProjectApp(asked)),
             SessionCmd::ProjectAppPlace { host, logs, reply } => {

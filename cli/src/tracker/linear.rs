@@ -120,10 +120,10 @@ pub fn filters(config: &LinearTracker, active: &[TrackerItemId]) -> (Value, Valu
 
 /// Sends `query`, as a key first and with `Bearer` after a 400 or 401.
 async fn data(client: &Client, query: &str, variables: Value) -> Result<Value, TrackerError> {
-    let url = client.endpoints().linear.as_str();
+    let url = client.graphql();
     let mut refused = Vec::new();
     for authorization in [Authorization::Key, Authorization::Bearer] {
-        match client.post(url, authorization, query, variables.clone()).await? {
+        match client.post(authorization, query, variables.clone()).await? {
             Posted::Ok(data) => return Ok(data),
             Posted::Unauthorized { status, message } => refused.push(format!("HTTP {status}: {message}")),
         }
@@ -157,7 +157,7 @@ pub async fn list(
             json!([{"createdAt": {"order": "Descending"}}]),
         ),
     };
-    let url = client.endpoints().linear.as_str();
+    let url = client.graphql();
     let data = data(
         client,
         &lists_query(),
@@ -376,7 +376,7 @@ pub async fn search(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let url = client.endpoints().linear.as_str();
+    let url = client.graphql();
     if let Some(identifier) = reference(query) {
         // A typed reference that's another team's is just not found here (`UTF-8` looks like one too).
         let issue = issue_node(client, &identifier).await?;

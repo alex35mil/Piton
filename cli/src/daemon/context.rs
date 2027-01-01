@@ -124,7 +124,12 @@ impl SessionReads {
 
     /// The live read to reuse for `items` and `pulls`: one younger than [`LIVE_FOR`] that read every one of them, and asked
     /// what `blocker` blocks.
-    fn reusable(&self, items: &[TrackerItemId], pulls: &[u64], blocker: Option<&TrackerItemId>) -> Option<LastRead> {
+    fn reusable(
+        &self,
+        items: &[TrackerItemId],
+        pulls: &[PullKey],
+        blocker: Option<&TrackerItemId>,
+    ) -> Option<LastRead> {
         self.live
             .as_ref()
             .filter(|(at, live)| {
@@ -166,7 +171,7 @@ impl SessionReads {
 pub(super) struct LastRead {
     /// The items and pull requests it asked about: a list with one it didn't is read again.
     items_read: Vec<TrackerItemId>,
-    pull_requests_read: Vec<u64>,
+    pull_requests_read: Vec<PullKey>,
     /// The item it asked what it blocks.
     blocker_read: Option<TrackerItemId>,
     problems: Vec<Problem>,
@@ -270,6 +275,17 @@ impl Daemon {
                 daemon.schedule_read(key);
             }
         });
+    }
+
+    /// The user answered what `source`'s files propose: what its sessions last heard from the tracker and forge, a refusal for
+    /// want of the answer, is dropped, and read again.
+    pub(super) fn context_answered(self: &Arc<Self>, source: &std::path::Path) {
+        for (key, entry) in &mut lock(&self.context_reads).sessions {
+            if self.records.get(*key).is_some_and(|record| record.project == source) {
+                entry.written();
+            }
+        }
+        self.context_relations_changed(source);
     }
 
     /// A relation was recorded in `source`: every watched session there gets what's kept at once, then reads its facts
@@ -605,7 +621,7 @@ impl Daemon {
         &self,
         workspace: &CheckoutPlace,
         items: &[TrackerItemId],
-        pulls: &[u64],
+        pulls: &[PullKey],
         blocker: Option<&TrackerItemId>,
     ) -> LiveRead {
         let at = crate::session::now_ms();
@@ -706,12 +722,19 @@ impl Daemon {
     }
 }
 
+/// A pull request by its repository, server included, and number: the number alone may be another one's by now.
+type PullKey = (crate::relations::Repository, u64);
+
+fn pull_key(pull: &RecordedPullRequest) -> PullKey {
+    (pull.repository.clone(), pull.number)
+}
+
 /// The pull requests a live read covered: the ones it was asked about and the part PRs it found, each once.
-fn covered_pulls(asked: &[u64], live: &crate::tracker::live::Live) -> Vec<u64> {
+fn covered_pulls(asked: &[PullKey], live: &crate::tracker::live::Live) -> Vec<PullKey> {
     let mut pulls = asked.to_vec();
-    for number in live.found_pulls() {
-        if !pulls.contains(&number) {
-            pulls.push(number);
+    for pull in live.found_pulls() {
+        if !pulls.contains(&pull) {
+            pulls.push(pull);
         }
     }
     pulls
@@ -748,14 +771,14 @@ struct Local {
 impl Local {
     /// What the live read covers: the current item and its children, and the current item's own pull requests and
     /// each child's latest.
-    fn live_scope(&self) -> (Vec<TrackerItemId>, Vec<u64>) {
+    fn live_scope(&self) -> (Vec<TrackerItemId>, Vec<PullKey>) {
         let mut items: Vec<TrackerItemId> = self.current.iter().map(|item| item.id.clone()).collect();
         let mut pulls = Vec::new();
         if let Some(work) = &self.work {
-            pulls.extend(work.pull_requests.iter().map(|p| p.number));
+            pulls.extend(work.pull_requests.iter().map(pull_key));
             for child in &work.children {
                 items.push(child.item.item.id.clone());
-                pulls.extend(child.pull_request.iter().map(|p| p.number));
+                pulls.extend(child.pull_request.iter().map(pull_key));
             }
         }
         (items, pulls)
@@ -1118,10 +1141,14 @@ mod tests {
         format!("github:me/app#{n}").parse().unwrap()
     }
 
+    fn pr(number: u64) -> PullKey {
+        (Repository::try_from("me/app".to_string()).unwrap(), number)
+    }
+
     fn answered() -> LastRead {
         LastRead {
             items_read: vec![id(514)],
-            pull_requests_read: vec![563],
+            pull_requests_read: vec![pr(563)],
             blocker_read: Some(id(514)),
             problems: vec![],
             at: 1,
@@ -1307,7 +1334,7 @@ mod tests {
             work: work(vec![pull(8, PullState::Open)]),
             ..local(None, vec![])
         };
-        assert_eq!(alone.live_scope(), (vec![], vec![8]), "its PR is read");
+        assert_eq!(alone.live_scope(), (vec![], vec![pr(8)]), "its PR is read");
         let shown = alone.facts(vec![]).work.unwrap();
         let current = shown.current.unwrap();
         assert_eq!((current.item.title.as_str(), current.item.reference), ("Tidy up", None));
@@ -1521,7 +1548,10 @@ mod tests {
             work: Some(record),
             ..local(Some(item(514)), vec![])
         };
-        assert_eq!(scoped.live_scope(), (vec![id(514), id(1), id(2)], vec![563, 570]));
+        assert_eq!(
+            scoped.live_scope(),
+            (vec![id(514), id(1), id(2)], vec![pr(563), pr(570)])
+        );
         assert_eq!(scoped.known_item(&id(2)).map(|i| i.title), Some("Item 2".into()));
         assert_eq!(scoped.known_item(&id(9)), None);
     }
@@ -1544,8 +1574,8 @@ mod tests {
             parts: vec![(id(514), vec![part(563), part(580)])],
             ..Default::default()
         };
-        let pulls = covered_pulls(&[563], &live);
-        assert_eq!(pulls, [563, 580]);
+        let pulls = covered_pulls(&[pr(563)], &live);
+        assert_eq!(pulls, [pr(563), pr(580)]);
         let reads = SessionReads {
             live: Some((
                 Instant::now(),
@@ -1556,7 +1586,7 @@ mod tests {
             )),
             ..SessionReads::default()
         };
-        assert!(reads.reusable(&[id(514)], &[563, 580], None).is_some());
+        assert!(reads.reusable(&[id(514)], &[pr(563), pr(580)], None).is_some());
     }
 
     /// The last watcher leaving stops the session's reads: a pending reset timer is stale when it fires, the live cache
@@ -1610,40 +1640,40 @@ mod tests {
             live: Some((Instant::now(), answered())),
             ..SessionReads::default()
         };
-        assert_eq!(reads.reusable(&[id(514)], &[563], None), Some(answered()));
+        assert_eq!(reads.reusable(&[id(514)], &[pr(563)], None), Some(answered()));
         assert_eq!(
             reads.reusable(&[], &[], None),
             Some(answered()),
             "nothing listed: still covered"
         );
         assert_eq!(
-            reads.reusable(&[id(514)], &[563, 570], None),
+            reads.reusable(&[id(514)], &[pr(563), pr(570)], None),
             None,
             "#570 is new: read again"
         );
         assert_eq!(
-            reads.reusable(&[id(514), id(1)], &[563], None),
+            reads.reusable(&[id(514), id(1)], &[pr(563)], None),
             None,
             "a new child: read again"
         );
 
-        assert_eq!(reads.reusable(&[id(514)], &[563], Some(&id(514))), Some(answered()));
+        assert_eq!(reads.reusable(&[id(514)], &[pr(563)], Some(&id(514))), Some(answered()));
         assert_eq!(
-            reads.reusable(&[id(514)], &[563], Some(&id(1))),
+            reads.reusable(&[id(514)], &[pr(563)], Some(&id(1))),
             None,
             "another item is current: what it blocks wasn't asked"
         );
 
         let before = reads.writes;
         reads.written();
-        assert_eq!(reads.reusable(&[], &[563], None), None, "a write drops it");
+        assert_eq!(reads.reusable(&[], &[pr(563)], None), None, "a write drops it");
         assert_ne!(
             reads.writes, before,
             "a read that began before the write sees it moved and keeps nothing"
         );
 
         reads.live = Some((Instant::now() - LIVE_FOR - Duration::from_secs(1), answered()));
-        assert_eq!(reads.reusable(&[], &[563], None), None, "older than a minute");
+        assert_eq!(reads.reusable(&[], &[pr(563)], None), None, "older than a minute");
     }
 
     /// What an item blocks stays while it can't be read; an answer with nothing clears it.
@@ -1672,13 +1702,17 @@ mod tests {
         };
         let mut other = watched();
         assert!(!other.write_through("browser", &servers), "another server: no read");
-        assert_eq!(other.reusable(&[], &[563], None), Some(answered()), "its answer stays");
+        assert_eq!(
+            other.reusable(&[], &[pr(563)], None),
+            Some(answered()),
+            "its answer stays"
+        );
 
         for server in ["linear", "github"] {
             let mut reads = watched();
             assert!(reads.write_through(server, &servers), "{server}: a read");
             assert_eq!(
-                reads.reusable(&[], &[563], None),
+                reads.reusable(&[], &[pr(563)], None),
                 None,
                 "{server}: the answer is dropped"
             );
