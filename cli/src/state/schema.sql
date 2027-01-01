@@ -140,6 +140,7 @@ CREATE TABLE attempts (
     subtasks_into TEXT CHECK (subtasks_into IN ('target', 'branch')), -- where its subtasks ship: its target, or its umbrella branch; NULL: not for subtasks
     in_parts INTEGER NOT NULL DEFAULT 0 CHECK (in_parts IN (0, 1)), -- several deliveries one after another; only the user says it's done
     ready_content TEXT,                                      -- what the branch held when it was reported ready: JSON `project::shipped::ReadyContent`
+    wait_over TEXT,                                          -- what ended its item's wait, until its agent is told: JSON `work::WaitEnd`
     started_at INTEGER NOT NULL,
     ended_at INTEGER,
     UNIQUE (item, number),
@@ -148,6 +149,7 @@ CREATE TABLE attempts (
     FOREIGN KEY (item, project) REFERENCES items (id, project),
     CHECK ((stage IN ('kept', 'dropped')) = (ended_at IS NOT NULL)),
     CHECK ((stage = 'ready') = (ready_content IS NOT NULL)),
+    CHECK (wait_over IS NULL OR stage IN ('planning', 'implementing')),
     -- Its own branch has a start and a target; an umbrella branch may not be made yet, and starts from the target.
     CHECK (CASE
         WHEN subtasks_into IS NULL THEN (branch IS NULL) = (start IS NULL) AND (branch IS NULL) = (target IS NULL)
@@ -242,6 +244,30 @@ CREATE TABLE stage_changes (
     FOREIGN KEY (attempt, item) REFERENCES attempts (id, item)
 ) STRICT;
 CREATE INDEX stage_changes_item ON stage_changes (item, at);
+
+-- What an item waits for (`item_blockers.rs`, `work::BlockedBy`): another item, of any project, or an issue Piton only knows
+-- about. A relation stays when its blocker is finished, which is the blocker's own to say.
+CREATE TABLE blockers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item INTEGER NOT NULL REFERENCES items (id),
+    by_item INTEGER REFERENCES items (id),
+    by_remote INTEGER REFERENCES known_issues (id),
+    waived_at INTEGER,                                       -- the user said to go on without waiting, until the blocker finishes
+    CHECK ((by_item IS NULL) <> (by_remote IS NULL)),
+    CHECK (by_item IS NULL OR by_item <> item),
+    UNIQUE (item, by_item),
+    UNIQUE (item, by_remote)
+) STRICT;
+CREATE INDEX blockers_by_item ON blockers (by_item);
+CREATE INDEX blockers_by_remote ON blockers (by_remote);
+
+-- The trackers' issues that items wait for and that aren't items, until a connected tracker's have rows (`remote_items`, #1147).
+CREATE TABLE known_issues (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tracker_item TEXT NOT NULL UNIQUE REFERENCES tracker_items (id), -- its title and reference
+    finished INTEGER NOT NULL CHECK (finished IN (0, 1)),    -- Done or Canceled, or closed there with no Status that says so
+    read_at INTEGER NOT NULL
+) STRICT;
 
 -- The user's trust decisions, per source checkout: the answer, the grants it was given for (JSON), and when (RFC 3339).
 CREATE TABLE trust (

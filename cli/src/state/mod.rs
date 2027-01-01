@@ -29,7 +29,7 @@
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
 //! each repository's grants, `crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`, `state_changes`, `session_tracker_items`,
-//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, and `pull_requests` (`crate::work`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `known_issues` (`crate::work`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `project_apps` and
 //! `project_app_host_answers` (`crate::project_apps`), and `merge_queues` (`crate::merge_queue`).
@@ -47,6 +47,11 @@ mod devices;
 mod failed_starts;
 mod file;
 mod flags;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "its callers come with the next Tasks of #1070")
+)]
+mod item_blockers;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "its callers come with the next Tasks of #1070")

@@ -127,6 +127,7 @@ CREATE TABLE attempts (            -- one line of work on an item: its branch, p
   workflow TEXT NOT NULL DEFAULT '{}',                   -- the workflow's own notes; the daemon doesn't read them; with #1135, and so is revision
   revision INTEGER NOT NULL DEFAULT 0,                   -- compared and raised by every write of `workflow`
   ready_content TEXT,                                    -- what the branch held when it was reported ready, to tell a later change; JSON, also when it couldn't be read
+  wait_over TEXT,                                        -- what ended its item's wait, until its agent is told; JSON
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
   UNIQUE (item, number),
@@ -135,6 +136,7 @@ CREATE TABLE attempts (            -- one line of work on an item: its branch, p
   FOREIGN KEY (item, project) REFERENCES items (id, project),
   CHECK ((stage IN ('kept', 'dropped')) = (ended_at IS NOT NULL)),
   CHECK ((stage = 'ready') = (ready_content IS NOT NULL)),
+  CHECK (wait_over IS NULL OR stage IN ('planning', 'implementing')),
   CHECK (CASE                                            -- its own branch has a start and a target; an umbrella branch may not be made yet, and starts from the target
     WHEN subtasks_into IS NULL THEN (branch IS NULL) = (start IS NULL) AND (branch IS NULL) = (target IS NULL)
     WHEN subtasks_into = 'target' THEN branch IS NULL AND start IS NULL AND target IS NOT NULL
@@ -416,6 +418,7 @@ CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull requ
   url TEXT,
   title TEXT NOT NULL,
   status TEXT,                                           -- the tracker's own Status, also when Piton's state differs
+  finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1)),   -- Done or Canceled, or closed there with no Status that says so: what waits for an issue Piton only knows about goes by it
   status_written_at INTEGER,                             -- Piton's last Status write
   status_check_at INTEGER,                               -- when to look whether it held, whoever is around; none: looked
   status_repeated INTEGER NOT NULL DEFAULT 0 CHECK (status_repeated IN (0, 1)),   -- it was written once more; after that it's left alone
@@ -501,14 +504,15 @@ CREATE TABLE blockers (            -- the item waits for another item, of any pr
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL REFERENCES items (id),
   by_item INTEGER REFERENCES items (id),
-  by_remote INTEGER REFERENCES remote_items (id),
-  waived_at INTEGER,
+  by_remote INTEGER REFERENCES remote_items (id),        -- until #1147, a table of its own (`known_issues`): the tracker item's ID, whether it's finished, and when that was read
+  waived_at INTEGER,                                     -- the user said to go on without waiting, until the blocker finishes
   CHECK ((by_item IS NULL) <> (by_remote IS NULL)),
   CHECK (by_item IS NULL OR by_item <> item),
   UNIQUE (item, by_item),
   UNIQUE (item, by_remote)
 ) STRICT;
 CREATE INDEX blockers_by_item ON blockers (by_item);
+CREATE INDEX blockers_by_remote ON blockers (by_remote);
 
 -- ───────────── Sessions and chats ─────────────
 CREATE TABLE chats (

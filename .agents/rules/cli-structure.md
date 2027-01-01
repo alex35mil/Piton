@@ -12,8 +12,9 @@ every new file.
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
-  them, `delivery.rs` what of them ships, its pull requests, and merges; `state/items.rs` and `state/attempts.rs` the tables and their
-  only writers, in one transaction, since an item and its attempts change together), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
+  them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for; `state/items.rs`,
+  `state/attempts.rs`, and `state/item_blockers.rs` the tables and their
+  only writers, in one transaction, since an item, its attempts, and what waits for it change together), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and
@@ -94,7 +95,7 @@ every new file.
   shows, the Status), `relations/publication.rs` (what that owes the tracker), `daemon/status_publishing.rs` (writing and checking it),
   `tracker/publish.rs` (one write), `session/status_labels.rs` (the words a session shows for its status),
   `project/shipped.rs` (what a branch would ship, and whether ready work changed since, for entities and attempts alike), `daemon/stages.rs` (moving it), `agent/relations.rs`
-  (the workflow tools' request). What blocks it: `relations/blocker.rs` (the model), `state/blockers.rs` (the table), `daemon/blockers.rs`
+  (the workflow tools' request). What blocks an entity (an item's blockers are `work`'s): `relations/blocker.rs` (the model), `state/blockers.rs` (the table), `daemon/blockers.rs`
   (telling the agent, and the check of the tracker and forge); what it blocks on the tracker is `tracker/blocking.rs`, and the session a
   Work widget's row opens `daemon/linked_work.rs`.
 - **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a

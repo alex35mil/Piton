@@ -4005,7 +4005,8 @@ pages files in the state folder's `previews/`, which an export leaves out), `pre
 on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
 project folder's number, and the ones the user always allows on the host; "Project apps"), and `items`, `comments`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
-`pull_requests` (the work done on it; "Attempts" below). Rows
+`pull_requests` (the work done on it; "Attempts" below), and `blockers` and `known_issues` (what it waits for; "What blocks an
+item" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 **Projects and folders** (`state/projects.rs`, `project/identity.rs`):
@@ -4121,6 +4122,24 @@ Nothing calls them yet either. They replace the relations' entities, stages, and
   whatever became of the delivery). A delivery given up before that is no part, also when it merges anyway. While such an attempt is live or kept, the item
   gets no subtasks, and a dropped one can't be reopened once it has some.
 - **History:** `stage_changes` has each stage of each attempt too, read apart from the item's states.
+
+**What blocks an item** (`work/blocker.rs`, `state/item_blockers.rs`): what it waits for, also while it's queued, so what can start is
+known without a tracker. Nothing calls it yet either. It replaces the entities' blockers ("Blockers" under the agent's channel).
+
+- **A blocker** is another item, of any project, or an issue on a tracker that Piton only knows about. The relation stays when
+  the blocker finishes, and whether it holds the item up is worked out each time: it waits, the user waived it, or it's finished.
+  So a reopened blocker blocks again. Nothing refuses items that block each other in a circle.
+- **Finished** means Done or Canceled. For a known issue that's its Status as last read, else that the tracker has it closed
+  (`known_issues`), and an older read than the last changes nothing.
+- **"Continue anyway"** waives the ones open then. Only the user can say it, also through an agent. One added later blocks, and a
+  waiver ends when its blocker finishes.
+- **The end of a wait** is owed to each attempt at Planning or Implementing whose item waited and now doesn't, because the last
+  blocker finished or was removed. `attempts.wait_over` keeps what ended it, in the transaction that did, so a restart loses
+  nothing. A waiver owes nothing, and neither does a removal to the attempt whose own agent made it.
+- **Telling:** `State::waits_over` lists what's owed, and `State::tell_wait_over` stores the message and clears it in one transaction,
+  so an agent is told once. It stores nothing for old news: what's owed goes when the item waits again and when the attempt is Ready or
+  ends. No session names its attempt yet, so nothing sends it.
+- **Another project's blocker** counts like any other, but no agent is told of its end.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
   `VACUUM INTO` backup of the previous version. A database newer than the binary refuses to start.

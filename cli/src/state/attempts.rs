@@ -105,7 +105,7 @@ struct DeliveryRow {
 impl Items<'_> {
     // ───── Reading ─────
 
-    fn attempts(&self, filter: &str, id: u64) -> Result<Vec<Attempt>> {
+    pub(super) fn attempts(&self, filter: &str, id: u64) -> Result<Vec<Attempt>> {
         let rows = self.rows(
             &format!(
                 "SELECT id, item, project, number, stage, branch, start, target, subtasks_into, in_parts, \
@@ -502,6 +502,7 @@ impl Items<'_> {
             | AttemptStage::Dropped { .. } => None,
         };
         let (from, to) = (was.stage.name(), stage.name());
+        self.wait_matters(was.id, to)?;
         self.write(
             "UPDATE attempts SET stage = ?2, ready_content = ?3, ended_at = ?4 WHERE id = ?1",
             params![
