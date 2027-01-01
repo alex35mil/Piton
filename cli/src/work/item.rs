@@ -1,6 +1,8 @@
 //! An item: one piece of the user's work, from Backlog to done. A Task, an Epic, or a review of someone else's pull
 //! request. Its number is permanent in its project and written `P-12`.
 
+use serde::{Deserialize, Serialize};
+
 use super::{
     authorship::{AuthoredText, Revision, Writer},
     rank::Rank,
@@ -10,7 +12,8 @@ use super::{
 use crate::project::identity::ProjectId;
 
 /// An item's row, unique on the host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ItemId(pub u64);
 
 /// An item's permanent number in its project. Never given to another item, also when creating one fails.

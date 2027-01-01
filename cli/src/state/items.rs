@@ -1,7 +1,8 @@
 //! The user's work (`crate::work`) in the state database: `items`, `comments`, `labels`, `item_labels`, and
 //! `stage_changes`. The only writer of them. Each operation is one transaction: it checks the rules, writes, and answers
 //! with what's stored, or refuses and changes nothing. The attempts at an item are `attempts.rs`'s, in the same transaction:
-//! an item's state and its attempts change together.
+//! an item's state and its attempts change together. So are the blockers of items, `item_blockers.rs`'s: closing one may end
+//! what another waits for.
 //!
 //! An item's number comes from its project's `next_item`, in the transaction that adds the item. Rows are never removed.
 
@@ -13,9 +14,9 @@ use super::{StateError, db::State, sqlite};
 use crate::{
     project::identity::ProjectId,
     work::{
-        AttemptId, AuthoredText, Beside, Comment, CommentAuthor, CommentId, Edit, Item, ItemChange, ItemError, ItemId,
-        ItemKind, ItemNumber, ItemRefusal, ItemRules, ItemState, Mover, Nested, NewItem, Priority, Rank, Revision,
-        StateChange, TaskKind, WrittenWith, nests, same_label, title,
+        AttemptId, AuthoredText, Beside, Blocking, Comment, CommentAuthor, CommentId, Edit, Item, ItemChange,
+        ItemError, ItemId, ItemKind, ItemNumber, ItemRefusal, ItemRules, ItemState, Mover, Nested, NewItem, Priority,
+        Rank, Revision, StateChange, TaskKind, WrittenWith, nests, same_label, title,
     },
 };
 
@@ -430,7 +431,7 @@ impl Items<'_> {
         self.known(item)
     }
 
-    fn touch(&self, item: ItemId, at: u64) -> Result<()> {
+    pub(super) fn touch(&self, item: ItemId, at: u64) -> Result<()> {
         self.write(
             "UPDATE items SET updated_at = ?2 WHERE id = ?1",
             params![item.0 as i64, at as i64],
@@ -452,7 +453,16 @@ impl Items<'_> {
             params![was.id.0 as i64, state_name(to), closed.map(|at| at as i64)],
         )?;
         self.record(was.id, None, Some(state_name(from)), state_name(to), by, at)?;
-        self.touch(was.id, at)
+        self.touch(was.id, at)?;
+        let this = Blocking::Item {
+            item: was.id,
+            project: was.project,
+        };
+        match (was.state.closed_at(), closed) {
+            (None, Some(_)) => self.blocker_moved(&this, true),
+            (Some(_), None) => self.blocker_moved(&this, false),
+            (None, None) | (Some(_), Some(_)) => Ok(()),
+        }
     }
 
     /// Adds to the history: a state of `item`, or a stage of its `attempt`, by their names in the rows.

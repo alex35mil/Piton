@@ -1,12 +1,14 @@
 //! The user's work as Piton keeps it, with or without a tracker: items from Backlog to done, their comments, and their
-//! order, the attempts at them, and what of those landed. The model and its rules live here; `state/items.rs` and
-//! `state/attempts.rs` keep it in the state database and are the only writers. Every change of an item goes through
-//! `State::change_item` and its siblings, which check it against the project's [`ItemRules`], and every change of an attempt
-//! through `State::change_attempt` and its siblings. An item's state and its attempts change together.
+//! order, the attempts at them, what of those landed, and what they wait for. The model and its rules live here;
+//! `state/items.rs`, `state/attempts.rs`, and `state/item_blockers.rs` keep it in the state database and are the only
+//! writers. Every change of an item goes through `State::change_item` and its siblings, which check it against the project's
+//! [`ItemRules`], every change of an attempt through `State::change_attempt` and its siblings, and every change of what blocks
+//! an item through `State::change_item_blockers`. An item's state and its attempts change together.
 //!
 //! - [`item`]: an item, its number (`P-12`), kinds, states, and the changes there are.
 //! - [`attempt`]: one line of work on an item: its stage, branches, and changes, and who may finish it.
 //! - [`delivery`]: one branch on its way into another, its pull requests, and the merge once it landed.
+//! - [`blocker`]: what an item waits for, and the end of a wait that its agent is to be told of.
 //! - [`authorship`]: whose words a text is, kept so it can be signed when it's published, however much later.
 //! - [`comment`]: an item's comments, and who may edit one.
 //! - [`rank`]: an item's place in the user's order.
@@ -17,6 +19,7 @@
 
 mod attempt;
 mod authorship;
+mod blocker;
 mod comment;
 mod delivery;
 mod item;
@@ -34,6 +37,10 @@ pub use self::{
         Landing, Progress, Reopened, Shipping, StageName, WorkedItem, check_done_without_attempt, shown,
     },
     authorship::{AuthoredText, Revision, WrittenWith},
+    blocker::{
+        BlockedBy, Blocker, BlockerChange, Blocking, Hold, NewBlocker, WaitEnd, WaitOver, check_waive, held_up,
+        issue_finished, told_of, waits,
+    },
     comment::{Comment, CommentAuthor, CommentId},
     delivery::{
         AttemptEnd, Delivery, DeliveryEvent, DeliveryId, DeliveryState, DropDelivery, DropReason, ForgeRepository,

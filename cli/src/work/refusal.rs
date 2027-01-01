@@ -120,6 +120,15 @@ pub enum ItemRefusal {
     OnlyUserFinishes,
     #[error("{repository}#{number} is another delivery's pull request")]
     PullRequestTaken { repository: String, number: u64 },
+
+    // Blockers.
+    #[error("an item can't block itself")]
+    BlocksItself,
+    /// Its title and reference have to be kept before something can wait for it.
+    #[error("Piton doesn't know that issue")]
+    UnknownIssue,
+    #[error("only the user can say to go on without waiting")]
+    OnlyUserWaives,
 }
 
 #[derive(Debug, thiserror::Error)]
