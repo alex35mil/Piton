@@ -159,19 +159,52 @@ fn every_change_sent_twice_is_applied_once() {
         panic!("one comment")
     };
     let edit = json!({"type": "edit_comment", "comment": comment.id, "from": "Hi", "to": "Hi there"});
-    assert_eq!(db.twice(edit, || {}), first);
-    assert_eq!(db.comments(first)[0].text, "Hi there");
+    let back = || {
+        let edit = Edit {
+            from: "Hi there".into(),
+            to: "Hi".into(),
+        };
+        let edited = db
+            .state
+            .edit_item_comment(comment.id, edit, Revision::UserEdit, &db.rules, 51);
+        assert_eq!(edited.unwrap().text, "Hi");
+    };
+    assert_eq!(db.twice(edit, back), first);
+    assert_eq!(db.comments(first)[0].text, "Hi", "changed back since, it stays so");
 
     let holds = || {
         let blockers = db.state.item_blockers(first).unwrap();
         blockers.into_iter().map(|blocker| blocker.hold).collect::<Vec<_>>()
     };
-    db.twice(json!({"type": "block", "item": first, "by": second}), || {});
-    assert_eq!(holds(), [Hold::Waits]);
-    db.twice(json!({"type": "waive", "item": first}), || {});
-    assert_eq!(holds(), [Hold::Waived]);
-    db.twice(json!({"type": "unblock", "item": first, "by": {"item": second}}), || {});
-    assert_eq!(holds(), []);
+    let blocked = |change| drop(db.state.change_item_blockers(first, change, Mover::User, 51).unwrap());
+    let removed = || {
+        blocked(BlockerChange::Remove {
+            blocker: BlockedBy::Item(second),
+            by_attempt: None,
+        })
+    };
+    let added = || blocked(BlockerChange::Add(NewBlocker::Item(second)));
+    db.twice(json!({"type": "block", "item": first, "by": second}), removed);
+    assert_eq!(holds(), [], "removed since, it stays so");
+    added();
+    let item = db.twice(json!({"type": "waive", "item": first}), || {
+        assert_eq!(holds(), [Hold::Waived]);
+        removed();
+        added();
+    });
+    assert_eq!(
+        (item, holds()),
+        (first, vec![Hold::Waits]),
+        "added again since, it blocks"
+    );
+    db.twice(
+        json!({"type": "unblock", "item": first, "by": {"item": second}}),
+        || {
+            assert_eq!(holds(), []);
+            added();
+        },
+    );
+    assert_eq!(holds(), [Hold::Waits], "added again since, it stays");
 }
 
 /// What PitonKit sends, which its own tests compare with the same file: one line for each kind of change.
