@@ -515,14 +515,14 @@ struct IntegrationTests {
         let composer = PromptDraft(store: store, target: .session(key))
         composer.edit("half a reply")
         await composer.commit()
-        try await eventually(state: describe) { store.sessions.first { $0.key == key }?.draft?.text == "half a reply" }
+        try await eventually(state: describe) { store.draft(of: key)?.text == "half a reply" }
 
         // The daemon restarts: its pi ends with it, and the session comes back live by itself, its composer text too.
         try daemon.restart()
         try await eventually(state: describe) { store.link != .connected }
         try await eventually(state: describe) { store.link == .connected }
         try await eventually(state: describe) { store.sessions.first { $0.key == key }?.live != nil }
-        let kept = try #require(store.sessions.first { $0.key == key }?.draft)
+        let kept = try #require(store.draft(of: key))
         #expect(kept.key == composer.key && kept.text == "half a reply")
         store.unwatch(key)
         store.watch(key)

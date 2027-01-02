@@ -9,7 +9,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { liveSession, piton, projectID, startSession } from "./config.mjs";
+import { liveSession, newDrafts, piton, projectID, startSession } from "./config.mjs";
 import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const socket = (ctx) => join(ctx.dir, "state/piton.sock");
@@ -398,8 +398,7 @@ await runCases({
         await c.reqRaw("session.retry", { session: failed });
         await until(async () => replaced.test((await entry(c, failed)).message ?? ""), "the retry doesn't say why");
         assert.ok((await entry(c, failed)).draft, "its prompt is kept");
-        const { drafts } = await c.req("sessions.list");
-        assert.deepEqual(drafts.map((d) => [d.project.id, d.project.path]), [[project, path], [project, path]]);
+        assert.deepEqual((await newDrafts(c)).map((d) => [d.project.id, d.project.path]), [[project, path], [project, path]]);
         // What the user opens now is what's there now: another project.
         const opened = (await c.req("project.open", { project: path })).project;
         assert.deepEqual([opened.path, opened.id === project], [join(place, "app"), false]);

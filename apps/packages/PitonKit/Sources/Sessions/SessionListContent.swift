@@ -272,8 +272,7 @@ extension SessionEntry {
 
     /// The title, else its prompt's first line, else "New session".
     public var displayTitle: String {
-        if let title { return title }
-        return draft?.text.firstLine ?? "New session"
+        title ?? promptLine ?? "New session"
     }
 }
 

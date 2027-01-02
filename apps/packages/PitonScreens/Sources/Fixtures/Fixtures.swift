@@ -89,6 +89,10 @@ enum Fixtures {
     static func app(question: JSON = Questions.command) -> FixtureData {
         FixtureData(
             daemon: daemon, sessions: sessions,
+            drafts: [
+                boxDraft("first-26", in: Session.failed, "/task #12 Fix login"),
+                boxDraft("first-27", in: Session.creating, "Draw the diff in two columns."),
+            ],
             watched: [
                 Session.idle: [snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.finished), context],
                 Session.working: [
@@ -174,7 +178,7 @@ enum Fixtures {
             ("No workflow, the agent stopped", Self.live(.idle)),
         ]
         data.sessions = [
-            "type": "sessions", "drafts": [], "draft_revision": 0, "groups": [],
+            "type": "sessions", "groups": [],
             "sessions": .array(
                 (shown + own).enumerated().map { n, card in
                     session(SessionKey(40 + n), card.0, minutes: Int64(n), card.1)
@@ -221,17 +225,7 @@ enum Fixtures {
                     ],
                 ])
         ]
-        if case .object(var list) = data.sessions, case .array(let sessions)? = list["sessions"] {
-            list["sessions"] = .array(
-                sessions.map { session in
-                    guard case .object(var fields) = session, session["key"] == .integer(Int64(Session.working)) else {
-                        return session
-                    }
-                    fields["draft"] = ["key": "box-22", "text": draft.json, "updated_at": 4]
-                    return .object(fields)
-                })
-            data.sessions = .object(list)
-        }
+        type(draft, into: &data)
         data.held.insert("session.send")
         return data
     }
@@ -302,6 +296,14 @@ enum Fixtures {
     /// `app`, with a long draft in the working session's prompt box, and `fields` in it.
     private static func draft(_ fields: [String: JSON]) -> FixtureData {
         var data = app()
+        type(MessageText(Conversation.notes), fields, into: &data)
+        // Nothing to draw, rather than a request with no answer.
+        data.held.insert("draft.image")
+        return data
+    }
+
+    /// Puts a draft in the working session's prompt box, which the list marks.
+    private static func type(_ text: MessageText, _ fields: [String: JSON] = [:], into data: inout FixtureData) {
         guard case .object(var line) = data.sessions, let sessions = line["sessions"]?.array else {
             preconditionFailure("the sessions line has no sessions")
         }
@@ -310,23 +312,29 @@ enum Fixtures {
                 guard case .object(var entry) = session, entry["key"] == .integer(Int64(Session.working)) else {
                     return session
                 }
-                let draft: [String: JSON] = [
-                    "key": "draft-22", "text": MessageText(Conversation.notes).json, "updated_at": 4,
-                ]
-                entry["draft"] = .object(draft.merging(fields) { $1 })
+                entry["draft"] = true
                 return .object(entry)
             })
         data.sessions = .object(line)
-        // Nothing to draw, rather than a request with no answer.
-        data.held.insert("draft.image")
-        return data
+        data.drafts.append(boxDraft("box-22", in: Session.working, text, fields))
+    }
+
+    /// A draft in `session`'s prompt box.
+    private static func boxDraft(
+        _ key: String, in session: SessionKey, _ text: MessageText, _ fields: [String: JSON] = [:]
+    ) -> JSON {
+        let draft: [String: JSON] = [
+            "key": .string(key), "text": text.json, "updated_at": 4,
+            "target": ["kind": "session", "session": .integer(Int64(session))],
+        ]
+        return .object(draft.merging(fields) { $1 })
     }
 
     /// A Piton nothing was started in.
     static var nothing: FixtureData {
         FixtureData(
             daemon: daemon,
-            sessions: ["type": "sessions", "sessions": [], "drafts": [], "draft_revision": 0, "groups": []],
+            sessions: ["type": "sessions", "sessions": [], "groups": []],
             replies: replies)
     }
 
@@ -429,7 +437,7 @@ enum Fixtures {
             ]
         }
         data.sessions = [
-            "type": "sessions", "drafts": [], "draft_revision": 0,
+            "type": "sessions",
             "groups": .array(
                 epics.indices.map { n in
                     [
@@ -509,7 +517,7 @@ enum Fixtures {
             "children": [child(67), child(68)],
         ]
         data.sessions = [
-            "type": "sessions", "drafts": [], "draft_revision": 0,
+            "type": "sessions",
             "groups": [
                 [
                     "parent": parent(epic, "epic"), "chat": 10, "created_at": ago(minutes: 100),
@@ -549,7 +557,7 @@ enum Fixtures {
             "kind": ["name": "On Hold", "color": "gray", "priority": "low"], "at": 1,
         ]
         data.sessions = [
-            "type": "sessions", "drafts": [], "draft_revision": 0, "groups": [],
+            "type": "sessions", "groups": [],
             "chats": [
                 [
                     "chat": 2, "name": "app's agent", "favorite": false, "message_at": ago(minutes: 5),
@@ -623,6 +631,17 @@ enum Fixtures {
                         ],
                     ])),
         ]
+        data.drafts = [
+            [
+                "key": "later", "text": [["text": "Try the sidebar with 200 sessions"]],
+                "updated_at": ago(minutes: 300), "project": ProjectRef.at(project).json,
+                "target": [
+                    "kind": "new_session", "project": DraftProject.at(project).json,
+                    "checkout": ["kind": "new_worker"],
+                    "runtime": "sandbox", "gates": ["plan": false, "submit": true, "ship": true],
+                ],
+            ]
+        ]
         let others = quiet.enumerated().map { n, name in
             let states: [[String: JSON]] = [
                 live(.idle, ["stage": "ready"]), ["state": "stopped", "stage": "shipped"],
@@ -634,18 +653,7 @@ enum Fixtures {
                 minutes: Int64(60 + n * 700), at(name, "\(n + 3)-worker", states[n % 4]))
         }
         data.sessions = [
-            "type": "sessions", "sessions": .array(own + others), "draft_revision": 0,
-            "drafts": [
-                [
-                    "key": "later", "text": [["text": "Try the sidebar with 200 sessions"]],
-                    "updated_at": ago(minutes: 300), "project": ProjectRef.at(project).json,
-                    "target": [
-                        "kind": "new_session", "project": DraftProject.at(project).json,
-                        "checkout": ["kind": "new_worker"],
-                        "runtime": "sandbox", "gates": ["plan": false, "submit": true, "ship": true],
-                    ],
-                ]
-            ],
+            "type": "sessions", "sessions": .array(own + others),
             "groups": [
                 [
                     "parent": [
@@ -685,14 +693,15 @@ enum Fixtures {
         var fields: [String: JSON] = [
             "run": "first", "step": "launch", "workspace": .string(folder), "checkout": ["kind": "source"],
             "state": failed ? "failed" : "creating",
-            "draft": ["key": "first-39", "text": [["text": "What can you do?"]], "updated_at": 4],
+            "draft": true,
         ]
+        data.drafts = [boxDraft("first-39", in: 39, "What can you do?")]
         if failed {
             fields["message"] = "the launch step didn't finish within 60s"
             fields["error"] = ["kind": "timed_out", "step": "launch", "after_secs": 60]
         }
         data.sessions = [
-            "type": "sessions", "sessions": [], "drafts": [], "draft_revision": 0, "groups": [],
+            "type": "sessions", "sessions": [], "groups": [],
             "chats": [
                 [
                     "chat": 1, "subject": ["kind": "app"], "name": "Assistant", "favorite": false,
@@ -820,16 +829,13 @@ enum Fixtures {
                     "state": "failed", "run": "first", "step": "launch",
                     "message": "the launch step didn't finish within 60s",
                     "error": ["kind": "timed_out", "step": "launch", "after_secs": 60],
-                    "draft": ["key": "first-26", "text": [["text": "/task #12 Fix login"]], "updated_at": 4],
+                    "draft": true,
                 ]),
             session(
                 Session.creating, "Draw the diff in two columns", minutes: 0,
-                [
-                    "state": "creating", "run": "first", "step": "launch",
-                    "draft": ["key": "first-27", "text": [["text": "Draw the diff in two columns."]], "updated_at": 4],
-                ]),
+                ["state": "creating", "run": "first", "step": "launch", "draft": true]),
         ],
-        "drafts": [], "draft_revision": 0, "groups": [],
+        "groups": [],
         "chats": [
             [
                 "chat": 1, "subject": ["kind": "app"], "name": "Assistant", "favorite": false,

@@ -4190,17 +4190,11 @@ mod tests {
                 },
             };
             let source = |lifecycle| Placement::Source { lifecycle };
-            let typed = |key: &str, text: &str| {
-                Some(crate::session::ListedDraft {
-                    key: crate::session::DraftKey::parse(key).unwrap(),
-                    text: MessageText::read(text),
-                    images: Vec::new(),
-                    updated_at: 4,
-                })
-            };
+            // The daemon says which have a draft in their box.
+            let typed = |entry: Option<SessionEntry>| entry.map(|entry| SessionEntry { draft: true, ..entry });
             let mut talked = record(7, worker("fix-login", Lifecycle::Live { file: file() }));
             talked.message_at = Some(1_700_000_000_500);
-            let mut live = SessionEntry::of(&talked, None, Some(info.clone()), typed("composer-7", "and then"));
+            let mut live = typed(SessionEntry::of(&talked, None, Some(info.clone())));
             // Other agents' messages its pi doesn't have yet (the daemon counts them).
             if let Some(live) = live.as_mut() {
                 live.messages_waiting = 2;
@@ -4223,8 +4217,8 @@ mod tests {
                 title: "Fix login".into(),
                 url: None,
             });
-            let draft = SessionEntry::of(&drafted, None, None, typed("first-8", "/task #12 Fix login "));
-            let creating = SessionEntry::of(
+            let draft = typed(SessionEntry::of(&drafted, None, None));
+            let creating = typed(SessionEntry::of(
                 &record(
                     9,
                     source(Lifecycle::Creating {
@@ -4237,8 +4231,7 @@ mod tests {
                 ),
                 None,
                 None,
-                typed("first-9", "go"),
-            );
+            ));
             let blocked = crate::project::update::Blocked {
                 into: crate::project::update::UpdateTarget::NewWorker {
                     source: "/Users/me/Projects/app".into(),
@@ -4248,7 +4241,7 @@ mod tests {
                 target: crate::project::update::Sha::try_from("a".repeat(40)).unwrap(),
                 files: vec![".pi/settings.json".into()],
             };
-            let failed = SessionEntry::of(
+            let failed = typed(SessionEntry::of(
                 &record(
                     10,
                     pending(PendingWorkerStatus::Failed {
@@ -4260,12 +4253,10 @@ mod tests {
                 ),
                 None,
                 None,
-                typed("first-10", "go"),
-            );
+            ));
             // On a workflow entity whose work is done.
             let stopped = SessionEntry::of(
                 &record(11, worker("done", Lifecycle::Stopped { file: file() })),
-                None,
                 None,
                 None,
             )
@@ -4287,12 +4278,11 @@ mod tests {
                 ),
                 None,
                 None,
-                None,
             );
             // Three whose worker's deletion goes on, failed, or left files (the daemon says so over their own state).
             let in_deletion = |key, name: &str, state| {
                 let record = record(key, worker(name, Lifecycle::Stopped { file: file() }));
-                SessionEntry::of(&record, None, None, None).map(|entry| SessionEntry { state, ..entry })
+                SessionEntry::of(&record, None, None).map(|entry| SessionEntry { state, ..entry })
             };
             let deleting = in_deletion(14, "going", crate::session::ListedState::Deleting);
             let delete_failed = in_deletion(
@@ -4322,7 +4312,7 @@ mod tests {
                     ..entry
                 })
             };
-            let chat_session = in_app(SessionEntry::of(&chatting, None, Some(info.clone()), None));
+            let chat_session = in_app(SessionEntry::of(&chatting, None, Some(info.clone())));
             (
                 [
                     live,
@@ -4668,35 +4658,67 @@ mod tests {
                 ])
                 .to_string()
             }),
+            ("drafts.json", {
+                use crate::{
+                    daemon::{DraftAnswer, DraftNow, NewSessionDraft, ShownDraft, ShownDrafts},
+                    session::{Draft, DraftKey, DraftTarget},
+                };
+                let key = |key: &str| DraftKey::parse(key).unwrap();
+                let new = ShownDraft::NewSession(NewSessionDraft {
+                    project: app_project(),
+                    draft: Draft {
+                        key: key("new-1"),
+                        text: MessageText::read("/task #12 Fix login in [file: src/auth/login.rs] "),
+                        images: vec![crate::session::attachments::Attachment {
+                            id: "0f3a".into(),
+                            mime_type: crate::session::attachments::ImageType::Png,
+                            size: 2048,
+                        }],
+                        target: DraftTarget::NewSession {
+                            project: crate::project::identity::ProjectOnHost {
+                                id: app_project().id,
+                                host: "0123456789abcdef0123456789abcdef".into(),
+                            },
+                            checkout: crate::session::NewCheckout::NewWorker,
+                            runtime: SessionRuntime::Sandbox,
+                            item: Some(crate::relations::TrackerItem {
+                                id: "github:me/app#12".parse().unwrap(),
+                                reference: Some("#12".into()),
+                                title: "Fix login".into(),
+                                url: None,
+                            }),
+                            choice: Default::default(),
+                            gates: Default::default(),
+                        },
+                        updated_at: 6,
+                    },
+                });
+                let typed = |text: &str| {
+                    ShownDraft::Session(Draft {
+                        key: key("composer-7"),
+                        text: MessageText::read(text),
+                        images: Vec::new(),
+                        target: DraftTarget::Session { session: 7 },
+                        updated_at: 4,
+                    })
+                };
+                // As `apps/drafts.rs` sends them: all, then one that changed, and one that's gone.
+                let mut all = json!(ShownDrafts {
+                    drafts: vec![typed("and then"), new],
+                    revision: 12,
+                });
+                all["type"] = json!("drafts");
+                let change = |now, revision| DraftAnswer { now, revision }.in_reply(json!({"type": "draft"}));
+                let changed = DraftNow::Draft(Box::new(typed("and then look")));
+                let gone = DraftNow::Gone {
+                    draft: Some(key("composer-7")),
+                    session: Some(7),
+                };
+                json!([all, change(changed, 13), change(gone, 14)]).to_string()
+            }),
             (
                 "sessions.json",
-                json!({"type":"sessions","sessions":entries,"drafts":[crate::daemon::NewSessionDraft { project: app_project(), draft: crate::session::Draft {
-                    key: crate::session::DraftKey::parse("new-1").unwrap(),
-                    text: MessageText::read("/task #12 Fix login in [file: src/auth/login.rs] "),
-                    images: vec![crate::session::attachments::Attachment {
-                        id: "0f3a".into(),
-                        mime_type: crate::session::attachments::ImageType::Png,
-                        size: 2048,
-                    }],
-                    target: crate::session::DraftTarget::NewSession {
-                        project: crate::project::identity::ProjectOnHost {
-                            id: app_project().id,
-                            host: "0123456789abcdef0123456789abcdef".into(),
-                        },
-                        checkout: crate::session::NewCheckout::NewWorker,
-                        runtime: SessionRuntime::Sandbox,
-                        item: Some(crate::relations::TrackerItem {
-                            id: "github:me/app#12".parse().unwrap(),
-                            reference: Some("#12".into()),
-                            title: "Fix login".into(),
-                            url: None,
-                        }),
-                        choice: Default::default(),
-                        gates: Default::default(),
-                    },
-                    updated_at: 6,
-                }}],
-                "draft_revision": 12,
+                json!({"type":"sessions","sessions":entries,
                 // Epic #10, headed by its chat 3, with its own earlier session 7, its Task #12's session 8, and parent
                 // Task #13 (no chat yet) with its own session 9 and its subtask's session 10, nested.
                 "groups": [crate::session::groups::SessionGroup {

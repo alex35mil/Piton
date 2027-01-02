@@ -22,6 +22,10 @@ pub struct ViewEnvelope {
 pub enum ViewRequest {
     #[serde(rename = "sessions.list")]
     SessionsList,
+    /// Every draft the apps show: `{drafts, revision}`. Also pushed as a `drafts` line after `sessions.subscribe`, then each
+    /// change as a `draft` line.
+    #[serde(rename = "drafts.list")]
+    DraftsList,
     /// Daemon-wide state (keep-awake, settings). Also pushed as `daemon` lines after `sessions.subscribe`, on change.
     #[serde(rename = "daemon.state")]
     DaemonState,

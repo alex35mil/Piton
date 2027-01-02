@@ -770,22 +770,11 @@ impl Daemon {
         let mut projects = self.session_projects();
         // One that isn't saved, or has none, is listed under what's at its path.
         let mut at_path = BTreeMap::new();
-        let drafts = self.drafts.all();
-        let draft_of = |key: SessionKey| {
-            drafts
-                .iter()
-                .find(|d| d.target.session() == Some(key))
-                .map(session::ListedDraft::from)
-        };
+        let drafts = self.drafts.sessions();
         records
             .iter()
             .filter_map(|r| {
-                let mut entry = SessionEntry::of(
-                    r,
-                    current.get(&r.key).cloned(),
-                    live.get(&r.key).cloned(),
-                    draft_of(r.key),
-                )?;
+                let mut entry = SessionEntry::of(r, current.get(&r.key).cloned(), live.get(&r.key).cloned())?;
                 // A chat's session shows its chat's messages, which it takes.
                 let recipient = match r.owner {
                     session::Owner::Chat { chat } => crate::messages::Recipient::Chat { chat },
@@ -799,6 +788,7 @@ impl Daemon {
                         .clone()
                 });
                 entry.messages_waiting = waiting.total;
+                entry.draft = drafts.contains(&r.key);
                 entry.unread = unread.contains(&r.key);
                 entry.flag = flags.remove(&r.key);
                 entry.previews = previews.get(&r.key).copied();

@@ -58,7 +58,7 @@ struct SessionCard: View {
             RuntimeMark(runtime: session.runtime)
             if session.flag == nil, let clients = session.live?.clients, clients > 0 { ClientsMark(count: clients) }
         } trailing: {
-            if session.draft != nil { DraftMark() }
+            if session.hasDraft { DraftMark() }
         }
     }
 
@@ -72,7 +72,7 @@ struct SessionCard: View {
                 .frame(
                     minWidth: session.flag == nil ? nil : typography.points(.sessionCardTitle) * 4, alignment: .leading)
             Spacer(minLength: 0)
-            if session.draft != nil { DraftMark().font(typography.data(.caption)) }
+            if session.hasDraft { DraftMark().font(typography.data(.caption)) }
             if let flag = session.flag {
                 FlagBadge(flag: flag, form: .short)
                     .keepsLineHeight()
@@ -99,7 +99,7 @@ struct SessionCard: View {
                 .layoutPriority(1)
             Spacer(minLength: theme.space.s)
             HStack(spacing: theme.space.s + 2) {
-                if session.draft != nil { DraftMark() }
+                if session.hasDraft { DraftMark() }
                 RuntimeMark(runtime: session.runtime)
                 if !session.isStopped { StatusDot(state: session.state) }
                 if let at = session.messageAt { LastMessage(at: at).lineLimit(1) }

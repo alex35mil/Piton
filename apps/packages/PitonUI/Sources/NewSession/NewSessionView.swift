@@ -103,40 +103,13 @@ struct NewSessionView: View {
         }
         // The host's copy of this prompt: submitted elsewhere, it's that session now; deleted or emptied elsewhere, the
         // box empties and keeps its project and choices.
-        .onChange(of: hostState) { _, state in follow(state) }
+        .onChange(of: store.newSessionDraft(draft.key)) { _, host in
+            if let session = draft.follow(host, images: images) { created(.session(session)) }
+        }
         .onChange(of: draft.target) { _, target in
             guard case .newSession(let saved) = target else { return }
             prompt.session = saved
             images.target = target
-        }
-    }
-
-    /// What the host has for this prompt's key.
-    private enum HostState: Equatable {
-        case draft(text: MessageText, images: [DraftImage], target: DraftTarget)
-        /// Submitted (here or on another device): the session it created.
-        case session(SessionKey)
-        case none
-    }
-
-    private var hostState: HostState {
-        if let saved = store.drafts.first(where: { $0.key == draft.key }) {
-            return .draft(text: saved.text, images: saved.images, target: saved.target)
-        }
-        if let session = store.sessions.first(where: { $0.draft?.key == draft.key }) { return .session(session.key) }
-        return .none
-    }
-
-    private func follow(_ state: HostState) {
-        switch state {
-        case .draft(let text, let saved, let target):
-            draft.followTarget(target)
-            draft.follow(text)
-            images.follow(saved)
-        case .session(let key): created(.session(key))
-        case .none:
-            draft.follow(nil)
-            images.follow(nil)
         }
     }
 

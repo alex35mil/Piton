@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { configHome, liveSession, newSession, plainOf, projectID } from "./config.mjs";
+import { boxDraft, configHome, liveSession, newSession, plainOf, projectID } from "./config.mjs";
 import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const connect = (ctx) => viewClient(join(ctx.dir, "state/piton.sock"));
@@ -233,13 +233,13 @@ await runCases({
         c = connect(ctx);
         const after = await kept();
         assert.deepEqual(after, before);
-        assert.equal(plainOf(after[1].draft.text), "the prompt of Failed");
+        assert.equal(plainOf((await boxDraft(c, failed)).text), "the prompt of Failed");
         await settled(c, live);
         assert.deepEqual([await piFile(c, live), basename((await entry(c, live)).workspace)], [file, "work"]);
         const cut = await entry(c, waiting);
         assert.deepEqual([cut.state, cut.step, cut.error.kind], ["failed", "worker", "interrupted"], JSON.stringify(cut));
         assert.deepEqual([cut.checkout, cut.workspace, cut.choice.thinking], [{ kind: "new_worker" }, undefined, "low"]);
-        assert.deepEqual([cut.gates, plainOf(cut.draft.text)], [gates, "the prompt of Waiting"]);
+        assert.deepEqual([cut.gates, plainOf((await boxDraft(c, waiting)).text)], [gates, "the prompt of Waiting"]);
         checkout.release();
         const past = (await history(ctx, c)).map((s) => [s.kind, s.key, s.worker]);
         assert.deepEqual(past.sort(), [["archived", archived, "gone"], ["session", stopped, undefined]]);
@@ -371,7 +371,7 @@ await runCases({
         c = connect(ctx);
         const next = await idle(ctx, c, "Next");
         assert.ok(next > highest, String(next));
-        const drafts = (await c.req("sessions.list")).drafts.map((d) => plainOf(d.text)).sort();
+        const drafts = (await c.req("drafts.list")).drafts.map((d) => plainOf(d.text)).sort();
         assert.deepEqual(drafts, ["kept 1", "kept 2", "kept 3"]);
         assert.match(readFileSync(await piFile(c, next), "utf8"), /hello from Next/);
         c.close();

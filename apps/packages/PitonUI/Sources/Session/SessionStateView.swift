@@ -22,10 +22,11 @@ struct SessionStateView: View {
         self.session = session
         switch session.state {
         case .creating(.first, _), .failed(.first, _, _, _):
+            let host = store.draft(of: session.key)
             let draft = PromptDraft(
-                store: store, target: .session(session.key), key: session.draft?.key ?? UUID().uuidString,
-                existing: session.draft?.text)
-            let images = DraftImages(store: store, draft: draft, attached: session.draft?.images ?? [])
+                store: store, target: .session(session.key), key: host?.key ?? UUID().uuidString,
+                existing: host?.text)
+            let images = DraftImages(store: store, draft: draft, attached: host?.images ?? [])
             _box = State(initialValue: (draft, images))
         case .creating(.resume, _), .failed(.resume, _, _, _), .live, .stopped, .deleting, .deleteFailed, .clearFailed:
             _box = State(initialValue: nil)
@@ -61,10 +62,10 @@ struct SessionStateView: View {
         }
         .promptArea()
         // The host's draft, under whichever device's box made it: the box joins it (`PromptDraft.follow`).
-        .onChange(of: session.draft.map { HostDraft(key: $0.key, text: $0.text) }) { _, host in
+        .onChange(of: store.draft(of: session.key).map { HostDraft(key: $0.key, text: $0.text) }) { _, host in
             draft?.follow(session: host)
         }
-        .onChange(of: session.draft?.images) { _, images in box?.images.follow(images) }
+        .onChange(of: store.draft(of: session.key)?.images) { _, images in box?.images.follow(images) }
     }
 
     private var models: ModelSetting {

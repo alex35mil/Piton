@@ -42,8 +42,7 @@
             continuation.yield(try JSONEncoder().encode(reply))
             if type == "sessions.subscribe" {
                 let sessions: JSON = .object([
-                    "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]),
-                    "draft_revision": .integer(0), "groups": .array([]),
+                    "type": .string("sessions"), "sessions": .array([]), "groups": .array([]),
                 ])
                 continuation.yield(try JSONEncoder().encode(sessions))
             }

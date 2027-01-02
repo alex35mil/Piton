@@ -22,7 +22,7 @@ import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
 import { projectID } from "./config.mjs";
-import { newSession, piton, pitonArgs, startOf } from "./config.mjs";
+import { newDrafts, newSession, piton, pitonArgs, startOf } from "./config.mjs";
 import { said } from "./questions.mjs";
 import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
@@ -357,7 +357,7 @@ await runCases({
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const draft = await cli(ctx, ["start", worker, "--draft", "--prompt", "here"]);
         assert.equal(draft.code, 0, draft.err);
-        const saved = (await c.req("sessions.list")).drafts[0];
+        const saved = (await c.req("drafts.list")).drafts[0];
         assert.deepEqual(saved.target.checkout, { kind: "worker", name: basename(worker) });
         await c.req("draft.save", { draft: saved.key, target: saved.target, text: "", at: Date.now() + 1000 });
         const { key, token, relay } = await piSession(c, ctx.source, { worker: basename(worker) });
@@ -624,7 +624,7 @@ await runCases({
         const sent = await c.reqRaw("session.create", { draft: "kept", expected: draft.target });
         assert.equal(sent.ok, false, JSON.stringify(sent));
         assert.match(sent.error, /repo\.workers\/fix is not a directory/);
-        assert.ok((await c.req("sessions.list")).drafts.some((d) => d.key === "kept"));
+        assert.ok((await newDrafts(c)).some((d) => d.key === "kept"));
         const second = await worker();
         await remove(second, false);
         assert.deepEqual(await history(), [first.key, second.key]);
@@ -1266,6 +1266,10 @@ await runCases({
         assert.doesNotMatch(JSON.stringify([check, now]), /not sent yet|something else/);
         assert.deepEqual(await c.req("worker.delete", { path: box, seen: now.seen }), { state: "deleting" });
         await eventually(() => !existsSync(box), "it's still there");
+        // The archived session keeps its draft, and no app gets what it has no box for.
+        assert.ok((await archivedSessions(c, ctx)).includes(key));
+        assert.equal(sql(ctx, "SELECT key FROM drafts"), "typed");
+        assert.deepEqual((await c.req("drafts.list")).drafts, []);
         c.close();
     },
 
@@ -1574,7 +1578,7 @@ await runCases({
             await moment.next();
             const sent = await c.reqRaw("session.create", { draft: key, expected: draft.target });
             const removed = await removing;
-            const { drafts } = await c.req("sessions.list");
+            const drafts = await newDrafts(c);
             moment.came(sent.ok);
             if (sent.ok) {
                 changes++;
@@ -1633,7 +1637,7 @@ await runCases({
         assert.ok(existsSync(path), "the deletion still waited");
         await eventually(async () => !existsSync(path) && !(await listedSession(c, key)), "it isn't over");
         assert.deepEqual((await archivedSessions(c, ctx)).sort(), [stopped, key].sort());
-        assert.ok((await c.req("sessions.list")).drafts.some((d) => d.key === "kept"), "the prompt is still there");
+        assert.ok((await newDrafts(c)).some((d) => d.key === "kept"), "the prompt is still there");
         assert.ok(existsSync(copy));
         c.close();
     },
@@ -1711,7 +1715,7 @@ await runCases({
             await eventually(async () => (await cli(ctx, ["worker", "delete", path, "--force"])).code === 0, "it can't be deleted");
             await eventually(async () => (await listedSession(c, key))?.state !== "creating", "it starts for ever");
             const now = await listedSession(c, key);
-            const kept = now ? now.draft?.text !== undefined || fileOfSession(ctx, key) !== "" : (await archivedSessions(c, ctx)).includes(key);
+            const kept = now ? now.draft === true || fileOfSession(ctx, key) !== "" : (await archivedSessions(c, ctx)).includes(key);
             assert.ok(kept || !now, `round ${round}: ${JSON.stringify(now)}`);
             console.log(`     its worker deleted as it was made: ${now ? `${now.state}, ${now.message ?? ""}` : kept ? "archived" : "removed with its worker"}`);
             if (now) await c.reqRaw("session.discard", { session: key });

@@ -658,7 +658,7 @@ await runCases({
         await allow(ctx, app);
         assert.deepEqual(await listed(), mine, "they're there again");
         assert.equal((await entry(c, session)).state, "stopped");
-        assert.ok((await c.req("sessions.list")).drafts.some((draft) => draft.key === "kept"), "its draft is kept");
+        assert.ok((await c.req("drafts.list")).drafts.some((draft) => draft.key === "kept"), "its draft is kept");
         await check();
         put(ctx, app, "theirs", "mine");
         assert.deepEqual(await c.req("worker.delete", { path: parent, seen: await check() }), { state: "deleting" });

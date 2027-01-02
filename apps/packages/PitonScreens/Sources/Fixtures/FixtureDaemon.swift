@@ -8,6 +8,8 @@ struct FixtureData: Sendable {
     var daemon: JSON
     /// The `sessions` line.
     var sessions: JSON
+    /// The drafts of the `drafts` line.
+    var drafts: [JSON] = []
     /// What watching a session sends, by its key: its `snapshot`, then its `context`.
     var watched: [SessionKey: [JSON]] = [:]
     /// The data a request gets, by its type.
@@ -65,7 +67,9 @@ actor FixtureDaemon: Transport {
         }
         push(["type": "reply", "id": id, "ok": true, "data": answer])
         switch type {
-        case "sessions.subscribe": push(data.sessions)
+        case "sessions.subscribe":
+            push(["type": "drafts", "drafts": .array(data.drafts), "revision": 0])
+            push(data.sessions)
         case "session.watch":
             guard let key = request["session"]?.uint64 else { return }
             for line in data.watched[SessionKey(key)] ?? [] { push(line) }

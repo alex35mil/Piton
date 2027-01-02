@@ -996,15 +996,13 @@ mod tests {
     fn entry(key: SessionKey, project: &str, state: ListedState) -> SessionEntry {
         SessionEntry {
             state,
-            ..SessionEntry::of(&record(key, project, stopped()), None, None, None).unwrap()
+            ..SessionEntry::of(&record(key, project, stopped()), None, None).unwrap()
         }
     }
 
     /// A listed state as the list builds it from `placement`.
     fn listed(placement: session::Placement) -> ListedState {
-        SessionEntry::of(&record(1, "/p", placement), None, None, None)
-            .unwrap()
-            .state
+        SessionEntry::of(&record(1, "/p", placement), None, None).unwrap().state
     }
 
     fn live(status: SessionStatus) -> ListedState {

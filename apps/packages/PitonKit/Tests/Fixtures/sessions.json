@@ -36,15 +36,7 @@
       "pid": 4242,
       "pi_id": "01a1-session",
       "pi_file": "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl",
-      "draft": {
-        "key": "composer-7",
-        "text": [
-          {
-            "text": "and then"
-          }
-        ],
-        "updated_at": 4
-      },
+      "draft": true,
       "created_at": 1,
       "updated_at": 2,
       "message_at": 1700000000500,
@@ -102,15 +94,7 @@
       "state": "creating",
       "run": "first",
       "step": "title",
-      "draft": {
-        "key": "first-8",
-        "text": [
-          {
-            "text": "/task #12 Fix login "
-          }
-        ],
-        "updated_at": 4
-      },
+      "draft": true,
       "created_at": 1,
       "updated_at": 2
     },
@@ -156,15 +140,7 @@
           }
         ]
       },
-      "draft": {
-        "key": "first-9",
-        "text": [
-          {
-            "text": "go"
-          }
-        ],
-        "updated_at": 4
-      },
+      "draft": true,
       "created_at": 1,
       "updated_at": 2
     },
@@ -214,15 +190,7 @@
         }
       },
       "message": "updating the new worker /Users/me/Projects/app.workers/fix-login to origin/main (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) changes protected files, which the sandbox can't write: .pi/settings.json",
-      "draft": {
-        "key": "first-10",
-        "text": [
-          {
-            "text": "go"
-          }
-        ],
-        "updated_at": 4
-      },
+      "draft": true,
       "created_at": 1,
       "updated_at": 2
     },
@@ -397,60 +365,6 @@
       "updated_at": 2
     }
   ],
-  "drafts": [
-    {
-      "key": "new-1",
-      "text": [
-        {
-          "text": "/task #12 Fix login in "
-        },
-        {
-          "reference": {
-            "kind": "file",
-            "path": "src/auth/login.rs"
-          }
-        },
-        {
-          "text": " "
-        }
-      ],
-      "images": [
-        {
-          "id": "0f3a",
-          "mime_type": "image/png",
-          "size": 2048
-        }
-      ],
-      "target": {
-        "kind": "new_session",
-        "project": {
-          "id": 1,
-          "host": "0123456789abcdef0123456789abcdef"
-        },
-        "checkout": {
-          "kind": "new_worker"
-        },
-        "runtime": "sandbox",
-        "item": {
-          "id": "github:me/app#12",
-          "reference": "#12",
-          "title": "Fix login"
-        },
-        "gates": {
-          "plan": false,
-          "submit": true,
-          "ship": true
-        }
-      },
-      "updated_at": 6,
-      "project": {
-        "id": 1,
-        "name": "app",
-        "path": "/Users/me/Projects/app"
-      }
-    }
-  ],
-  "draft_revision": 12,
   "groups": [
     {
       "parent": {

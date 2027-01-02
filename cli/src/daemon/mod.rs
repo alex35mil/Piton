@@ -79,7 +79,7 @@ pub use self::{
     conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     depots::folder as depot_folder,
-    drafts::{SentDraft, TargetRequest as DraftTargetRequest},
+    drafts::{Answer as DraftAnswer, Changes, SentDraft, ShownDrafts, TargetRequest as DraftTargetRequest},
     failed_starts::RetryRefusal,
     merge_queue::MergeTurn,
     messages::Sent as MessageSent,
@@ -106,7 +106,7 @@ pub use self::{
         Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
         Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
     },
-    drafts::NewSessionDraft,
+    drafts::{NewSessionDraft, Now as DraftNow, ShownDraft},
     project_apps::Holder,
     projects::{
         OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
@@ -396,6 +396,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
     let preview_files = crate::previews::Files::new(&config.state_dir());
     let versions = crate::browser::Versions::new(&config.state_dir());
+    let list_changed = tokio::sync::broadcast::channel(64).0;
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),
         app_settings: Mutex::new(app_settings),
@@ -404,11 +405,11 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         sessions: Mutex::new(BTreeMap::new()),
         records: route::Records::default(),
         exits: Mutex::new(route::Exits::default()),
-        drafts: drafts::Drafts::default(),
+        drafts: drafts::Drafts::new(list_changed.clone()),
         next_key: AtomicU64::new(first_session_key()),
         next_client: AtomicU64::new(1),
         status_changed: Arc::new(Notify::new()),
-        list_changed: tokio::sync::broadcast::channel(64).0,
+        list_changed,
         local_notifications: tokio::sync::broadcast::channel(64).0,
         host_id,
         state: Arc::new(Mutex::new(state)),

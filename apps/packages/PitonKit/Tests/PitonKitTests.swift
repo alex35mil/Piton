@@ -1003,6 +1003,34 @@ private let decoder = JSONDecoder()
             == .notification(.handled(host: "h", session: 7, at: 5)))
 }
 
+@Test func decodesDrafts() throws {
+    let lines = try decoder.decode([Incoming].self, from: fixture("drafts.json"))
+    guard lines.count == 3, case .drafts(let all) = lines[0], case .draft(let changed) = lines[1],
+        case .draft(let gone) = lines[2]
+    else {
+        Issue.record("not all of them, a change, and one that's gone: \(lines)")
+        return
+    }
+    // A live session's composer, and a session not created yet with its project.
+    #expect(all.revision == 12 && all.drafts.map(\.key) == ["composer-7", "new-1"])
+    let (box, new) = (all.drafts[0], all.drafts[1])
+    #expect(box.session == 7 && box.text == "and then" && box.images == [] && box.project == nil)
+    #expect(new.session == nil && new.project == ProjectRef(id: 1, name: "app", path: "/Users/me/Projects/app"))
+    #expect(
+        new.target
+            == NewSession(
+                project: .known(1, host: "0123456789abcdef0123456789abcdef"), checkout: .newWorker, runtime: .sandbox,
+                item: SessionItem(id: "github:me/app#12", reference: "#12", title: "Fix login")
+            ).target)
+    #expect(new.images == [DraftImage(id: "0f3a", mimeType: "image/png", size: 2048)])
+    guard case .kept(let draft) = changed.now else {
+        Issue.record("not kept: \(changed.now)")
+        return
+    }
+    #expect(draft.key == box.key && draft.text == "and then look" && changed.revision == 13)
+    #expect(gone == DraftAnswer(.gone(draft: "composer-7", session: 7), revision: 14))
+}
+
 @Test func decodesSessionsAndReplies() throws {
     guard case .sessions(let list) = try decoder.decode(Incoming.self, from: fixture("sessions.json")) else {
         Issue.record("not a session list")
@@ -1031,7 +1059,7 @@ private let decoder = JSONDecoder()
     #expect(live.title == "Fix login")
     #expect(live.checkout == .worker(name: "fix-login"))
     #expect(live.project == ProjectRef(id: 1, name: "app", path: "/Users/me/Projects/app"))
-    #expect(live.draft?.text == "and then")
+    #expect(live.hasDraft && !sessions[4].hasDraft, "absent: none")
     #expect(live.messageAt == 1_700_000_000_500, "when its conversation last moved")
     #expect(sessions[1].messageAt == nil, "none before its first message")
     #expect(live.messagesWaiting == 2, "other agents' messages its pi doesn't have yet")
@@ -1051,19 +1079,7 @@ private let decoder = JSONDecoder()
     #expect(SessionFlag(key: "on_hold", kind: nil, note: "later").text == "Removed Flag: later")
     #expect(SessionFlag(key: "on_hold", kind: kind).text == "On Hold")
     #expect(sessions[1].state == .creating(run: .first, step: .title))
-    #expect(sessions[1].draft?.text == "/task #12 Fix login ")
     #expect(sessions[1].checkout == .newWorker)
-    // A session not created yet: a draft.
-    #expect(list.drafts.map(\.key) == ["new-1"])
-    #expect(
-        list.drafts[0].target
-            == NewSession(
-                project: .known(1, host: "0123456789abcdef0123456789abcdef"), checkout: .newWorker, runtime: .sandbox,
-                item: SessionItem(id: "github:me/app#12", reference: "#12", title: "Fix login")
-            ).target)
-    // A draft's images are listed with it.
-    #expect(list.drafts[0].images == [DraftImage(id: "0f3a", mimeType: "image/png", size: 2048)])
-    #expect(sessions[1].draft?.images == [])
     // A first run's chosen model and level until it launches; nothing chosen is pi's defaults.
     #expect(sessions[1].choice == .defaults)
     #expect(
@@ -1107,7 +1123,6 @@ private let decoder = JSONDecoder()
     #expect(list.chats[2].subject.rotates == false)
     #expect(sessions[2].state == .creating(run: .first, step: .launch))
     #expect(sessions[2].checkout == .source)
-    #expect(sessions[3].draft?.text == "go")
     guard case .failed(.first, .worker, .worker(let files?), let message) = sessions[3].state else {
         Issue.record("a failed new worker: \(sessions[3].state)")
         return

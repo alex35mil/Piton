@@ -9,6 +9,7 @@
 //! the pushed session list.
 
 mod chats;
+mod drafts;
 mod previews;
 mod protocol;
 mod pushed;
@@ -70,6 +71,10 @@ pub async fn serve(
         let daemon = daemon.clone();
         pushed::Pushed::new(move || pushed_lines(&daemon, device))
     };
+    let mut drafts = {
+        let (all, one) = (daemon.clone(), daemon.clone());
+        drafts::Drafts::new(move || all.follow_drafts(), move |change| one.shown_change(change))
+    };
     // The app's own id for its device, once it registered for notifications.
     let mut notified: Option<String> = None;
     let changed = daemon.status_changed_broadcast();
@@ -93,6 +98,15 @@ pub async fn serve(
                 };
                 let id = envelope.id.clone();
                 let subscribes = matches!(envelope.request, ViewRequest::SessionsSubscribe);
+                // Saved at each pause in typing, and told by itself: the list is, when it changes its marks.
+                let of_a_draft = matches!(
+                    envelope.request,
+                    ViewRequest::DraftSave { .. }
+                        | ViewRequest::DraftAttach { .. }
+                        | ViewRequest::DraftDetach { .. }
+                        | ViewRequest::DraftImage { .. }
+                        | ViewRequest::DraftRetarget { .. }
+                );
                 dealt_with(&daemon, notified.as_deref(), &envelope.request);
                 match handle(&daemon, device, name.as_deref(), watcher, &mut watching, &mut notified, &out, envelope.request) {
                     Handled::Now(result) => {
@@ -105,9 +119,18 @@ pub async fn serve(
                         });
                     }
                 }
-                match subscribes {
-                    true => pushed.subscribe(),
-                    false => pushed.changed(),
+                match (subscribes, of_a_draft) {
+                    (true, _) => {
+                        let _ = out.send(drafts.subscribe());
+                        pushed.subscribe();
+                    }
+                    (false, true) => {}
+                    (false, false) => pushed.changed(),
+                }
+            }
+            line = drafts.next() => {
+                if let Some(line) = line {
+                    let _ = out.send(line);
                 }
             }
             _ = changed.recv() => pushed.changed(),
@@ -120,7 +143,8 @@ pub async fn serve(
                 None => pushed.changed(),
             },
             lines = pushed.next() => {
-                for line in lines {
+                // The list may have a session whose first prompt is a change that waits here.
+                for line in drafts.made().into_iter().chain(lines) {
                     let _ = out.send(line);
                 }
             }
@@ -275,7 +299,8 @@ fn handle(
             daemon.set_logging(policy);
             Ok(json!({"state": daemon.state(device)})).into()
         }
-        // The connection pushes the list after the reply (see `serve`).
+        ViewRequest::DraftsList => Ok(json!(daemon.follow_drafts().0)).into(),
+        // The connection pushes the drafts and the list after the reply (see `serve`).
         ViewRequest::SessionsSubscribe => Ok(json!({})).into(),
         ViewRequest::WorkspacesTree => {
             let daemon = daemon.clone();
@@ -1318,15 +1343,11 @@ fn checked_project(
 /// worked out in the background and kept (`daemon/chats/shown_defaults.rs`).
 fn sessions_value(daemon: &Arc<Daemon>) -> Value {
     crate::processes::open_files::without_programs("the session list", || {
-        // Before any draft is read: the list has every change up to it, and may have later ones.
-        let draft_revision = daemon.draft_revision();
         let sessions = daemon.session_entries();
         let chats = daemon.chat_entries();
         let groups = daemon.session_groups(&sessions, &chats);
         json!({
             "sessions": sessions,
-            "drafts": daemon.new_session_drafts(),
-            "draft_revision": draft_revision,
             "groups": groups,
             "chats": chats,
         })

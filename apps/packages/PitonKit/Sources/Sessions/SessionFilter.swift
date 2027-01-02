@@ -237,7 +237,7 @@ struct SessionListFacts: Sendable, Hashable {
         let agent = session.activity
         var criteria: Set<SessionCriterion> = [
             .project(.init(project)), .agent(agent), .unread(session.unread ? .unread : .read),
-            .draft(session.draft == nil ? .absent : .present),
+            .draft(session.hasDraft ? .present : .absent),
             .lastActivity(.init(lastActivity, now: now, calendar: calendar)),
         ]
         if let stage = session.stage { criteria.insert(.stage(stage)) }

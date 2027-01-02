@@ -59,6 +59,8 @@ public final class Store {
     public internal(set) var sessions: [SessionEntry] = []
     /// The drafts of sessions not created yet, newest first.
     public internal(set) var drafts: [Draft] = []
+    /// The drafts of sessions' prompt boxes.
+    private var sessionDrafts: [SessionKey: Draft] = [:]
     /// Sessions under their Epic or parent Task, as the daemon groups them.
     public internal(set) var sessionGroups: [SessionGroup] = []
     /// The chats: the app's first, then by name, as the daemon lists them.
@@ -129,8 +131,8 @@ public final class Store {
     @ObservationIgnored private var pendingMarkdown: [String: MarkdownDocument] = [:]
     /// Prompt boxes' text saves the host hasn't answered, the last one per draft key; see `saveDraft`.
     var unsavedDrafts: [UnsavedDraft] { unsentWork.texts }
-    /// What the host answered about drafts that the session list doesn't have yet: put over each list.
-    @ObservationIgnored private var draftAnswers = DraftAnswers()
+    /// Every draft as the host has it: what `drafts` and `sessionDrafts` show.
+    @ObservationIgnored private var hostDrafts = HostDrafts()
     /// Writes the unsent work to the device, off the main thread.
     private let writer: UnsentWriter
     /// Loading what an earlier run left: nothing is delivered before it's in.
@@ -1420,6 +1422,19 @@ public final class Store {
         try await require().retargetDraft(key: key, target: target)
     }
 
+    /// What the host has for the key of a new session's box.
+    public func newSessionDraft(_ key: String) -> NewSessionDraft {
+        if let draft = drafts.first(where: { $0.key == key }) { return .draft(draft) }
+        guard let (session, draft) = sessionDrafts.first(where: { $0.value.key == key }) else { return .none }
+        if sessions.contains(where: { $0.key == session }) { return .session(session) }
+        // A parent's chat took it as its first prompt; else the line that says it's submitted came before the list with its
+        // session.
+        return chat(running: session) == nil ? .draft(draft) : .none
+    }
+
+    /// What a session's prompt box holds on the host.
+    public func draft(of session: SessionKey) -> Draft? { sessionDrafts[session] }
+
     /// Creates the session a saved new-session draft is for: its outcome (a session, or the repository's trust question
     /// first); throws when it failed.
     public func createSession(draft: String, expected: DraftTarget) async throws -> CreateOutcome {
@@ -1995,31 +2010,52 @@ public final class Store {
             draftAnswered: { [weak self, id = trace.id] in self?.take($0, over: id) })
     }
 
-    /// What the host answered about a draft, over `connection`: every box and list shows it from now on, and no list from
-    /// before it brings the older draft back.
+    /// What the host answered about a draft, over `connection`: every box and list shows it from now on.
     func take(_ answer: DraftAnswer, over connection: String) {
-        guard draftAnswers.connection == connection, draftAnswers.take(answer) else { return }
-        show(sessions, drafts: drafts, chats: chats)
+        guard hostDrafts.connection == connection, hostDrafts.take(answer) else { return }
+        showDrafts()
     }
 
     /// The host at the other end of this connection, once it said so. `daemon` may still be an earlier one's.
     @ObservationIgnored private var connectedHost: String?
 
     /// The connection whose answers about drafts are taken.
-    var draftConnection: String? { draftAnswers.connection }
+    var draftConnection: String? { hostDrafts.connection }
 
-    /// Shows a session list, with what the host answered about drafts since.
-    private func show(_ sessions: [SessionEntry], drafts: [Draft], chats: [ChatEntry]) {
-        var (sessions, drafts, chats) = (sessions, drafts, chats)
-        draftAnswers.put(over: &sessions, drafts: &drafts, chats: &chats)
-        if self.sessions != sessions { self.sessions = sessions }
-        for draft in drafts {
-            guard case .newSession(let session) = draft.target, let project = draft.project,
-                promptProjects[session.project] != project
-            else { continue }
-            promptProjects[session.project] = project
+    /// Shows the drafts as the host has them.
+    private func showDrafts() {
+        var (new, boxes): ([Draft], [SessionKey: Draft]) = ([], [:])
+        for draft in hostDrafts.drafts {
+            switch draft.target {
+            case .session(let session): boxes[session] = draft
+            case .newSession(let session):
+                new.append(draft)
+                if let project = draft.project, promptProjects[session.project] != project {
+                    promptProjects[session.project] = project
+                }
+            }
         }
-        if self.drafts != drafts { self.drafts = drafts }
+        new.sort { ($0.updatedAt, $1.key) > ($1.updatedAt, $0.key) }
+        if drafts != new { drafts = new }
+        if sessionDrafts != boxes { sessionDrafts = boxes }
+        // A session without a title goes by its draft.
+        show(sessions, chats: chats)
+    }
+
+    /// Shows the list's sessions and chats, those without a title by their draft's first line.
+    private func show(_ sessions: [SessionEntry], chats: [ChatEntry]) {
+        func named(_ entry: SessionEntry) -> SessionEntry {
+            var entry = entry
+            entry.promptLine = entry.title == nil ? sessionDrafts[entry.key]?.text.firstLine : nil
+            return entry
+        }
+        let sessions = sessions.map(named)
+        let chats = chats.map { chat in
+            var chat = chat
+            chat.session = chat.session.map(named)
+            return chat
+        }
+        if self.sessions != sessions { self.sessions = sessions }
         if self.chats != chats { self.chats = chats }
     }
 
@@ -2062,7 +2098,7 @@ public final class Store {
                     trace.record("connect.transport_ready elapsed=\(started.duration(to: .now))")
                 }
                 self.connection = connection
-                draftAnswers = DraftAnswers(connection: trace.id)
+                hostDrafts = HostDrafts(connection: trace.id, showing: hostDrafts.drafts)
                 connectedHost = nil
                 unsentWork.release()
                 try await prepare(connection, trace: trace, started: started)
@@ -2136,8 +2172,7 @@ public final class Store {
     private func apply(_ event: Connection.Event) {
         switch event {
         case .sessions(let list):
-            draftAnswers.list(at: list.draftRevision)
-            show(list.sessions.sorted(by: Self.order), drafts: list.drafts, chats: list.chats)
+            show(list.sessions.sorted(by: Self.order), chats: list.chats)
             sessionGroups = list.groups
             // A watched or kept session that isn't live any more (stopped, gone) has no view to follow: the screen
             // shows its state instead, and watches again when it's live, from a snapshot (its pi's view is new).
@@ -2149,6 +2184,12 @@ public final class Store {
                 forget(key)
             }
             diagnostics.record("list.applied \(Diagnostics.summary(list))")
+        case .drafts(let all):
+            hostDrafts.receive(all)
+            showDrafts()
+        case .draft(let change):
+            hostDrafts.receive(change)
+            showDrafts()
         case .session(let model):
             guard watchers[model.session] != nil else { return }
             if models[model.session] == nil {

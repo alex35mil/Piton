@@ -119,27 +119,28 @@ public enum Reply: Sendable, Hashable {
     }
 }
 
-/// The session list: every session, the drafts of sessions not created yet (newest first), and the chats.
+/// Every draft, of sessions' boxes and of sessions not created yet, as they were at the host's count `revision`
+/// (`DraftAnswer.revision`). Each change after it is a line of its own.
+public struct DraftList: Decodable, Sendable, Hashable {
+    public let drafts: [Draft]
+    public let revision: UInt64
+}
+
+/// The session list: every session and the chats.
 public struct SessionList: Decodable, Sendable, Hashable {
     public let sessions: [SessionEntry]
-    public let drafts: [Draft]
-    /// The host's count of draft changes this list has at least (`DraftAnswer.revision`).
-    public let draftRevision: UInt64
     /// Sessions under their Epic or parent Task, as the daemon groups them.
     public let groups: [SessionGroup]
     /// The chats: the app's first, then by name.
     public let chats: [ChatEntry]
 
     private enum Keys: String, CodingKey {
-        case sessions, drafts, groups, chats
-        case draftRevision = "draft_revision"
+        case sessions, groups, chats
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         sessions = try c.decode([SessionEntry].self, forKey: .sessions)
-        drafts = try c.decodeIfPresent([Draft].self, forKey: .drafts) ?? []
-        draftRevision = try c.decode(UInt64.self, forKey: .draftRevision)
         groups = try c.decodeIfPresent([SessionGroup].self, forKey: .groups) ?? []
         chats = try c.decodeIfPresent([ChatEntry].self, forKey: .chats) ?? []
     }
@@ -259,6 +260,10 @@ public struct SessionGroup: Decodable, Sendable, Hashable, Identifiable {
 public enum Incoming: Sendable, Hashable {
     case reply(Reply)
     case sessions(SessionList)
+    /// Every draft, after subscribing and when this connection fell behind.
+    case drafts(DraftList)
+    /// One draft changed.
+    case draft(DraftAnswer)
     case daemon(DaemonState)
     case snapshot(Snapshot)
     case catchUp(CatchUp)
@@ -282,6 +287,12 @@ extension Incoming: Decodable {
                 self = .reply(.failed(id: id, error: try c.decode(String.self, forKey: .error)))
             }
         case "sessions": self = .sessions(try SessionList(from: decoder))
+        case "drafts": self = .drafts(try DraftList(from: decoder))
+        case "draft":
+            guard let change = try DraftAnswer(reply: try JSON(from: decoder)) else {
+                throw UnknownVariant(kind: "draft line", value: "neither a draft nor gone")
+            }
+            self = .draft(change)
         case "daemon": self = .daemon(try c.decode(DaemonState.self, forKey: .state))
         case "snapshot": self = .snapshot(try Snapshot(from: decoder))
         case "catch_up": self = .catchUp(try CatchUp(from: decoder))

@@ -217,6 +217,7 @@ final class FakeDaemon: @unchecked Sendable {
         send(.object(["type": .string("reply"), "id": id, "ok": .bool(true), "data": .object([:])]))
         switch request["type"]?.string {
         case "sessions.subscribe":
+            send(LongConversation.drafts(sessions.compactMapValues(\.draft)))
             sendSessions()
         case "session.watch":
             guard case .integer(let key)? = request["session"], let session = sessions[SessionKey(key)] else { return }
@@ -339,7 +340,9 @@ struct BenchSession {
         return LongConversation.history(session: key, items[start..<end])
     }
 
-    var entry: JSON { LongConversation.entry(session: key, title: title, status: status, draft: draft) }
+    var entry: JSON {
+        LongConversation.entry(session: key, title: title, status: status, hasDraft: draft != nil)
+    }
 
     /// The `catch_up` line for a client that has `view` up to `seq`, or nil when it needs a snapshot.
     func catchUp(view: ViewID, since seq: Int) -> JSON? {

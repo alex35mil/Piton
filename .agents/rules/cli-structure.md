@@ -51,7 +51,7 @@ every new file.
   `pi/commands.rs`, with its own script, is what a prompt takes after a `/`.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
   daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
-  state a connection is sent as they change), `agent` (a sandboxed
+  state a connection is sent as they change, `apps/drafts.rs` the drafts, each change as that one draft), `agent` (a sandboxed
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
 - **Whose a settings file is** has one owner per step: `config/read/ownership.rs` reads where a file came from (the file system and
   Git), `trust` joins that with what's recorded and the user's answers (`WorkspaceTrust`), and every resolution takes the result

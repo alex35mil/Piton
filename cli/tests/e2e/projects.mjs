@@ -7,7 +7,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { liveSession, plainOf, projectID, projectNow } from "./config.mjs";
+import { boxDraft, liveSession, plainOf, projectID, projectNow } from "./config.mjs";
 import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const socket = (ctx) => join(ctx.dir, "state/piton.sock");
@@ -71,7 +71,7 @@ const repository = (ctx, name) => {
     git(path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", name);
     return path;
 };
-const draftOf = async (c, key) => (await c.req("sessions.list")).drafts.find((d) => d.key === key);
+const draftOf = async (c, key) => (await c.req("drafts.list")).drafts.find((d) => d.key === key);
 const refusal = async (c, type, params) => {
     const reply = await c.reqRaw(type, params);
     assert.equal(reply.ok, false, `${type}: ${JSON.stringify(reply)}`);
@@ -113,7 +113,8 @@ await runCases({
         const pictured = await c.req("draft.attach", { draft: "pictured", image: "i2", target: whole(mine), mime_type: "image/png", data: png, at: 4 });
         assert.deepEqual(pictured.draft.target.project, mine);
         const check = async () => {
-            const { drafts, sessions } = await c.req("sessions.list");
+            const { drafts } = await c.req("drafts.list");
+            const { sessions } = await c.req("sessions.list");
             assert.deepEqual(drafts.map((d) => [d.key, d.project.id]).sort(), [["kept", mine.id], ["late", mine.id], ["pictured", mine.id]]);
             assert.deepEqual(sessions, []);
             const elsewhere = /another project's repository is at/;
@@ -172,7 +173,7 @@ await runCases({
             put(path);
             await save(name, whole(mine));
         }
-        assert.equal((await c.req("sessions.list")).drafts.length, 8);
+        assert.equal((await c.req("drafts.list")).drafts.length, 8);
         c.close();
     },
 
@@ -188,7 +189,8 @@ await runCases({
         await ctx.restart();
         c = viewClient(socket(ctx));
         await until(async () => (await entry(c, live.key))?.state === "live", "it didn't resume");
-        const kept = (await entry(c, live.key)).draft;
+        const kept = await boxDraft(c, live.key);
+        assert.equal((await entry(c, live.key)).draft, true, "the list marks it");
         assert.deepEqual([kept.key, plainOf(kept.text), kept.images.length], ["box", "half a reply", 1]);
         assert.equal((await c.req("draft.image", { draft: "box", image: "i1" })).data, png);
         await c.req("draft.save", { draft: "box", target: box, text: "", at: 3 });
@@ -221,7 +223,7 @@ await runCases({
         const image = await c.req("draft.attach", { draft: "picture", image: "i1", target: whole({ path: gone }), mime_type: "image/png", data: png, at: 4 });
         assert.equal(image.draft.project.id, nobodys.project.id, "one for the folder");
         const check = async () => {
-            const { drafts } = await c.req("sessions.list");
+            const { drafts } = await c.req("drafts.list");
             const projects = { one: mine.id, unclear: unclear.project.id, nobodys: nobodys.project.id, picture: nobodys.project.id };
             assert.deepEqual(Object.fromEntries(drafts.map((d) => [d.key, d.project.id])), projects);
             for (const { key, target } of drafts) await refusal(c, "session.create", { draft: key, expected: target });
@@ -283,7 +285,7 @@ await runCases({
         assert.match(await refusal(c, "draft.attach", { draft: "d", image: "i", target: whole(first), mime_type: "image/png", data: png, at: 1 }), elsewhere);
         assert.match(await refusal(c, "session.create", { target: whole(first), text: "for app" }), elsewhere);
         const listed = await c.req("sessions.list");
-        assert.deepEqual([listed.drafts, listed.sessions], [[], []]);
+        assert.deepEqual([(await c.req("drafts.list")).drafts, listed.sessions], [[], []]);
         c.close();
     },
 
@@ -356,7 +358,7 @@ await runCases({
         for (const draft of ["box", "new"]) {
             assert.match(await refusal(c, "session.send", { session: two.key, message_id: `m-${draft}`, text: "look", draft }), /another prompt box's/);
         }
-        assert.equal((await entry(c, one.key)).draft.images.length, 1);
+        assert.equal((await boxDraft(c, one.key)).images.length, 1);
         assert.equal((await draftOf(c, "new")).images.length, 1);
         await c.req("session.send", { session: one.key, message_id: "m-own", text: "look", draft: "box" });
         await until(async () => (await entry(c, one.key)).draft === undefined, "its own isn't sent");
@@ -573,7 +575,7 @@ await runCases({
         assert.equal(sent.ok, false, JSON.stringify(sent));
         assert.match(sent.error, /is a checkout of .* now/);
         const listed = await c.req("sessions.list");
-        assert.deepEqual([listed.sessions, listed.drafts.length], [[], 1], "the draft is kept");
+        assert.deepEqual([listed.sessions, (await c.req("drafts.list")).drafts.length], [[], 1], "the draft is kept");
         assert.deepEqual(clones(), before, "and the worker is as it was made");
         assert.equal((await c.req("project.workers", { project })).workers.length, 2);
         c.close();
@@ -595,7 +597,7 @@ await runCases({
         const before = clone();
         assert.match(before[0], /github:o\/r#1\|main\|present$/);
         const c = viewClient(socket(ctx));
-        const [draft] = (await c.req("sessions.list")).drafts;
+        const [draft] = (await c.req("drafts.list")).drafts;
         assert.equal(draft.project.path, path);
         assert.notEqual(draft.project.id, await projectID(c, ctx.source));
         assert.deepEqual(clone(), before);
@@ -624,7 +626,7 @@ await runCases({
         const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         const attached = await c.req("draft.attach", { draft: "image", image: "i1", target, mime_type: "image/png", data: png, at: 4 });
         assert.deepEqual(attached.draft.target, target);
-        const { drafts } = await c.req("sessions.list");
+        const { drafts } = await c.req("drafts.list");
         assert.deepEqual(drafts.map((d) => d.project.id), [old, old]);
         for (const [type, params] of [
             ["session.create", { draft: "late", expected: target }],
@@ -636,7 +638,7 @@ await runCases({
             assert.match(refused.error, /is a checkout of .* now/, type);
         }
         const listed = await c.req("sessions.list");
-        assert.deepEqual([listed.sessions, listed.drafts.length], [[], 2]);
+        assert.deepEqual([listed.sessions, (await c.req("drafts.list")).drafts.length], [[], 2]);
         assert.deepEqual(clones(), before);
         c.close();
     },
@@ -705,7 +707,7 @@ await runCases({
             const sent = await c.reqRaw("session.create", { draft: "kept", expected: draft.target });
             assert.equal(sent.ok, false, `${why}: ${JSON.stringify(sent)}`);
             const listed = await c.req("sessions.list");
-            assert.deepEqual([listed.sessions, listed.drafts.length], [[], 1], `${why}: the draft is kept`);
+            assert.deepEqual([listed.sessions, (await c.req("drafts.list")).drafts.length], [[], 1], `${why}: the draft is kept`);
         };
         const folders = () => rows(ctx, "SELECT kind, name, state FROM project_folders WHERE path LIKE '%/fix' ORDER BY id");
         assert.equal((await cli(ctx, ["worker", "delete", worker.path, "--json"])).code, 0);
