@@ -317,6 +317,25 @@ await runCases({
         c.close();
     },
 
+    // Nothing starts a subagent yet (#1135), so the rows are put there by hand.
+    async "a subagent is stopped once its session's pi ends, and at the daemon's start"(ctx) {
+        await trust(ctx);
+        const c = connect(ctx);
+        const [one, two] = [await idle(ctx, c, "One"), await idle(ctx, c, "Two")];
+        const runs = (session) =>
+            rows(ctx, `INSERT INTO subagents (session, kind, provider, model, state, started_at) VALUES (${session}, 'review', 'p', 'm', 'running', 1)`);
+        const states = () => rows(ctx, "SELECT session, state, ended_at IS NULL FROM subagents ORDER BY id");
+        runs(one);
+        runs(two);
+        await stop(c, one);
+        await until(() => states()[0] === `${one}|stopped|0`, `still ${states()}`);
+        assert.equal(states()[1], `${two}|running|1`, "another session's goes on");
+        c.close();
+        // One left by a daemon that ended without saying so.
+        await ctx.restart(() => runs(one));
+        assert.deepEqual(states(), [`${one}|stopped|0`, `${two}|stopped|0`, `${one}|stopped|0`]);
+    },
+
     async "a left file deleted from History goes from the database too when pi's folder is a link"(ctx) {
         const folder = join(ctx.dir, "agent/sessions");
         mkdirSync(join(ctx.dir, "elsewhere"));

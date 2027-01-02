@@ -20,7 +20,7 @@ every new file.
   it's checked; it reads and sends nothing, and `state/trackers/copies.rs` keeps what it needs), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
-  them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for; `state/items.rs`,
+  them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for, `review.rs` an attempt's reviews and the rules of their rounds, which `state/reviews.rs` keeps; `state/items.rs`,
   `state/attempts.rs`, and `state/item_blockers.rs` the tables and their
   only writers, in one transaction, since an item, its attempts, and what waits for it change together; `daemon/own_work.rs` which
   of it an agent reaches, the only way from a session to it, and `agent/items.rs` the request), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: what each is about, chain of pi
@@ -48,6 +48,8 @@ every new file.
   default models and the profiles in `models.rs`, over the config type that owns the text
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the
   user's flags, whose keys are made from their names, in `flags.rs`.
+- **A reviewer's report** is `review_report.rs`: the apps' card of any review and an item's reviews share it. An agent that works for a
+  session, such as a reviewer, is `session/subagent.rs`, with `state/subagents.rs` (the table) and `daemon/subagents.rs` (the ones whose pi is gone).
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust. A lookup with pi's SDK before a session runs shares
   `pi/lookup.rs` (running its script, and answers kept until their files change) and `daemon/lookup.rs` (the launch it runs in);

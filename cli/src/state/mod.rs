@@ -13,6 +13,8 @@
 //! - [`trust`]: the user's decisions about repositories' grants, and whose local files are.
 //! - [`items`]: the user's work: items, their comments, labels, order, and the states they had.
 //! - [`attempts`]: the attempts at items: their stages, branches, deliveries, pull requests, and merges.
+//! - [`reviews`]: the reviews of attempts: their rounds, and what each reviewer found.
+//! - [`subagents`]: the agents that work for a session, such as reviewers.
 //! - [`documents`]: the documents of attempts' work folders, with their revisions and conflicts.
 //! - [`item_files`]: the newest version of their other files.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
@@ -32,9 +34,9 @@
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust`, `folder_trust`, `fnox_trust`,
-//! `local_file_sightings`, and `local_file_claims` (`crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
+//! `local_file_sightings`, and `local_file_claims` (`crate::trust`), `sessions`, `subagents`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`, `state_changes`, `session_tracker_items`,
-//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `remote_items` (`crate::work`), `documents`, `document_revisions`, `working_copies`, `document_conflicts`, and `item_files` (`crate::work_files`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, and `chat_archive` (`crate::chat`), `messages`
+//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `review_rounds`, `review_reports`, `blockers`, and `remote_items` (`crate::work`), `documents`, `document_revisions`, `working_copies`, `document_conflicts`, and `item_files` (`crate::work_files`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `project_apps` and
 //! `project_app_host_answers` (`crate::project_apps`), and `merge_queues` (`crate::merge_queue`).
@@ -74,7 +76,17 @@ mod project_apps;
 mod project_moves;
 mod projects;
 mod relations;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "its callers come with the next Tasks of #1070")
+)]
+mod reviews;
 mod sessions;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "its callers come with the next Tasks of #1070")
+)]
+mod subagents;
 mod trackers;
 mod transfer;
 mod trust;

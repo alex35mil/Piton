@@ -22,6 +22,11 @@ mod processes;
 mod project;
 mod project_apps;
 mod relations;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "its callers come with the next Tasks of #1070")
+)]
+mod review_report;
 mod search;
 mod session;
 mod setup;

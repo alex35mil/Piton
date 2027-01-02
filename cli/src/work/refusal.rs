@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use super::item::ItemKind;
-use crate::project::identity::ProjectId;
+use crate::{project::identity::ProjectId, review_report::Signoff};
 
 /// A change that breaks the items' rules. Nothing changed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -120,6 +120,34 @@ pub enum ItemRefusal {
     OnlyUserFinishes,
     #[error("{repository}#{number} is another delivery's pull request")]
     PullRequestTaken { repository: String, number: u64 },
+
+    // Reviews.
+    #[error("no such review round")]
+    UnknownRound,
+    #[error("that round has no reviewer {position}")]
+    UnknownReviewer { position: u32 },
+    #[error("that reviewer isn't running any more")]
+    ReviewerEnded,
+    #[error("that reviewer has no report to answer")]
+    NoReport,
+    #[error("say what changed since the last review")]
+    NewReviewWithoutReason,
+    #[error("{round} blocked, so the next one verifies its fixes: a new review is possible only after that")]
+    FixesNotVerified { round: String },
+    #[error("these reviews are finished ({round}, {}): another one needs what changed since", match signoff {
+        Signoff::Approved => "approved",
+        Signoff::Blocked => "blocked",
+    })]
+    ReviewFinished { round: String, signoff: Signoff },
+    /// An attempt in parts has no branch to review before the next part starts.
+    #[error("no part of it is under way: start the next one first")]
+    BetweenParts,
+    #[error("the review has no finding {id}")]
+    UnknownFinding { id: String },
+    #[error("finding {id} has more than one response")]
+    AnsweredTwice { id: String },
+    #[error("the response to finding {id} doesn't say why")]
+    ResponseWithoutWhy { id: String },
 
     // Blockers.
     #[error("an item can't block itself")]

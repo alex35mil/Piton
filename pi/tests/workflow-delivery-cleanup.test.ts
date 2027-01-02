@@ -33,6 +33,7 @@ import { beginPullRequestCreation } from "../workflows/extensions/integrations/c
 import { pullRequestState } from "../workflows/extensions/integrations/resource-ids/operations.ts"
 import { recordResourceIds } from "../workflows/extensions/integrations/resource-ids/resource-ids.ts"
 import { readEntity, saveEntity } from "../workflows/extensions/__lib/entity.ts"
+import { readReviewCycle } from "../workflows/extensions/__lib/review-rounds.ts"
 import { fixtureToolName, workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { initializeEntity, initializeLocalTask } from "../workflows/extensions/init/entity.ts"
@@ -543,14 +544,26 @@ describe("Deliverable branch cleanup", () => {
             assert.equal(next.start, git(root, ["rev-parse", "origin/main"]))
             await assert.rejects(startNextPart(root, { entityDir: work.directory, slug: "third" }), /isn't finished/)
 
+            // Reviews stay where a part is discarded, and where an interim one ran between parts: the next part goes on
+            // from them. The daemon's records don't keep that (`cli/src/state/reviews/tests.rs`).
+            const keptRound = (name: string, signoff: "approved" | "blocked") => {
+                const round = path.join(directory, "reviews", name)
+                fs.mkdirSync(round, { recursive: true })
+                fs.writeFileSync(path.join(round, "pass.json"), JSON.stringify({ kind: "review" }))
+                fs.writeFileSync(path.join(round, "outcome.json"), JSON.stringify({ exitCode: 0, signoff }))
+            }
+            keptRound("final-001", "approved")
             // The user no longer wants it: the empty branch is discarded, and the Task is between parts again.
             const discarded = await discardPart(root, work.directory, runner)
+            keptRound("interim-001", "blocked")
             assert.deepEqual(discarded.droppedCommits, [])
             assert.equal(cloneBranchExists(root, "5-risky-change"), false)
             assert.deepEqual((await read()).parts?.current, { state: "between" })
 
             // A part with a PR is dropped by closing the PR, never discarded.
             await startNextPart(root, { entityDir: work.directory, slug: "risky-change" })
+            assert.equal(readReviewCycle(directory, "final").state, "finished")
+            assert.equal(readReviewCycle(directory, "interim").state, "awaitingVerification")
             fs.writeFileSync(path.join(root, "risky.txt"), "risky\n")
             git(root, ["add", "risky.txt"])
             git(root, ["commit", "-m", "risky change"])

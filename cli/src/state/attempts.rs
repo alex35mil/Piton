@@ -137,7 +137,7 @@ impl Items<'_> {
         rows.into_iter().map(|row| self.read_attempt(row)).collect()
     }
 
-    fn known_attempt(&self, attempt: AttemptId) -> Result<Attempt> {
+    pub(super) fn known_attempt(&self, attempt: AttemptId) -> Result<Attempt> {
         let found = self.attempts("id = ?1", attempt.0)?.into_iter().next();
         found.ok_or_else(|| ItemRefusal::UnknownAttempt.into())
     }
@@ -590,8 +590,8 @@ impl Items<'_> {
         self.write(
             "UPDATE attempts SET in_parts = 1 WHERE id = ?1",
             params![attempt.id.0 as i64],
-        )
-        .map(drop)
+        )?;
+        self.first_part_takes_reviews(attempt)
     }
 
     /// Refuses a branch another live attempt of `project` works on.
@@ -639,8 +639,8 @@ impl Items<'_> {
                 new.branch,
                 new.target
             ],
-        )
-        .map(drop)
+        )?;
+        self.first_part_takes_reviews(attempt)
     }
 
     /// Moves every delivery of `attempt` by `event`.
