@@ -13,6 +13,7 @@ import {
 } from "./agent.js"
 import { resolveReviewerLaunch, ReviewerSelectionError, type ReviewerEnvironment } from "./model.js"
 import { fence } from "./prompt.js"
+import { type ReviewerSubagent, startReviewerSubagent } from "./subagent.js"
 import { withView } from "../../__lib/tool-view.js"
 import {
     parseReviewReport,
@@ -34,7 +35,10 @@ const EntityResponsesValidator = compile(
     Type.Object({ responses: Type.Array(ReviewResponseSchema) }, { additionalProperties: false }),
 )
 
-export interface ReviewRoundOptions extends Omit<ReviewAgentRunOptions, "jsonlPath" | "session" | "launch"> {
+export interface ReviewRoundOptions extends Omit<
+    ReviewAgentRunOptions,
+    "jsonlPath" | "session" | "launch" | "subagent"
+> {
     environment: ReviewerEnvironment
     model?: string
     directory: string
@@ -93,12 +97,17 @@ export async function executeReviewRound(
     const sessionDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-review-session-"))
     let first: ParsedRun
     let correction: ParsedRun | undefined
+    let subagent: ReviewerSubagent | undefined
+    let answered = false
     try {
         // Correction continues the same private conversation; never resolve a second reviewer for it.
         const launch = await resolveReviewerLaunch(options.environment, options.model, options.signal)
+        subagent = await startReviewerSubagent(launch)
+        options.signal?.throwIfAborted()
         first = await runParsed(runner, {
             ...options,
             launch,
+            subagent,
             jsonlPath,
             session: { directory: sessionDir, resume: false },
         })
@@ -108,15 +117,18 @@ export async function executeReviewRound(
             correction = await runParsed(runner, {
                 ...options,
                 launch,
+                subagent,
                 prompt,
                 jsonlPath,
                 session: { directory: sessionDir, resume: true },
             })
         }
+        answered = (correction ?? first).report !== undefined
     } catch (error) {
         if (!(error instanceof ReviewerSelectionError)) throw error
         first = { selectionError: error, result: { exitCode: 1, finalOutput: "", stderr: error.message, events: [] } }
     } finally {
+        await subagent?.ended(answered)
         await fs.promises.rm(sessionDir, { recursive: true, force: true })
     }
     const final = correction ?? first

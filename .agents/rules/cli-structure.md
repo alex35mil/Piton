@@ -49,7 +49,9 @@ every new file.
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the
   user's flags, whose keys are made from their names, in `flags.rs`.
 - **A reviewer's report** is `review_report.rs`: the apps' card of any review and an item's reviews share it. An agent that works for a
-  session, such as a reviewer, is `session/subagent.rs`, with `state/subagents.rs` (the table) and `daemon/subagents.rs` (the ones whose pi is gone).
+  session, such as a reviewer, is `session/subagent.rs`, with `state/subagents.rs` (the table), `agent/subagents.rs` (what the code that runs one says), and `daemon/subagents.rs` (keeping that, and the ones whose pi is gone).
+- **What a run used** is `session/usage.rs`: the only reader of usage in pi's records, a session's and a subagent's. `daemon/usage.rs` keeps a session's own,
+  `state/runs.rs` is the table.
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust. A lookup with pi's SDK before a session runs shares
   `pi/lookup.rs` (running its script, and answers kept until their files change) and `daemon/lookup.rs` (the launch it runs in);

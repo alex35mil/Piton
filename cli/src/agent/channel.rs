@@ -666,6 +666,8 @@ pub enum Request {
     UserNews { news: crate::session::user_news::UserNews },
     /// The workflow asks for its turn to merge into a branch, or leaves the line (`merge_queue.rs`).
     MergeTurn { op: super::merge_queue::MergeTurnOp },
+    /// The review tool says what a reviewer does and uses (`subagents.rs`).
+    Subagent { op: super::subagents::SubagentOp },
     /// The agent stops a process one of its commands left running (`processes.rs`).
     ProcessStop { pid: i32 },
     /// The agent shows the user a preview, for them to open (`previews.rs`).
@@ -721,6 +723,7 @@ impl Request {
             Request::UserRequest { .. } => "user_request",
             Request::UserNews { .. } => "user_news",
             Request::MergeTurn { .. } => "merge_turn",
+            Request::Subagent { .. } => "subagent",
             Request::ProcessStop { .. } => "process_stop",
             Request::PreviewShow(_) => "preview_show",
             Request::PreviewPick(_) => "preview_pick",
@@ -795,6 +798,8 @@ impl Request {
             Request::UserRequest { .. } | Request::UserNews { .. } => Asks::Never,
             // It says when to merge; it approves no merge.
             Request::MergeTurn { .. } => Asks::Never,
+            // It's only kept.
+            Request::Subagent { .. } => Asks::Never,
             // Only what the session's own commands started.
             Request::ProcessStop { .. } => Asks::Never,
             // The user opens it, or doesn't.
@@ -917,6 +922,10 @@ pub enum Authorized {
         session: SessionKey,
         op: super::merge_queue::MergeTurnOp,
     },
+    Subagent {
+        session: SessionKey,
+        op: super::subagents::SubagentOp,
+    },
     ProcessStop {
         session: SessionKey,
         pid: i32,
@@ -1024,6 +1033,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
         (Request::UserNews { news }, Caller::Pi { session }) => Ok(Authorized::UserNews { session, news }),
         (Request::MergeTurn { op }, Caller::Pi { session }) => Ok(Authorized::MergeTurn { session, op }),
+        (Request::Subagent { op }, Caller::Pi { session }) => Ok(Authorized::Subagent { session, op }),
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
         (Request::PreviewShow(shown), Caller::Pi { session }) => Ok(Authorized::PreviewShow { session, shown }),
         (Request::PreviewPick(request), Caller::Pi { session }) => Ok(Authorized::PreviewPick { session, request }),
@@ -1194,6 +1204,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::UserRequest { .. }
             | Request::UserNews { .. }
             | Request::MergeTurn { .. }
+            | Request::Subagent { .. }
             | Request::ProcessStop { .. }
             | Request::SandboxLimits {}
             | Request::BrowserOpen {}

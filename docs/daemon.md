@@ -2759,6 +2759,9 @@ one from before Piton's one-time conversion: it stays exactly as it is, and what
 workers from it goes on without them and says so. Nothing is created beside a `piton.db-wal` whose database was moved
 away either: it can hold that one's last changes, so move it along.
 
+The database also keeps what each run of a session used: the model and its thinking level, tokens, cost as pi reports it, and times, for the
+session's agent and for its reviewers. Nothing shows it yet. It has nothing of what was said, and stays when you delete the session.
+
 `search.db` beside it is the index Search Sessions reads: the text of your and the agents' messages in every session,
 read from pi's own files. It's built in the background when the daemon starts without one, kept current as messages
 arrive, and never exported. Delete it any time while the daemon is stopped: it's built again.

@@ -4363,7 +4363,7 @@ on them, their pictures beside the pages), and `project_apps` and `project_app_h
 project folder's number, and the ones the user always allows on the host; "Project apps"), `clone_deletions` (the worker
 deletions that aren't over, each by its clone's folder; "Workers"), and `items`, `comments`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
-`pull_requests` (the work done on it; "Attempts" below), and `review_rounds`, `review_reports`, and `subagents` (its reviews, and
+`pull_requests` (the work done on it; "Attempts" below), and `runs` (what each run used; "Usage" below), and `review_rounds`, `review_reports`, and `subagents` (its reviews, and
 the agents that work for a session; "Reviews" below), and `blockers` (what it waits for; "What blocks an
 item" below), and `trackers` and `remote_items` (a project's connections, and the issues known through them; "Issues on a
 tracker" below). Rows
@@ -4555,7 +4555,20 @@ still folders beside the work ("review" in the pi package's workflows) until #11
   saved as documents.
 - **A subagent** (`session/subagent.rs`, `state/subagents.rs`) works for one session and ends with its answer. A reviewer is the only kind. When a
   session's pi ends, and once when the daemon starts, those still running are recorded as stopped. Its row outlives a deleted session, as the
-  review does.
+  review does. The review tool says when one starts and ends, and what it used (`subagent` on `agent.sock`, `agent/subagents.rs`), for every
+  review. Workflow reviews aren't rounds of an attempt yet, so those subagents belong to no round.
+
+**Usage** (`session/usage.rs`, `daemon/usage.rs`, `state/runs.rs`): what each run used, for the session's own agent and each subagent. Nothing
+shows it yet.
+
+- **A row** is one model at one thinking level in one run: its tokens, its cost in US dollars as pi gives it, the run's start, and when that model
+  last answered. A run's rows share their start. What pi names no model for, such as what a tool used by itself, has a row without one.
+  Usage between runs, such as a compaction the user asked for, is a row of its own.
+- **Written as each response ends,** so a run that's cut off has what it used until then. A pi that's stopped during an answer saves it with its
+  usage and doesn't say so: the daemon reads that one from the file's end once pi ended. What a killed pi or daemon didn't get to say isn't counted.
+- **A session's own rows add up to pi's `get_session_stats`** for what was used in it (`docs/pi-findings.md`, "Usage"). The Context widget still shows pi's total,
+  without the reviewers.
+- **No text,** and rows outlive a deleted session. Its item, attempt, stage, and account are empty until sessions know them.
 
 **What blocks an item** (`work/blocker.rs`, `state/item_blockers.rs`): what it waits for, also while it's queued, so what can start is
 known without a tracker. Only an agent's read request reads it, and nothing changes it yet. It replaces the entities' blockers ("Blockers" under the agent's channel).
@@ -5156,6 +5169,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `message_send` | pi | no | — |
 | `item` | pi | no (only its own project's, "Which items an agent reaches") | — |
 | `merge_turn` | pi | no (a turn approves no merge) | — |
+| `subagent` | pi | no (it's only kept, for the session's own subagents) | — |
 | `workflow_entity_blockers` | pi | no | — |
 | `process_stop` | pi | no | — |
 | `preview_show` | pi | no (the user opens it, or doesn't) | — |

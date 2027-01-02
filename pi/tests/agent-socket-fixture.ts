@@ -5,8 +5,8 @@ import * as path from "node:path"
 
 import type { SessionChannel } from "../extensions/__lib/agent.ts"
 
-/** A fake daemon: answers a request with `line`, or holds it, and says when its connection closed. */
-export async function fakeDaemon(line?: object) {
+/** A fake daemon: answers a request with `line`, or what it says to that request, or holds it, and says when its connection closed. */
+export async function fakeDaemon(line?: object | ((request: any) => object | undefined)) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "piton-agent-"))
     const socket = path.join(dir, "agent.sock")
     const requests: unknown[] = []
@@ -22,9 +22,11 @@ export async function fakeDaemon(line?: object) {
         connection.on("data", (chunk: string) => {
             buf += chunk
             if (!buf.includes("\n")) return
-            requests.push(JSON.parse(buf).request)
+            const { request } = JSON.parse(buf)
+            requests.push(request)
             asked()
-            if (line) connection.end(`${JSON.stringify(line)}\n`)
+            const answer = typeof line === "function" ? line(request) : line
+            if (answer) connection.end(`${JSON.stringify(answer)}\n`)
         })
         connection.on("close", closed)
     })

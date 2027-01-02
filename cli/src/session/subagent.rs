@@ -9,11 +9,12 @@ use super::SessionKey;
 use crate::pi::models::{ModelRef, ThinkingLevel};
 
 /// A subagent's row, unique on the host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SubagentId(pub u64);
 
 /// What a subagent is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SubagentKind {
     Review,
 }

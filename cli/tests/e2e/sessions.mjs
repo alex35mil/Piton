@@ -1,13 +1,14 @@
 // End-to-end tests of what's kept of a session: the pi files it was on, two sessions on one file, what a restart finds in
 // every state, who may retry a failed start, its folder, and its number.
 // Usage (in cli/): cargo build && node tests/e2e/sessions.mjs, or `mise run cli:test:sockets`.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { boxDraft, configHome, liveSession, newSession, plainOf, projectID } from "./config.mjs";
+import { boxDraft, configHome, liveSession, newSession, piton, pitonArgs, plainOf, projectID } from "./config.mjs";
 import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const connect = (ctx) => viewClient(join(ctx.dir, "state/piton.sock"));
@@ -90,6 +91,33 @@ const switchInside = async (c, key, file) => {
         return (await piFile(c, key)) === file;
     }, "it didn't switch");
 };
+
+/// The source's one session, whose rows are compared with what its pi says. Its scripted model costs something, and a short
+/// conversation can be compacted.
+const priced = async (ctx, tokensPerSecond) => {
+    writeFileSync(join(ctx.dir, "agent/settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+    Object.assign(ctx.env, { PITON_FAUX_PRICES: "1", PITON_FAUX_TPS: String(tokensPerSecond) });
+    await ctx.restart();
+    await trust(ctx);
+};
+/// pi's own total of the source's session, as `piton attach` gets it: its tokens and its cost.
+const piTotal = async (ctx) => {
+    const attached = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.source, env: ctx.env, stdio: ["pipe", "pipe", "ignore"] });
+    attached.stdin.write(JSON.stringify({ id: "stats", type: "get_session_stats" }) + "\n");
+    for await (const line of createInterface({ input: attached.stdout })) {
+        const { id, data } = JSON.parse(line);
+        if (id !== "stats") continue;
+        attached.stdin.end();
+        const { input, output, cacheRead, cacheWrite } = data.tokens;
+        return [input, output, cacheRead, cacheWrite, data.cost.toFixed(4)].join("|");
+    }
+    assert.fail("pi didn't say what it used");
+};
+const keptTotal = (ctx, where = "subagent IS NULL") =>
+    rows(ctx, `SELECT sum(input), sum(output), sum(cache_read), sum(cache_write), printf('%.4f', sum(cost)) FROM runs WHERE ${where}`)[0];
+/// The runs kept, each as its models with their levels, in order.
+const keptRuns = (ctx) =>
+    rows(ctx, "SELECT group_concat(ifnull(model, 'none') || ':' || ifnull(thinking, 'unsaid'), ' ') FROM (SELECT * FROM runs ORDER BY id) GROUP BY subagent, started_at ORDER BY min(id)");
 
 await runCases({
     // The launch step's limit is 60 s. These two take about a minute, beside the others.
@@ -317,7 +345,145 @@ await runCases({
         c.close();
     },
 
-    // Nothing starts a subagent yet (#1135), so the rows are put there by hand.
+    async "what each run used adds up to what pi says, whatever became of the run"(ctx) {
+        await priced(ctx, 100);
+        const c = connect(ctx);
+        const key = await idle(ctx, c, "Uses");
+        await c.req("session.watch", { session: key });
+        const agrees = async (what, runs) => {
+            await settled(c, key);
+            assert.equal(keptTotal(ctx), await piTotal(ctx), what);
+            assert.equal(keptRuns(ctx).length, runs, `${what}: ${keptRuns(ctx).join(", ")}`);
+        };
+        await agrees("the first", 1);
+        let sends = 0;
+        const send = async (text) => {
+            await c.req("session.send", { session: key, message_id: `u${++sends}`, text });
+            await until(async () => (await entry(c, key)).status === "working" || rows(ctx, "SELECT count(DISTINCT started_at) FROM runs")[0] > before, `${text} didn't run`);
+        };
+        let before = 1;
+        for (const text of ["bash echo one", "call faux_spend {}", "flaky"]) {
+            await send(text);
+            await agrees(text, ++before);
+        }
+        await send("slow 200");
+        await until(() => c.lines.some((l) => JSON.stringify(l).includes("word3")), "it didn't write");
+        await c.req("session.abort", { session: key });
+        await agrees("aborted", ++before);
+        await c.req("session.set_model", { session: key, model: { provider: "faux", id: "faux-2" } });
+        await c.req("session.set_thinking", { session: key, level: "high" });
+        // Its level is changed while its tool runs.
+        await send("bash sleep 2");
+        await until(() => rows(ctx, "SELECT count(*) FROM runs WHERE thinking = 'high'")[0] === "1", "no response at the first level");
+        await c.req("session.set_thinking", { session: key, level: "low" });
+        await agrees("two levels", ++before);
+        // The next model is chosen while it compacts.
+        await c.req("session.compact", { session: key });
+        assert.equal(keptRuns(ctx).length, before, "it still compacts");
+        await c.req("session.set_model", { session: key, model: { provider: "faux", id: "faux-1" } });
+        await until(() => keptRuns(ctx).length > before, "the compaction isn't kept");
+        await agrees("compacted", ++before);
+        await send("after it");
+        await agrees("after the compaction", ++before);
+        await c.req("session.send", { session: key, message_id: "command", text: "/faux-usage" });
+        await until(() => keptRuns(ctx).length > before, "usage outside a run isn't kept");
+        await agrees("outside a run", ++before);
+        assert.deepEqual(keptRuns(ctx), [
+            "faux-1:off", "faux-1:off", "faux-1:off none:unsaid", "faux-1:off", "faux-1:off", "faux-2:high faux-2:low", "faux-2:low", "faux-1:off", "faux-warm:unsaid",
+        ]);
+        // Nothing else is known yet, and none of what was said is there. Deleting the session changes nothing of it.
+        const all = () => rows(ctx, "SELECT * FROM runs");
+        const kept = all();
+        assert.deepEqual(rows(ctx, "SELECT DISTINCT session, item, attempt, stage, account, m.role, provider FROM runs JOIN machines m ON m.id = machine ORDER BY provider"), [`${key}|||||host|`, `${key}|||||host|faux`]);
+        assert.doesNotMatch(kept.join("\n"), /hello|echo|slow|spent|Uses/);
+        await stop(c, key);
+        await c.req("session.delete", { session: key });
+        assert.deepEqual(all(), kept);
+        c.close();
+    },
+
+    async "a run that's cut off has what its finished responses used"(ctx) {
+        // Slow, so the response that's cut off couldn't end by itself meanwhile.
+        await priced(ctx, 8);
+        let c = connect(ctx);
+        const key = await idle(ctx, c, "Cut off");
+        const kept = () => rows(ctx, "SELECT count(DISTINCT started_at) FROM runs")[0];
+        // The first response asked for a command, and the next is being written.
+        const nextResponse = async (n) => {
+            await c.req("session.watch", { session: key });
+            await c.req("session.send", { session: key, message_id: `cut${n}`, text: "bash echo one" });
+            await until(() => kept() === String(n + 1), "the first response isn't kept");
+            // It comes in pieces of twelve characters or more.
+            const from = c.lines.length;
+            await until(() => c.lines.slice(from).some((l) => JSON.stringify(l).includes("tool fin")), "the next response didn't begin");
+        };
+        await nextResponse(1);
+        const { pid } = await entry(c, key);
+        assert.ok(pid > 1, String(pid));
+        process.kill(pid, "SIGKILL");
+        await until(async () => (await entry(c, key)).state === "stopped", "it didn't end");
+        await resume(c, key);
+        assert.equal(keptTotal(ctx), await piTotal(ctx), "pi was killed");
+        const again = async () => {
+            c.close();
+            c = connect(ctx);
+            await settled(c, key);
+        };
+        // pi saves the response it's stopped in, and doesn't say so.
+        await again();
+        await nextResponse(2);
+        const whole = keptTotal(ctx);
+        await stop(c, key);
+        assert.notEqual(keptTotal(ctx), whole);
+        await resume(c, key);
+        assert.equal(keptTotal(ctx), await piTotal(ctx), "the session was stopped");
+        await again();
+        await nextResponse(3);
+        // The daemon resumes the session by itself.
+        await ctx.restart();
+        await again();
+        assert.equal(keptTotal(ctx), await piTotal(ctx), "the daemon restarted");
+        await nextResponse(4);
+        const before = keptTotal(ctx);
+        await ctx.restart(undefined, "SIGKILL");
+        await again();
+        assert.deepEqual([keptTotal(ctx), kept()], [before, "5"], "the daemon was killed: what it heard is there");
+        c.close();
+    },
+
+    async "pi says what its session's subagents use, and nobody else does"(ctx) {
+        await trust(ctx);
+        const c = connect(ctx);
+        const one = await piSession(c, ctx.source);
+        const two = await piSession(c, ctx.source);
+        const as = ({ relay, token }) => (op) => agentRequest(relay, token, { type: "subagent", op });
+        const started = { kind: "started", works_as: "review", model: { provider: "p", id: "m" }, thinking: "high" };
+        const { type, subagent } = await as(one)(started);
+        assert.equal(type, "subagent_started");
+        const usage = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: { total: 0.25 } };
+        const message = { role: "assistant", provider: "p", model: "m", thinkingLevel: "high", usage };
+        const reported = (run_started, record = { type: "message_end", message }) => ({ kind: "reported", subagent, run_started, record });
+        for (const run of [10, 10, 20]) assert.equal((await as(one)(reported(run))).type, "subagent_noted");
+        // Its compaction is by the model it runs on.
+        assert.equal((await as(one)(reported(20, { type: "compaction_end", result: { usage } }))).type, "subagent_noted");
+        const ended = { kind: "ended", subagent, answered: true };
+        const refused = async (who, op) => assert.equal((await who(op)).type, "subagent_refused", JSON.stringify(op));
+        await refused(as(two), reported(30));
+        await refused(as(two), ended);
+        await refused(as(one), reported(30, { type: "message_end", message: { role: "user" } }));
+        // A process pi started has pi's token, and may not speak for it.
+        const child = (await agentRequest(one.childRelay, one.token, { type: "subagent", op: reported(30) }));
+        assert.deepEqual([child.type, child.why], ["refused", "not_allowed"]);
+        assert.equal((await as(one)(ended)).type, "subagent_noted");
+        await refused(as(one), reported(30));
+        await refused(as(one), ended);
+        assert.deepEqual(rows(ctx, "SELECT session, state FROM subagents"), [`${one.key}|done`]);
+        const used = rows(ctx, "SELECT session, started_at, model, thinking, input, output, cache_read, cache_write, cost FROM runs WHERE subagent IS NOT NULL");
+        assert.deepEqual(used, [`${one.key}|10|m|high|2|4|6|8|0.5`, `${one.key}|20|m|high|2|4|6|8|0.5`]);
+        c.close();
+    },
+
+    // Put there by hand, to have some left running.
     async "a subagent is stopped once its session's pi ends, and at the daemon's start"(ctx) {
         await trust(ctx);
         const c = connect(ctx);

@@ -32,6 +32,7 @@
 //! - [`items`]: the items of the agent's own project, read: the list, one, or a document.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
 //! - [`user_news`]: what the session's agent or workflow has to tell the user, though nothing is needed from them.
+//! - [`subagents`]: what code in pi's process says of an agent it runs for the session, such as a reviewer.
 //! - [`project_apps`]: the session's project apps: starting one, its output, and reloading, resetting, or stopping it.
 //! - [`browser`]: the session's browser for web pages, and DevTools' messages to and from it.
 //! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
@@ -75,6 +76,7 @@ pub mod save;
 pub mod session_starts;
 mod socket;
 pub mod source_updates;
+mod subagents;
 mod user_news;
 mod user_request;
 pub mod workers;

@@ -266,6 +266,33 @@ pub fn summarize(file: &Path, modified: u64) -> Option<Summary> {
     Some(summary)
 }
 
+/// How far back from a file's end [`answer_since`] looks: pi writes little after the answer it was cut off in.
+const TAIL: u64 = 1024 * 1024;
+
+/// The agent's message at the end of `file` that started at `since` (Unix ms) or later, as its `message_end` would carry it.
+/// A sandboxed pi names the file, so only a regular one is read.
+pub fn answer_since(file: &Path, since: i64) -> Option<Value> {
+    use std::{
+        io::{Read, Seek, SeekFrom},
+        os::unix::fs::OpenOptionsExt,
+    };
+    let mut opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(file)
+        .ok()?;
+    let found = opened.metadata().ok().filter(|m| m.is_file())?;
+    opened.seek(SeekFrom::Start(found.len().saturating_sub(TAIL))).ok()?;
+    let mut tail = Vec::new();
+    opened.take(TAIL).read_to_end(&mut tail).ok()?;
+    tail.split(|byte| *byte == b'\n').rev().find_map(|line| {
+        let mut entry: Value = serde_json::from_slice(line).ok()?;
+        let message = entry.get_mut("message")?;
+        let answer = message.get("role")? == "assistant" && message.get("timestamp")?.as_i64()? >= since;
+        answer.then(|| message.take())
+    })
+}
+
 /// The model and thinking level `file`'s conversation last chose explicitly: the last `model_change` and
 /// `thinking_level_change` on its current branch (from its last entry, along `parentId`, as pi opens it). Assistant
 /// messages don't count: after pi fell back to another model, they name that one. Each is `None` when the branch has
@@ -338,6 +365,29 @@ mod tests {
     fn a_first_line_names_a_file_as_its_chip_does() {
         let content = serde_json::json!([{"type": "text", "text": "\nFix [file: cli/src/session/queue.rs]\nnow"}]);
         assert_eq!(first_line(&content).as_deref(), Some("Fix session/queue.rs"));
+    }
+
+    #[test]
+    fn the_answer_pi_was_cut_off_in_is_at_its_file_s_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let message = |role: &str, at: i64| serde_json::json!({"type": "message", "message": {"role": role, "timestamp": at, "content": "x".repeat(600_000)}});
+        let custom = serde_json::json!({"type": "custom", "data": {}});
+        let lines = [
+            message("assistant", 10),
+            message("user", 15),
+            message("assistant", 20),
+            custom,
+        ];
+        std::fs::write(&file, lines.map(|line| format!("{line}\n")).concat()).unwrap();
+        let at = |since| answer_since(&file, since).map(|message| message["timestamp"].as_i64().unwrap());
+        assert_eq!((at(20), at(12), at(21)), (Some(20), Some(20), None));
+        let link = dir.path().join("link.jsonl");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(answer_since(&link, 20), None);
+        let pipe = dir.path().join("pipe.jsonl");
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        assert_eq!(answer_since(&pipe, 20), None, "it doesn't wait for a writer");
     }
 
     #[test]

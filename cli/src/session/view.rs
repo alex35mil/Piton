@@ -1219,6 +1219,11 @@ impl View {
         })
     }
 
+    /// When the active run started (Unix ms).
+    pub fn run_started_at(&self) -> Option<u64> {
+        self.run.started_at()
+    }
+
     /// From a `get_state` response.
     pub fn on_state_data(&mut self, data: &Map<String, Value>) {
         self.session_name = str_field(data, "sessionName");
@@ -1638,7 +1643,7 @@ impl View {
         match kind {
             "agent_start" => {
                 self.arrivals.run_started();
-                self.run.start(&self.verbs, std::time::Instant::now());
+                self.run.start(&self.verbs, std::time::Instant::now(), super::now_ms());
             }
             "message_end" => {
                 let message = record.get("message").and_then(Value::as_object)?;

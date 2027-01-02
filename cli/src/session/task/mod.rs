@@ -258,6 +258,7 @@ pub fn spawn(
         waiting_turn_end: None,
         settles: spec.settles,
         restoring: None,
+        compacts_with: None,
         runs: attention::Runs::default(),
         processes: spec.processes,
     };
@@ -403,6 +404,8 @@ struct SessionTask {
     /// The model pi is being set to after it replaced its conversation (`Internal::SetModel`, then
     /// `Internal::SetThinking`): until that's done, it's already the session's model, whatever pi's state says.
     restoring: Option<Restoring>,
+    /// The model of the compaction that started last: pi goes on with it when the session's is changed meanwhile.
+    compacts_with: Option<crate::pi::models::SessionModel>,
     /// The runs since the user last heard how one ended (`attention.rs`).
     runs: attention::Runs,
     /// What pi and the session's commands started: it ends when pi does.
@@ -558,6 +561,7 @@ impl SessionTask {
                 }
             }
         }
+        self.report_cut_off_answer();
         // Drain the rest of stderr for the report.
         while let Ok(Some(line)) = stderr.next_line().await {
             self.stderr_tail.push(line);
