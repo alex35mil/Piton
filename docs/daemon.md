@@ -1624,6 +1624,35 @@ with their times, but no tool calls or their output. The other agent isn't start
 
 When you delete a session or a chat for good, the messages other agents sent it go too, also ones it hadn't read yet.
 
+#### Agents work with your items
+
+In every session of a project, an agent has tools for the project's items, the work Piton keeps itself (`P-12`), with or without a
+tracker. They answer at once:
+
+| Tool | What the agent does with it |
+| --- | --- |
+| `find_items`, `read_item` | finds items, and reads one with its comments and what blocks it |
+| `create_item` | adds one to Backlog or Todo |
+| `change_item` | changes its words, state, Priority, parent, labels, blockers, and place |
+| `comment_on_item`, `edit_item_comment` | comments, and corrects an agent's comment |
+| `set_item_stage` | says where started work stands |
+| `waive_item_blockers` | goes on although something blocks it |
+
+- **Your words stay yours.** An agent can't edit your comment. When it replaces a title or a text, it has to have read the newest one.
+- **Some things need your word:** finishing a Task that was worked on here, unless its merge did, going on despite a blocker, and the
+  label that makes a plan wait for you. An Epic, or a Task with subtasks, an agent can finish itself once nothing of it is on its way to a merge. The agent passes on that you said so, and a state you decided shows as yours in the item's history.
+- **Agents can't** accept a list of Tasks, share an item, or delete one.
+- **Your permission rules decide about these tools** as about any other. To let agents read without asking, and to be asked before
+  each change:
+
+  ```toml
+  [tools.permissions]
+  allow = ["find_items", "read_item"]
+  ask = ["create_item", "change_item", "comment_on_item", "edit_item_comment", "set_item_stage", "waive_item_blockers"]
+  ```
+
+  To decide only what needs your word yourself, put `change_item` and `waive_item_blockers` under `ask`.
+
 ### Your project's apps
 
 These are the apps your project makes, not Piton's own on your Mac, iPhone, and iPad.

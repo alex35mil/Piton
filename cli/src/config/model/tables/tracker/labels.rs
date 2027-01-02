@@ -226,7 +226,7 @@ pub type LinearLabels = Labels<LinearLabelGroup, LinearLabelEntry>;
 /// The reserved group whose value comes from the item's workflow Kind.
 pub const KIND: &str = "kind";
 /// The reserved group whose values mark the points where a Task waits for the user's approval.
-const GATE: &str = "gate";
+pub const GATE: &str = "gate";
 /// The gates workflows know how to honor.
 const GATES: [&str; 1] = ["plan"];
 /// A Deliverable's Kinds.

@@ -24,7 +24,8 @@ every new file.
   apps show of an item, on a board and its page, read by `state/shown_items.rs`; `state/items.rs`,
   `state/attempts.rs`, and `state/item_blockers.rs` the tables and their
   only writers, in one transaction, since an item, its attempts, and what waits for it change together; `daemon/own_work.rs` which
-  of it an agent reaches, the only way from a session to it, and `agent/items.rs` the request), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: what each is about, chain of pi
+  of it an agent reaches, the only way from a session to it, `daemon/own_work_changes.rs` what it changes, and `agent/items.rs` the request, with
+  `items/answer.rs` what it gets to see), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: what each is about, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and

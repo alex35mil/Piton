@@ -16,10 +16,10 @@ use crate::{
     session::status_labels::StatusLabels,
     work::{
         Attempt, AttemptId, Became, BlockedBy, Blocker, Blocking, BoardHead, BoardPart, Can, Card, Choices, Delivery,
-        DeliveryState, FoundItem, Hold, Item, ItemId, ItemKind, ItemLink, ItemNumber, ItemRules, Merge, PageAttempt,
-        PageBlocker, PageChange, PageComment, PageDelivery, PageDocument, PageFile, PageItem, PagePart, PageProblem,
-        PagePullRequest, Priority, Revision, ShownDelivery, ShownPriority, StageName, Subtasks, item_name, moves,
-        shown, shown_labels, waits,
+        DeliveryState, FoundItem, Hold, Item, ItemId, ItemKind, ItemLink, ItemNumber, ItemRules, ItemState, Merge,
+        PageAttempt, PageBlocker, PageChange, PageComment, PageDelivery, PageDocument, PageFile, PageItem, PagePart,
+        PageProblem, PagePullRequest, Priority, Revision, ShownDelivery, ShownPriority, StageName, Subtasks, item_name,
+        moves, shown, shown_labels, waits,
     },
 };
 
@@ -41,7 +41,15 @@ pub(super) const SHOWN: [&str; 12] = [
 ];
 
 /// The most items a search answers with.
-const FOUND: usize = 50;
+pub const FOUND: usize = 50;
+
+/// Which items a search looks through. None of a kind: whichever.
+#[derive(Debug, Clone, Default)]
+pub struct Within {
+    pub project: Option<ProjectId>,
+    pub states: Option<Vec<ItemState>>,
+    pub parent: Option<ItemId>,
+}
 
 /// What the daemon adds to what the database has: the project's rules, when its configuration can be read, why nothing can
 /// be changed when it can't, and the user's words for stages.
@@ -136,21 +144,25 @@ impl State {
         Ok(Some(parts))
     }
 
-    /// The items `query` finds, of `project` or of all: first the ones it names, as `P-12`, `p12`, `#12`, `ENG-12`, or `12`,
+    /// The items `query` finds `within` some or all, [`FOUND`] at most: first the ones it names, as `P-12`, `p12`, `#12`, `ENG-12`, or `12`,
     /// then the ones with every word in the title, then in the title and the text. Open ones before finished ones, and the
     /// last changed first.
-    pub fn find_items(&self, query: &str, project: Option<ProjectId>) -> Result<Vec<FoundItem>> {
+    pub fn find_items(&self, query: &str, within: &Within) -> Result<Vec<FoundItem>> {
+        let project = within.project.map(|project| project.0 as i64);
         let query = query.trim().to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
         if words.is_empty() {
             return Ok(Vec::new());
         }
         let items = self.items();
-        let all = items.links(
-            "(?1 IS NULL OR i.project = ?1)",
+        let mut all = items.links(
+            "(?1 IS NULL OR i.project = ?1) AND (?2 IS NULL OR i.parent = ?2)",
             "i.closed_at IS NOT NULL, i.updated_at DESC, i.id",
-            params![project.map(|project| project.0 as i64)],
+            params![project, within.parent.map(|parent| parent.0 as i64)],
         )?;
+        if let Some(states) = &within.states {
+            all.retain(|link| states.contains(&link.item.state));
+        }
         let named = |link: &Link| names(link, &query);
         let titled = |link: &Link| {
             let title = link.item.title.to_lowercase();
@@ -164,7 +176,7 @@ impl State {
             let texts: HashMap<i64, String> = items
                 .rows(
                     "SELECT id, title || char(10) || text FROM items WHERE (?1 IS NULL OR project = ?1) AND text <> ''",
-                    params![project.map(|project| project.0 as i64)],
+                    params![project],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?
                 .into_iter()

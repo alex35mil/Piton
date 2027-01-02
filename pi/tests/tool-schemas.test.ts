@@ -12,6 +12,8 @@ import { OPEN_IOS_APP_TOOL } from "../extensions/app-control/simulator/open.ts"
 import { SCREEN_TOOLS } from "../extensions/app-control/tools.ts"
 import appControl from "../extensions/app-control/index.ts"
 import { registerAskTool } from "../extensions/ask/index.ts"
+import { ITEM_TOOLS, registerItemTools } from "../extensions/items/index.ts"
+import { askItems } from "../extensions/items/request.ts"
 import { HISTORY_TOOLS } from "../extensions/chat/history.ts"
 import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
 import { registerStartTools, START_TOOLS } from "../extensions/starts/index.ts"
@@ -57,6 +59,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerPickVariantTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerProjectAppTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerItemTools(pi, askItems({ kind: "session", socket: "/nowhere", token: "t" }))
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserNewsTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     appControl(pi, "darwin")
@@ -115,6 +118,7 @@ describe("every registered tool's schema", () => {
             ...PAGE_TOOLS,
             ...SCREEN_TOOLS,
             ...PROJECT_APP_TOOLS,
+            ...ITEM_TOOLS,
         ])
             assert.ok(names.includes(name), name)
     })

@@ -3,28 +3,35 @@
 //!
 //! - **The project comes from the daemon's records** each time it's asked ([`Daemon::agents_project`]), never from what the
 //!   agent says or the folder it's in.
-//! - **An agent names work as people do:** `P-12`, the number of an attempt at it, a document's path. Each is looked up in
+//! - **An agent names work as people do:** `P-12`, the number of an attempt at it, a comment's place on it. Each is looked up in
 //!   that project, so another project's can't be named. Nothing under `agent/` takes a number of the whole host: a test
 //!   fails for a file there that names one of their types.
 //! - **What isn't there is refused the same way,** whether nobody has it or another project does.
 //!
-//! An item never leaves its project, so an answer holds after the look. Access between projects is #1089's.
+//! An item never leaves its project, so an answer holds after the look. What an agent changes is `own_work_changes.rs`'s, which
+//! looks up every name here first. Access between projects is #1089's.
 
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
 use super::Daemon;
 use crate::{
-    project::identity::ProjectId,
+    project::{SHARED_PATH, identity::ProjectId},
     session::{SessionKey, lock},
-    state::State,
-    work::{Attempt, AttemptId, BlockedBy, Comment, CommentId, Hold, Item, ItemError, ItemId, ItemNumber, SeenBlocker},
-    work_files::{Document, WorkPath},
+    state::{FOUND, State, StateError, Within},
+    work::{
+        Attempt, AttemptId, BlockedBy, Comment, Hold, Item, ItemError, ItemId, ItemNumber, ItemRefusal, ItemRules,
+        ItemState, SeenBlocker, waits,
+    },
+    work_files::{AttemptFolder, Document},
 };
+
+/// The most items a list answers with.
+const LISTED: usize = 200;
 
 /// The work of the one project an agent works for. Only [`Daemon::own_work`] makes one.
 pub struct OwnWork<'a> {
-    state: &'a Mutex<State>,
-    project: ProjectId,
+    pub(super) state: &'a Mutex<State>,
+    pub(super) project: ProjectId,
 }
 
 /// Why an agent doesn't get what it asked for. The message is for the agent.
@@ -39,19 +46,75 @@ pub enum OwnWorkRefusal {
     UnknownItem { item: ItemNumber },
     #[error("{item} has no attempt {attempt}")]
     UnknownAttempt { item: ItemNumber, attempt: u32 },
-    #[error("{item} has no such comment")]
-    UnknownComment { item: ItemNumber },
-    #[error("attempt {attempt} at {item} has no document {path}")]
-    UnknownDocument {
-        item: ItemNumber,
-        attempt: u32,
-        path: WorkPath,
-    },
+    #[error("{item} has no comment {comment}")]
+    UnknownComment { item: ItemNumber, comment: u32 },
+    /// Also one it has in another project, which has no name here.
+    #[error("{item} has no blocker {blocker:?}: read_item says what blocks it")]
+    UnknownBlocker { item: ItemNumber, blocker: String },
+    /// The words in `now` aren't the ones the agent read.
+    #[error(
+        "{what} changed since you read it. Put yours together with what's there now, and send that with version {version}. It's now:\n{now}"
+    )]
+    Outdated { what: String, now: String, version: String },
+    #[error("a new title or text needs the version you read: read_item gives it")]
+    NoVersion,
+    #[error("nothing to change: say what becomes different")]
+    NothingToChange,
+    #[error("there's no Priority {name:?}: this project has {}", names.join(", "))]
+    UnknownPriority { name: String, names: Vec<String> },
+    #[error("only the user changes the label {name:?}: ask them, and then pass on_users_word")]
+    UsersLabel { name: String },
+    #[error("no work on {item} is under way, so it has no stage")]
+    NotStarted { item: ItemNumber },
+    #[error("several attempts at {item} are under way: say which, one of {}", attempts.iter().map(u32::to_string).collect::<Vec<_>>().join(", "))]
+    WhichAttempt { item: ItemNumber, attempts: Vec<u32> },
+    /// The items' own rules.
+    #[error("{refusal}{}", super::own_work_changes::next_step(refusal))]
+    Rule { refusal: ItemRefusal },
     #[error("{message}")]
     Failed { message: String },
 }
 
-type Result<T> = std::result::Result<T, OwnWorkRefusal>;
+pub(super) type Result<T> = std::result::Result<T, OwnWorkRefusal>;
+
+impl From<StateError> for OwnWorkRefusal {
+    fn from(error: StateError) -> Self {
+        failed(error)
+    }
+}
+
+impl From<ItemError> for OwnWorkRefusal {
+    fn from(error: ItemError) -> Self {
+        match error {
+            ItemError::Refused(refusal) => OwnWorkRefusal::Rule { refusal },
+            ItemError::State(error) => failed(error),
+        }
+    }
+}
+
+/// An item as its project's agents see it among the others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnItem {
+    pub item: Item,
+    pub parent: Option<ItemNumber>,
+    /// It's open, and so is something that blocks it.
+    pub waits: bool,
+}
+
+/// The items an agent looked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnFound {
+    pub items: Vec<OwnItem>,
+    pub more: More,
+}
+
+/// How many more items there are than an answer has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum More {
+    Counted(usize),
+    /// A search stops at its limit, so there may be.
+    Perhaps,
+}
 
 /// What blocks an item, as its agent sees it, and how that stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,16 +144,74 @@ impl Daemon {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> OwnWorkRefusal {
+pub(super) fn failed(error: impl std::fmt::Display) -> OwnWorkRefusal {
     OwnWorkRefusal::Failed {
         message: error.to_string(),
     }
 }
 
 impl OwnWork<'_> {
+    /// What the project's configuration says about its items, or why it can't be read.
+    pub fn rules(&self, daemon: &Daemon) -> std::result::Result<ItemRules, String> {
+        daemon.item_rules(self.project)
+    }
+
     /// Every item, in the user's order.
-    pub fn items(&self) -> Result<Vec<Item>> {
-        lock(self.state).project_items(self.project).map_err(failed)
+    pub fn items(&self) -> Result<Vec<OwnItem>> {
+        let (items, blockers) = {
+            let state = lock(self.state);
+            (
+                state.project_items(self.project)?,
+                state.project_blockers(self.project)?,
+            )
+        };
+        let numbers: HashMap<ItemId, ItemNumber> = items.iter().map(|item| (item.id, item.number)).collect();
+        Ok(items
+            .into_iter()
+            .map(|item| OwnItem {
+                parent: item.parent.and_then(|parent| numbers.get(&parent).copied()),
+                waits: item.state.closed_at().is_none()
+                    && blockers.get(&item.id).is_some_and(|blockers| waits(blockers)),
+                item,
+            })
+            .collect())
+    }
+
+    /// The items in one of `states` and under `parent`, in the user's order; with a `query`, the ones the apps' search finds,
+    /// the best first. Without `states`, a list has the open ones and a search all.
+    pub fn find(&self, query: &str, states: &[ItemState], parent: Option<ItemNumber>) -> Result<OwnFound> {
+        let under = parent.map(|parent| self.item(parent)).transpose()?.map(|item| item.id);
+        let mut items = self.items()?;
+        if query.trim().is_empty() {
+            let open = [ItemState::Backlog, ItemState::Todo, ItemState::InProgress];
+            let states = if states.is_empty() { &open } else { states };
+            items.retain(|own| {
+                states.contains(&own.item.state.state()) && (under.is_none() || own.item.parent == under)
+            });
+            let more = More::Counted(items.len().saturating_sub(LISTED));
+            items.truncate(LISTED);
+            return Ok(OwnFound { items, more });
+        }
+        let within = Within {
+            project: Some(self.project),
+            states: (!states.is_empty()).then(|| states.to_vec()),
+            parent: under,
+        };
+        let found = lock(self.state).find_items(query, &within)?;
+        let more = match found.len() < FOUND {
+            true => More::Counted(0),
+            false => More::Perhaps,
+        };
+        let mut by_id: HashMap<ItemId, OwnItem> = items.into_iter().map(|own| (own.item.id, own)).collect();
+        let items = found.iter().filter_map(|found| by_id.remove(&found.id)).collect();
+        Ok(OwnFound { items, more })
+    }
+
+    /// What's right under `item`, in the user's order.
+    pub fn subtasks(&self, item: ItemNumber) -> Result<Vec<Item>> {
+        let parent = Some(self.item(item)?.id);
+        let items = lock(self.state).project_items(self.project)?;
+        Ok(items.into_iter().filter(|item| item.parent == parent).collect())
     }
 
     pub fn item(&self, item: ItemNumber) -> Result<Item> {
@@ -119,14 +240,12 @@ impl OwnWork<'_> {
         lock(self.state).item_comments(id).map_err(failed)
     }
 
-    /// One of the item's comments.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the tools that edit one (#1130) are its callers")
-    )]
-    pub fn comment(&self, item: ItemNumber, comment: CommentId) -> Result<Comment> {
-        let found = self.comments(item)?.into_iter().find(|its| its.id == comment);
-        found.ok_or(OwnWorkRefusal::UnknownComment { item })
+    /// The item's comment at this place, 1 the oldest. A tracker's comment that comes in later can move the ones after it.
+    pub fn comment(&self, item: ItemNumber, comment: u32) -> Result<Comment> {
+        let place = (comment as usize).checked_sub(1);
+        let found = self.comments(item)?;
+        let found = place.and_then(|place| found.into_iter().nth(place));
+        found.ok_or(OwnWorkRefusal::UnknownComment { item, comment })
     }
 
     /// The attempts at the item, the oldest first.
@@ -158,73 +277,95 @@ impl OwnWork<'_> {
             .collect())
     }
 
-    /// The text the document shows.
-    pub fn document_text(&self, item: ItemNumber, attempt: u32, path: &WorkPath) -> Result<String> {
-        let unknown = || OwnWorkRefusal::UnknownDocument {
-            item,
-            attempt,
-            path: path.clone(),
-        };
-        let documents = self.documents(item, attempt)?;
-        let document = documents.iter().find(|its| its.path == *path).ok_or_else(unknown)?;
-        let text = lock(self.state)
-            .document_text(document.id, document.shown)
-            .map_err(failed)?;
-        text.ok_or_else(unknown)
+    /// The attempt's work folder, from a checkout's top folder.
+    pub fn folder(&self, item: ItemNumber, attempt: u32) -> String {
+        format!("{SHARED_PATH}/{}", AttemptFolder { item, attempt }.path())
     }
 
     /// What blocks the item, finished ones too.
     pub fn blockers(&self, item: ItemNumber) -> Result<Vec<OwnBlocker>> {
+        Ok(self.named_blockers(item)?.into_iter().map(|(_, seen)| seen).collect())
+    }
+
+    /// What blocks the item, each with its name on the host, which one in another project doesn't get.
+    fn named_blockers(&self, item: ItemNumber) -> Result<Vec<(Option<BlockedBy>, OwnBlocker)>> {
         let id = self.item(item)?.id;
-        let blockers = lock(self.state).item_blockers(id).map_err(|e: ItemError| failed(e))?;
+        let blockers = lock(self.state).item_blockers(id)?;
         blockers
             .into_iter()
             .map(|blocker| {
-                let by = match blocker.by.seen_in(self.project) {
+                let (named, by) = match blocker.by.seen_in(self.project) {
                     SeenBlocker::Named(BlockedBy::Item(by)) => match self.number_of(by)? {
-                        Some(number) => OwnBlockedBy::Item(number),
-                        None => OwnBlockedBy::Elsewhere,
+                        Some(number) => (Some(BlockedBy::Item(by)), OwnBlockedBy::Item(number)),
+                        None => (None, OwnBlockedBy::Elsewhere),
                     },
-                    SeenBlocker::Named(BlockedBy::Issue(issue)) => OwnBlockedBy::Issue(issue.to_string()),
-                    SeenBlocker::Elsewhere => OwnBlockedBy::Elsewhere,
+                    SeenBlocker::Named(BlockedBy::Issue(issue)) => {
+                        let seen = OwnBlockedBy::Issue(issue.to_string());
+                        (Some(BlockedBy::Issue(issue)), seen)
+                    }
+                    SeenBlocker::Elsewhere => (None, OwnBlockedBy::Elsewhere),
                 };
-                Ok(OwnBlocker { by, hold: blocker.hold })
+                Ok((named, OwnBlocker { by, hold: blocker.hold }))
             })
             .collect()
+    }
+
+    /// The blocker of `item` that [`OwnWork::blockers`] gives this name. Nothing else is taken, so no answer tells of another
+    /// name that what's in another project has.
+    pub(super) fn blocker(&self, item: ItemNumber, name: &str) -> Result<BlockedBy> {
+        let number = ItemNumber::parse(name);
+        let found = self.named_blockers(item)?.into_iter().find_map(|(named, seen)| {
+            let same = match &seen.by {
+                OwnBlockedBy::Item(its) => Some(*its) == number,
+                OwnBlockedBy::Issue(its) => its == name.trim(),
+                OwnBlockedBy::Elsewhere => false,
+            };
+            named.filter(|_| same)
+        });
+        found.ok_or_else(|| OwnWorkRefusal::UnknownBlocker {
+            item,
+            blocker: name.to_string(),
+        })
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::Path;
 
     use super::*;
     use crate::{
         project::place::CheckoutPlace,
         work::{
-            AttemptBranches, BlockerChange, CommentAuthor, ItemChange, ItemKind, ItemRules, ItemState, Mover,
-            NewBlocker, NewItem, Writer, plain_rules,
+            AttemptBranches, BlockerChange, CommentAuthor, ItemChange, ItemKind, Mover, NewBlocker, NewItem, Writer,
+            plain_rules,
         },
+        work_files::WorkPath,
     };
 
     /// Two projects, each with three items of the same numbers. Every text of the second says `theirs`.
-    struct Host {
+    pub struct Host {
         _dir: tempfile::TempDir,
-        state: Mutex<State>,
-        projects: [(ProjectId, ItemRules); 2],
-        items: [Vec<Item>; 2],
+        pub state: Mutex<State>,
+        pub projects: [(ProjectId, ItemRules); 2],
+        pub items: [Vec<Item>; 2],
     }
 
     const PLAN: &str = "plan.md";
 
     fn host() -> Host {
+        host_with(plain_rules)
+    }
+
+    /// The same, whose projects have the configuration `rules` writes.
+    pub fn host_with(rules: fn(&Path) -> ItemRules) -> Host {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&dir.path().join("piton.db")).unwrap();
         let projects = ["ours", "theirs"].map(|name| {
             let path = dir.path().join(name);
             std::fs::create_dir_all(&path).unwrap();
             let source = CheckoutPlace::at(&path).unwrap().source().to_path_buf();
-            (state.project_at(&source).unwrap().unwrap().id, plain_rules(&source))
+            (state.project_at(&source).unwrap().unwrap().id, rules(&source))
         });
         let mut items = [Vec::new(), Vec::new()];
         for (whose, ((project, rules), items)) in ["ours", "theirs"].into_iter().zip(projects.iter().zip(&mut items)) {
@@ -267,21 +408,21 @@ mod tests {
 
     impl Host {
         /// The work of the agents of project `of`.
-        fn own(&self, of: usize) -> OwnWork<'_> {
+        pub fn own(&self, of: usize) -> OwnWork<'_> {
             OwnWork {
                 state: &self.state,
                 project: self.projects[of].0,
             }
         }
 
-        fn block(&self, item: ItemId, by: ItemId) {
+        pub fn block(&self, item: ItemId, by: ItemId) {
             let add = BlockerChange::Add(NewBlocker::Item(by));
             lock(&self.state)
                 .change_item_blockers(item, add, Mover::User, 2)
                 .unwrap();
         }
 
-        fn change(&self, whose: usize, item: ItemId, change: ItemChange) {
+        pub fn change(&self, whose: usize, item: ItemId, change: ItemChange) {
             lock(&self.state)
                 .change_item(item, change, &self.projects[whose].1, 3)
                 .unwrap();
@@ -293,14 +434,17 @@ mod tests {
     #[test]
     fn the_same_names_are_each_projects_own() {
         let host = host();
-        let path = WorkPath::parse(PLAN).unwrap();
         for (of, whose) in ["ours", "theirs"].into_iter().enumerate() {
             let own = host.own(of);
-            let titles: Vec<String> = own.items().unwrap().into_iter().map(|item| item.title).collect();
+            let titles: Vec<String> = own.items().unwrap().into_iter().map(|own| own.item.title).collect();
             assert_eq!(titles, [1, 2, 3].map(|n| format!("{whose} {n}")));
             assert_eq!(own.item(ONE).unwrap().text.text, format!("{whose} text"));
             assert_eq!(own.comments(ONE).unwrap()[0].text, format!("{whose} comment"));
-            assert_eq!(own.document_text(ONE, 1, &path).unwrap(), format!("{whose} plan"));
+            let documents = own.documents(ONE, 1).unwrap();
+            assert_eq!(
+                documents.iter().map(|its| its.path.as_str()).collect::<Vec<_>>(),
+                [PLAN]
+            );
         }
     }
 
@@ -330,7 +474,6 @@ mod tests {
             item
         };
         let own = host.own(0);
-        let path = WorkPath::parse(PLAN).unwrap();
         // Theirs, the number their item has on the host, and nobody's.
         for item in [fourth.number, ItemNumber(fourth.id.0 as u32), ItemNumber(999)] {
             let unknown = OwnWorkRefusal::UnknownItem { item };
@@ -340,16 +483,17 @@ mod tests {
             assert_eq!(own.attempts(item).unwrap_err(), unknown);
             assert_eq!(own.attempt(item, 1).unwrap_err(), unknown);
             assert_eq!(own.documents(item, 1).unwrap_err(), unknown);
-            assert_eq!(own.document_text(item, 1, &path).unwrap_err(), unknown);
             assert_eq!(own.blockers(item).unwrap_err(), unknown);
+            assert_eq!(own.subtasks(item).unwrap_err(), unknown);
+            assert_eq!(own.find("", &[], Some(item)).unwrap_err(), unknown);
+            assert_eq!(own.find("ours", &[], Some(item)).unwrap_err(), unknown);
         }
-        let comment = host.own(1).comments(ONE).unwrap()[0].id;
-        for comment in [comment, CommentId(999)] {
-            let unknown = OwnWorkRefusal::UnknownComment { item: ONE };
+        assert_eq!(own.find("theirs", &[], None).unwrap().items, []);
+        for comment in [0, 2, 999] {
+            let unknown = OwnWorkRefusal::UnknownComment { item: ONE, comment };
             assert_eq!(own.comment(ONE, comment).unwrap_err(), unknown);
         }
-        let mine = own.comments(ONE).unwrap()[0].clone();
-        assert_eq!(own.comment(ONE, mine.id).unwrap(), mine);
+        assert_eq!(own.comment(ONE, 1).unwrap(), own.comments(ONE).unwrap()[0]);
         assert!(matches!(
             own.attempt(ONE, 2),
             Err(OwnWorkRefusal::UnknownAttempt { attempt: 2, .. })
@@ -395,6 +539,71 @@ mod tests {
         let own = host.own(0);
         assert_eq!(own.parent(ItemNumber(3)).unwrap(), Some(ItemNumber(2)));
         assert_eq!(own.parent(ONE).unwrap(), None);
+    }
+
+    #[test]
+    fn a_list_has_the_open_ones_and_a_search_all() {
+        let host = host();
+        let ours = &host.items[0];
+        host.change(0, ours[2].id, ItemChange::Parent(Some(ours[1].id)));
+        host.block(ours[2].id, ours[1].id);
+        host.change(
+            0,
+            ours[0].id,
+            ItemChange::State {
+                to: ItemState::Canceled,
+                by: Mover::User,
+            },
+        );
+        let own = host.own(0);
+        let found = |query: &str, states: &[ItemState], parent| -> Vec<u32> {
+            let found = own.find(query, states, parent).unwrap();
+            assert_eq!(found.more, More::Counted(0));
+            found.items.iter().map(|own| own.item.number.0).collect()
+        };
+        assert_eq!(found("", &[], None), [2, 3]);
+        assert_eq!(found(" ", &[ItemState::Canceled], None), [1]);
+        assert_eq!(found("", &[], Some(ItemNumber(2))), [3]);
+        assert_eq!(found("p-1", &[], None), [1]);
+        assert_eq!(found("ours", &[], None).len(), 3);
+        assert_eq!(found("ours", &[ItemState::Canceled], None), [1]);
+        assert_eq!(found("ours", &[], Some(ItemNumber(2))), [3]);
+        let third = own.items().unwrap().pop().unwrap();
+        assert_eq!((third.parent, third.waits), (Some(ItemNumber(2)), true));
+        host.change(
+            0,
+            ours[2].id,
+            ItemChange::State {
+                to: ItemState::Canceled,
+                by: Mover::User,
+            },
+        );
+        assert!(!host.own(0).items().unwrap().pop().unwrap().waits, "it's over");
+    }
+
+    #[test]
+    fn a_long_list_says_how_many_more_there_are() {
+        let host = host();
+        let (project, rules) = &host.projects[0];
+        for _ in 0..LISTED {
+            let new = NewItem {
+                project: *project,
+                kind: ItemKind::Epic,
+                title: "more".into(),
+                text: String::new(),
+                writer: Writer::User,
+                state: ItemState::Todo,
+                by: Mover::User,
+                priority: None,
+                parent: None,
+                labels: Vec::new(),
+            };
+            lock(&host.state).add_item(new, rules, 2).unwrap();
+        }
+        let found = host.own(0).find("", &[], None).unwrap();
+        assert_eq!((found.items.len(), found.more), (LISTED, More::Counted(3)));
+        let found = host.own(0).find("more", &[], None).unwrap();
+        assert_eq!((found.items.len(), found.more), (FOUND, More::Perhaps));
     }
 
     /// A request with a number of the whole host could name another project's work.

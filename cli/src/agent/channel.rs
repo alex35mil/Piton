@@ -657,7 +657,7 @@ pub enum Request {
     AgentConversation {
         op: super::agent_conversations::AgentConversationOp,
     },
-    /// The agent reads its project's items (`items.rs`).
+    /// The agent reads or changes its project's items (`items.rs`).
     Item { op: super::items::ItemOp },
     /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
     #[allow(clippy::enum_variant_names)]
@@ -792,7 +792,7 @@ impl Request {
             Request::MessageSend(_) => Asks::Never,
             // An agent may read any conversation of its project.
             Request::AgentConversation { .. } => Asks::Never,
-            // An agent may read any item of its project, and no other.
+            // An agent may read and change the items of its project, and no other's. Permission rules decide about the tools.
             Request::Item { .. } => Asks::Never,
             // The user hears it; it approves nothing.
             Request::UserRequest { .. } | Request::UserNews { .. } => Asks::Never,
@@ -1553,7 +1553,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"preview_pick","title":"T","question":"Which?"}}"#,
             r#"{"token":"t","request":{"type":"sandbox_limits"}}"#,
             r#"{"token":"t","request":{"type":"merge_turn","op":{"kind":"leave","directory":"/d"}}}"#,
-            r#"{"token":"t","request":{"type":"item","op":{"kind":"read","item":"P-7"}}}"#,
+            r#"{"token":"t","request":{"type":"item","op":{"action":"read","item":"P-7"}}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
