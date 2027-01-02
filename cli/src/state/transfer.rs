@@ -11,7 +11,7 @@ use super::{
     file::DatabaseFile,
     io, not_a_state, remains, set_owner_only, sqlite,
 };
-use crate::{config::Known, project::repository::Repository};
+use crate::{config::Known, project::repository::Repository, work_files::ContentId};
 
 /// Writes a consistent copy of the database at `from` to `to`, which must not exist. Opens it read-only and never
 /// migrates: a running daemon may hold it, at a version this binary would migrate. Refuses beside the last changes of a
@@ -31,6 +31,45 @@ pub fn export(from: &Path, to: &Path) -> Result<(), StateError> {
     conn.execute("VACUUM INTO ?1", params![to.to_string_lossy()])
         .map_err(|source| sqlite(from, source))?;
     set_owner_only(to)
+}
+
+/// The files beside a database that its rows name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedFiles {
+    /// Items' files (`work_files::Contents`), removed ones too.
+    pub contents: Vec<ContentId>,
+    /// The images of unsent prompts (`session::attachments`): each draft's key, and the image's ID.
+    pub images: Vec<(String, String)>,
+}
+
+/// Reads the whole copy at `path`, so one of a damaged database isn't taken for good. The files it needs.
+pub fn check_copy(path: &Path) -> Result<NamedFiles, StateError> {
+    let conn = open_existing(path)?;
+    let found: String = conn
+        .pragma_query_value(None, "quick_check", |row| row.get(0))
+        .map_err(|source| sqlite(path, source))?;
+    if found != "ok" {
+        return Err(StateError::Damaged {
+            path: path.to_path_buf(),
+            reason: found,
+        });
+    }
+    let contents: Vec<String> = conn
+        .prepare("SELECT DISTINCT content FROM item_files")
+        .and_then(|mut statement| statement.query_map([], |row| row.get(0)).and_then(Iterator::collect))
+        .map_err(|source| sqlite(path, source))?;
+    let images = conn
+        .prepare("SELECT d.key, i.value ->> 'id' FROM drafts d, json_each(d.images) i")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .and_then(Iterator::collect)
+        })
+        .map_err(|source| sqlite(path, source))?;
+    Ok(NamedFiles {
+        contents: contents.into_iter().filter_map(ContentId::kept).collect(),
+        images,
+    })
 }
 
 /// Whether the database at `path` is one this binary can use: it exists, is a state database, and is neither newer nor

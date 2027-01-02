@@ -22,6 +22,8 @@ pub struct DaemonConfig {
     pub log: Option<PathBuf>,
     /// Hold the Mac awake while sessions are live.
     pub keep_awake: bool,
+    /// Where the user wants the daily backups (`[backups] folder`); none: [`DaemonConfig::backup_folder`] says where.
+    pub chosen_backup_folder: Option<PathBuf>,
     pub pi: PiConfig,
     pub env: EnvConfig,
     pub stop: StopConfig,
@@ -244,6 +246,7 @@ impl DaemonConfig {
                     .unwrap_or_else(|| crate::logging::root().join("daemon/current.log")),
             ),
             keep_awake: host.daemon.keep_awake.unwrap_or(true),
+            chosen_backup_folder: host.backups.folder.map(|f| expand_home(&f, &home)),
             pi: PiConfig {
                 command: host.pi.command.unwrap_or_else(|| vec!["pi".into()]),
                 args: host.pi.args.unwrap_or_default(),
@@ -335,6 +338,11 @@ impl DaemonConfig {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.paths.home.join(".local/state/piton"))
+    }
+
+    /// The folder the daily backups go to: the state folder unless the user chose one.
+    pub fn backup_folder(&self) -> PathBuf {
+        self.chosen_backup_folder.clone().unwrap_or_else(|| self.state_dir())
     }
 
     /// The host's state database.

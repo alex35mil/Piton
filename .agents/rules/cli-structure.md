@@ -43,7 +43,8 @@ every new file.
   looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s), `work_files` (the files of an item's work folder, which agents
   write: `read.rs` is the only way the daemon reads them; whether the user closed anything there is `launch/sandbox/closed.rs`;
   `document.rs` what's kept of them, documents with revisions and conflicts, and whose folder is whose, `contents.rs` the contents of other files;
-  `state/documents.rs` and `state/item_files.rs` the tables; `daemon/work_files/` the operations, with `saving.rs` one pass over a folder and `watching.rs` when one runs).
+  `state/documents.rs` and `state/item_files.rs` the tables; `daemon/work_files/` the operations, with `saving.rs` one pass over a folder and `watching.rs` when one runs), `backups` (the daily copies
+  of the state: what's in one, which stay, and the folder's name, which every sandbox closes; `daemon/backups.rs` when one is made and what the apps hear).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the

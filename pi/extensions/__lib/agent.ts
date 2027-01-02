@@ -230,7 +230,7 @@ export interface SandboxLimits {
     network: "open" | "closed"
     /** Listening on TCP. */
     listening: "open" | "closed"
-    closed_to_reading: { kind: "subpath" | "literal" | "prefix"; path: string }[]
+    closed_to_reading: ({ kind: "subpath" | "literal" | "prefix"; path: string } | { kind: "regex"; pattern: string })[]
 }
 
 type SandboxLimitsLine = ({ type: "sandboxed" } & SandboxLimits) | { type: "not_sandboxed" } | { type: "ended" }

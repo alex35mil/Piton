@@ -19,6 +19,9 @@ pub struct HostFile {
     /// How the daemon itself runs.
     #[serde(default, skip_serializing_if = "DaemonTable::is_empty")]
     pub daemon: DaemonTable,
+    /// The copy of Piton's own data that the daemon makes every day.
+    #[serde(default, skip_serializing_if = "BackupsTable::is_empty")]
+    pub backups: BackupsTable,
     /// What Piton logs on this host.
     #[serde(default, skip_serializing_if = "LoggingTable::is_empty")]
     pub logging: LoggingTable,
@@ -75,6 +78,16 @@ pub struct DaemonTable {
     /// Default: true. Applies when the daemon restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_shell: Option<bool>,
+}
+
+/// `[backups]`: the copy of Piton's own data (its database, items' files, chats' memory) that the daemon makes every day.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupsTable {
+    /// The folder that gets them, in `piton-backups`, which every sandboxed session is closed to
+    /// (`"/Volumes/Backup"`). It has to exist. Default: Piton's own folder, `~/.local/state/piton`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// `[logging]`: what Piton logs on this host.
@@ -373,6 +386,7 @@ macro_rules! is_empty {
 is_empty!(
     ProjectsTable,
     DaemonTable,
+    BackupsTable,
     LoggingTable,
     ApprovalsTable,
     PiTable,
@@ -486,6 +500,7 @@ impl HostFile {
         nearer(&mut self.projects.favorites, n.projects.favorites);
         nearer(&mut self.daemon.keep_awake, n.daemon.keep_awake);
         nearer(&mut self.daemon.login_shell, n.daemon.login_shell);
+        nearer(&mut self.backups.folder, n.backups.folder);
         nearer(&mut self.logging.default_level, n.logging.default_level);
         nearer(&mut self.logging.file, n.logging.file);
         nearer(&mut self.approvals.timeout, n.approvals.timeout);

@@ -2,7 +2,7 @@
 // every state, who may retry a failed start, its folder, and its number.
 // Usage (in cli/): cargo build && node tests/e2e/sessions.mjs, or `mise run cli:test:sockets`.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { basename, join } from "node:path";
 import assert from "node:assert/strict";
@@ -120,6 +120,87 @@ const keptRuns = (ctx) =>
     rows(ctx, "SELECT group_concat(ifnull(model, 'none') || ':' || ifnull(thinking, 'unsaid'), ' ') FROM (SELECT * FROM runs ORDER BY id) GROUP BY subagent, started_at ORDER BY min(id)");
 
 await runCases({
+    async "the day's backup goes to the chosen folder, says when it can't, and brings back what was lost"(ctx) {
+        await trust(ctx);
+        const c = connect(ctx);
+        const key = await idle(ctx, c, "Kept");
+        const png = Buffer.from("a picture").toString("base64");
+        const target = { kind: "session", session: key };
+        await c.req("draft.attach", { draft: "kept", image: "i1", target, mime_type: "image/png", data: png, at: 1 });
+        await c.req("draft.save", { draft: "kept", target, text: "not sent yet", at: 2 });
+        const project = await projectID(c, ctx.source);
+        const state = join(ctx.dir, "state");
+        const content = "a".repeat(64);
+        const write = (at, text) => {
+            mkdirSync(join(state, at, ".."), { recursive: true });
+            writeFileSync(join(state, at), text);
+        };
+        write(`work-files/${content}`, "an item's file");
+        const remember = async (client, subject, text) => {
+            const { chat } = await client.req("chat.open", { subject });
+            if (text) await client.req("chat.memory_change", { chat, change: { kind: "add", text } });
+            return (await client.req("chat.memory", { chat })).entries.map((e) => e.text);
+        };
+        assert.deepEqual(await remember(c, { kind: "project", project }, "Keyboard first"), ["Keyboard first"]);
+        rows(ctx, `INSERT INTO items (id, project, number, kind, title, state, rank, created_at, updated_at) VALUES (1, ${project}, 7, 'task', 'Fix', 'in_progress', 'n', 1, 1);
+            INSERT INTO attempts (id, item, project, number, stage, started_at) VALUES (1, 1, ${project}, 1, 'planning', 1);
+            INSERT INTO item_files (item, project, attempt, path, content, size, at) VALUES (1, ${project}, 1, 'a.png', '${content}', 14, 1)`);
+
+        const file = join(configHome(ctx.dir), "config.host.toml");
+        const plain = readFileSync(file, "utf8");
+        const choose = (folder) => writeFileSync(file, `${plain}\n[backups]\nfolder = ${JSON.stringify(folder)}\n`);
+        const problem = async () => (await c.req("daemon.state")).state.backup_problem;
+        assert.equal(await problem(), null);
+        choose(join(ctx.dir, "not connected"));
+        await until(async () => /not connected failed: the folder isn't there/.test(await problem()), "the missing folder isn't said");
+        assert.ok(!existsSync(join(ctx.dir, "not connected")));
+        const disk = join(ctx.dir, "disk");
+        mkdirSync(disk);
+        choose(disk);
+        await until(async () => (await problem()) === null, "the problem stays");
+        const [host] = readdirSync(join(disk, "piton-backups"));
+        assert.equal(host, (await c.req("daemon.state")).state.host_id);
+        const [day] = readdirSync(join(disk, "piton-backups", host));
+        const copy = join(disk, "piton-backups", host, day);
+
+        // Nobody can tell what's on a disk that's away, but for the last copy Piton saw there.
+        renameSync(disk, join(ctx.dir, "unplugged"));
+        choose(join(ctx.dir, "another"));
+        await until(async () => /another failed: the folder isn't there$/.test(await problem()), "what nobody can tell is said");
+        choose(disk);
+        await until(async () => (await problem())?.endsWith(`isn't there. The last one there is from ${day}`), "the last copy isn't named");
+        renameSync(join(ctx.dir, "unplugged"), disk);
+
+        // As docs/daemon.md says: what came after the copy is gone, and what was lost is back, the database too.
+        await remember(c, { kind: "project", project }, "Since the copy");
+        await remember(c, { kind: "app" }, "Of another chat since");
+        c.close();
+        rmSync(join(state, "attachments"), { recursive: true });
+        await ctx.restart(() => {
+            for (const end of ["", "-wal", "-shm"]) rmSync(join(state, `piton.db${end}`), { force: true });
+            execFileSync(piton, pitonArgs(ctx.dir, ["state", "import", join(copy, "piton.db"), "--force"]), { env: ctx.env });
+            const steps = `cd "$state"
+                before=before-restore-$(date +%s) && mkdir $before
+                mv attachments chats previews work-files $before/
+                cp -R "$copy"/{attachments,chats,previews,work-files} .`;
+            execFileSync("/bin/zsh", ["-fc", steps], { env: { copy, state }, stdio: "ignore" });
+        });
+        const again = connect(ctx);
+        assert.equal((await again.req("daemon.state")).state.host_id, host);
+        const session = await entry(again, key);
+        assert.equal(session.title, "Kept");
+        const draft = await boxDraft(again, key);
+        assert.equal(plainOf(draft.text), "not sent yet");
+        assert.equal((await again.req("draft.image", { draft: draft.key, image: "i1" })).data, png);
+        assert.deepEqual(rows(ctx, "SELECT path FROM item_files"), ["a.png"]);
+        assert.equal(readFileSync(join(state, "work-files", content), "utf8"), "an item's file");
+        assert.deepEqual(await remember(again, { kind: "project", project }), ["Keyboard first"]);
+        assert.deepEqual(await remember(again, { kind: "app" }), []);
+        // It goes on, with the conversation in pi's folder.
+        await settled(again, key);
+        again.close();
+    },
+
     // The launch step's limit is 60 s. These two take about a minute, beside the others.
     async "a resume with a slow environment still gives pi its time to load"(ctx) {
         const slow = join(ctx.dir, "slow");
