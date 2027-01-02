@@ -4,8 +4,9 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use super::*;
 use crate::{
+    apps::work::scratch_reply,
     daemon::feed::Following,
-    project::identity::ProjectRef,
+    project::{deletion::FolderOnDisk, identity::ProjectRef},
     session::{
         context::{Checks, PullState},
         status_labels::{StatusLabels, StatusLabelsTable},
@@ -16,7 +17,7 @@ use crate::{
         PageDelivery, PageDocument, PageFile, PageItem, PagePullRequest, ShownDelivery, ShownPriority, StageName,
         Subtasks, TaskKind, WrittenWith,
     },
-    work_files::{ConflictId, DocumentConflict, DocumentId, DocumentRevision, FoundIn, RevisionBy},
+    work_files::{ConflictId, DocumentConflict, DocumentId, DocumentRevision, FoundIn, RevisionBy, Scratch},
 };
 
 fn choices() -> Choices {
@@ -338,7 +339,7 @@ fn what_is_open_follows_a_tracker_that_is_disconnected() {
 }
 
 /// Writes the lines and replies PitonKit decodes (`apps/packages/PitonKit/Tests/Fixtures/work.jsonl`): a board and a page, each
-/// with a change, then a search's items and a document's revisions. Fails when the committed file is stale; regenerate with
+/// with a change, then a search's items, a document's revisions, and the scratch files there are to remove, or none. Fails when the committed file is stale; regenerate with
 /// `PITON_WRITE_FIXTURES=1 cargo test fixtures` in cli/.
 #[test]
 fn work_fixtures() {
@@ -399,6 +400,13 @@ fn work_fixtures() {
     }
     content += &format!("{}\n", serde_json::json!({"items": [found]}));
     content += &format!("{}\n", serde_json::json!({"revisions": revisions}));
+    let scratch = Scratch {
+        folder: FolderOnDisk::made_up(7, 1_800_000_000_123_456_789),
+        files: 3,
+        bytes: 5_000_000_000,
+    };
+    content += &format!("{}\n", scratch_reply(Some(scratch)));
+    content += &format!("{}\n", scratch_reply(None));
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/packages/PitonKit/Tests/Fixtures/work.jsonl");
     if std::env::var_os("PITON_WRITE_FIXTURES").is_some() {

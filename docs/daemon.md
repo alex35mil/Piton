@@ -156,7 +156,8 @@ attempt at the item has its own folder inside, `attempt-2/`. Nothing starts work
   shows the version that was saved first, the other is kept too, and the agent's file stays as it is until you choose.
 - **A file that's deleted stays in Piton.** When the whole folder is gone or emptied, for example after `git clean -fdx`, Piton writes its
   files again the next time work on the item starts.
-- **Not saved:** `scratch/`, which is for experiments, and files or folders whose names start with a dot. Piton doesn't remove them either.
+- **Not saved:** `scratch/`, which is for experiments, and files or folders whose names start with a dot. Piton never removes them by itself. Only
+  `scratch/` can be removed from an app, as described below.
 - **Also not saved, with the reason in the daemon's log:** a file over 20 MB, what's past 1,000 files or 200 MB in one folder, a link, a file
   with a second name (a hard link), and a `.md` file that isn't text. Split a large file, or keep it elsewhere.
 - **Only on a disk with Apple's file system (APFS),** which every Mac's own disk has. On an external disk with another one, or on a network folder,
@@ -164,6 +165,20 @@ attempt at the item has its own folder inside, `attempt-2/`. Nothing starts work
 - **Some `"deny"` lines in `[sandbox.filesystem]` stop the saving for a project:** one for its `.piton/.local` or something in it, and any
   whose path goes through a link or has `..` in it, wherever that leads. Write the real folder there instead. The message names the line and
   what to write.
+
+**Removing scratch files.** Once an item is Done or Canceled, Piton can remove its `scratch/`. It says how many files there are and how big they
+are, and removes them only when you confirm. The item's page in the apps will offer it; no screen has it yet.
+
+- **There's no copy.** What's removed is gone. Reviewers' logs are in `scratch/` too. Plans, results, designs, and the reviews themselves stay.
+- **Not while a session still runs for the item,** also an idle one. Stop it first. Sessions of other items aren't asked about: if one still
+  needs files there, move them first.
+- **Only the folder you saw is removed.** When it's another one by then, or the number of files or their size is different, nothing goes, and you
+  look again. A change that leaves both the same isn't noticed.
+- **Links in it are removed as links.** What they lead to stays. If `scratch` is a link itself, Piton leaves it alone.
+- **If it stops halfway,** for example at a locked file or when the daemon ends, the rest is in `.removed-scratch` beside it. Piton says so and
+  offers that first the next time.
+- **It needs what saving needs:** a disk with Apple's file system, and no `"deny"` line in the project's `.piton/.local`. Folders more than 100
+  deep aren't removed. In each of these cases, remove the folder yourself.
 
 **Git must ignore that folder.** Project setup makes sure it does. In a project that never ran setup, Piton adds the line `/.piton/.local` to
 the repository's `.git/info/exclude` when work on an item starts there, and tells you once. No commit has that file. In a worker made before,

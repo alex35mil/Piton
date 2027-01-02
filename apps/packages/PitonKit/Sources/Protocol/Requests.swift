@@ -45,6 +45,10 @@ public enum Request: Sendable, Hashable {
     case documentText(DocumentID, revision: Int, from: Int)
     /// A piece of a file of an item's work folder.
     case itemFile(content: String, from: Int)
+    /// The scratch files of an attempt whose item is finished.
+    case attemptScratch(AttemptID)
+    /// Removes them, when they're still what was `seen`.
+    case attemptRemoveScratch(AttemptID, seen: RemovableScratch)
     /// A project chosen for a new session, by its folder: its trust question first, else what the flow does next.
     case projectOpen(project: String)
     /// Saves a prompt box's text under its draft id: creates, saves, or (empty) deletes the draft. `at` is when it was
@@ -207,7 +211,8 @@ public enum Request: Sendable, Hashable {
             .keyboardEdit,
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
-            .projectSessions, .workWatch, .workUnwatch, .itemsSearch, .workChange, .documentRevisions, .projectOpen,
+            .projectSessions, .workWatch, .workUnwatch, .itemsSearch, .workChange, .documentRevisions, .attemptScratch,
+            .attemptRemoveScratch, .projectOpen,
             .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
             .sessionFlag, .sessionClearFlag, .sessionReplaceFlag,
@@ -525,6 +530,15 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("item.file")
             fields["content"] = .string(content)
             fields["from"] = .integer(Int64(from))
+        case .attemptScratch(let attempt):
+            fields["type"] = .string("attempt.scratch")
+            fields["attempt"] = .integer(Int64(attempt))
+        case .attemptRemoveScratch(let attempt, let seen):
+            fields["type"] = .string("attempt.remove_scratch")
+            fields["attempt"] = .integer(Int64(attempt))
+            fields["seen"] = .object([
+                "folder": .string(seen.folder), "files": .integer(Int64(seen.files)), "bytes": .integer(seen.bytes),
+            ])
         case .sessionsSearch(let query):
             fields["type"] = .string("sessions.search")
             fields["query"] = .string(query)

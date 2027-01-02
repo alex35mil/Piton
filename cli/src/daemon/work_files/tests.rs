@@ -21,12 +21,12 @@ use crate::{
     work_files::{FoundIn, Limits, RevisionBy},
 };
 
-struct Fixture {
-    disk: Disk,
-    source: PathBuf,
-    state: Arc<Mutex<State>>,
-    saver: Saver,
-    site: Site,
+pub(super) struct Fixture {
+    pub disk: Disk,
+    pub source: PathBuf,
+    pub state: Arc<Mutex<State>>,
+    pub saver: Saver,
+    pub site: Site,
 }
 
 fn open_state(disk: &Disk) -> Arc<Mutex<State>> {
@@ -35,7 +35,7 @@ fn open_state(disk: &Disk) -> Arc<Mutex<State>> {
 
 impl Fixture {
     /// A project with an item that's worked on, and its folder.
-    fn new() -> Self {
+    pub fn new() -> Self {
         let f = Self::without_rule();
         std::fs::write(f.source.join(".gitignore"), "/.piton/.local\n").unwrap();
         f.open();
@@ -92,7 +92,7 @@ impl Fixture {
     }
 
     /// Another attempt at the same item, once the first ended.
-    fn second_attempt(&self) -> Site {
+    pub fn second_attempt(&self) -> Site {
         let attempt = {
             let state = lock(&self.state);
             let first = state.attempt(self.site.attempt).unwrap().unwrap();
@@ -126,7 +126,7 @@ impl Fixture {
         }
     }
 
-    fn paths(&self) -> Paths {
+    pub fn paths(&self) -> Paths {
         Paths {
             home: self.disk.root.clone(),
             global: self.disk.root.join("config"),
@@ -146,7 +146,7 @@ impl Fixture {
     }
 
     /// Passes until the folder is as it was saved.
-    fn save(&self) {
+    pub fn save(&self) {
         self.save_site(&self.site);
     }
 
@@ -161,17 +161,17 @@ impl Fixture {
         panic!("it never settled");
     }
 
-    fn write(&self, name: &str, content: impl AsRef<[u8]>) {
+    pub fn write(&self, name: &str, content: impl AsRef<[u8]>) {
         let path = self.folder().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
 
-    fn file(&self, name: &str) -> Option<String> {
+    pub fn file(&self, name: &str) -> Option<String> {
         std::fs::read_to_string(self.folder().join(name)).ok()
     }
 
-    fn documents(&self) -> Vec<Document> {
+    pub fn documents(&self) -> Vec<Document> {
         self.documents_of(&self.site)
     }
 
@@ -220,7 +220,7 @@ impl Fixture {
         lock(&self.state).item_files(self.site.attempt).unwrap()
     }
 
-    fn problems(&self) -> Vec<(Option<String>, String)> {
+    pub fn problems(&self) -> Vec<(Option<String>, String)> {
         let problems = self.saver.problems(self.site.attempt);
         problems
             .into_iter()

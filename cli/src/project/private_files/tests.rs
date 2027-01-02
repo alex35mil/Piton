@@ -783,11 +783,12 @@ fn gits_own_files_are_known() {
 }
 
 /// The calls that write, replace, remove, rename, copy, or link a file: the system's, and this crate's own writers.
-const CHANGES: [&str; 24] = [
+const CHANGES: [&str; 25] = [
     "write_file(",
     "write_approved(",
     "remove_entry(",
     "rename_entry(",
+    "rename_exclusive(",
     "clonefile(",
     "renameat(",
     "renameatx_np(",
@@ -827,15 +828,17 @@ fn changes_in(code: &str) -> usize {
 #[test]
 fn every_place_that_changes_files_is_known() {
     /// Goes through this module, or asks it first.
-    const ASKS: [(&str, usize); 8] = [
+    const ASKS: [(&str, usize); 9] = [
         ("agent/save.rs", 2),
-        ("agent/write.rs", 8),
+        ("agent/write.rs", 9),
         ("config/write/edit.rs", 4),
         ("config/write/entries.rs", 1),
         ("project/private_files.rs", 8),
         ("project/private_files/work_folder.rs", 2),
         ("project/worker.rs", 9),
         ("session/task/protected_writes.rs", 3),
+        // Scratch files of finished work, moved aside and removed: the new name is asked about first.
+        ("work_files/scratch.rs", 4),
     ];
     /// A checkout's files as Git has them, when it's updated.
     const AS_GIT_HAS_THEM: [(&str, usize); 1] = [("project/update.rs", 4)];
@@ -929,6 +932,7 @@ fn a_new_place_that_changes_files_is_noticed() {
         "write_approved(&root, &path, None, text, Over::Anything)?;",
         "crate::agent::write_file(root, &path, b\"x\", FileMode::Keep)?;",
         "nix::unistd::unlinkat(dir.as_fd(), name, flag)?;",
+        "rename_exclusive(&dir, from, &dir, to)?;",
         "std::os::unix::fs::symlink(&a, &b)?;",
         "tokio::fs::write(&path, text).await?;",
         "let file = openat(dir, name, OFlag::O_WRONLY | OFlag::O_CREAT, mode)?;",

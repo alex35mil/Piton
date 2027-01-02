@@ -4,3 +4,5 @@
 {"set":[],"gone":["comment/1"],"type":"item_change","item":12,"revision":2}
 {"items":[{"id":12,"project":{"id":7,"name":"app","path":"/Users/me/Projects/app"},"name":"#40","title":"Fix login","kind":{"type":"epic"},"state":"done"}]}
 {"revisions":[{"number":1,"by":{"type":"user"},"at":5},{"number":2,"by":{"type":"agent","harness":"Pi","model":"a/one"},"at":5},{"number":3,"by":{"type":"folder"},"at":5},{"number":4,"by":{"type":"piton"},"at":5}]}
+{"scratch":{"folder":"7-1800000000123456789","files":3,"bytes":5000000000}}
+{}

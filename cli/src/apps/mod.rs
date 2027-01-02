@@ -17,7 +17,7 @@ mod search;
 mod settings;
 mod tailnet;
 mod websocket;
-mod work;
+pub(crate) mod work;
 mod workspaces;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -177,7 +177,9 @@ impl After {
             | ViewRequest::WorkChange { .. }
             | ViewRequest::DocumentRevisions { .. }
             | ViewRequest::DocumentText { .. }
-            | ViewRequest::ItemFile { .. } => After::Nothing,
+            | ViewRequest::ItemFile { .. }
+            | ViewRequest::AttemptScratch { .. }
+            | ViewRequest::AttemptRemoveScratch { .. } => After::Nothing,
             ViewRequest::SessionsList
             | ViewRequest::DraftsList
             | ViewRequest::DaemonState
@@ -639,6 +641,8 @@ fn handle(
             from,
         } => work::text(daemon, document, revision, from),
         ViewRequest::ItemFile { content, from } => work::file(daemon, content, from),
+        ViewRequest::AttemptScratch { attempt } => work::scratch(daemon, attempt),
+        ViewRequest::AttemptRemoveScratch { attempt, seen } => work::remove_scratch(daemon, attempt, seen),
         ViewRequest::ProjectOpen { project } => {
             let daemon = daemon.clone();
             Handled::Later(
@@ -1565,6 +1569,7 @@ mod tests {
             json!({"id": 1, "type": "item.unwatch", "item": 1}),
             json!({"id": 1, "type": "document.text", "document": 1, "revision": 1}),
             json!({"id": 1, "type": "item.file", "content": "a"}),
+            json!({"id": 1, "type": "attempt.scratch", "attempt": 1}),
             json!({"id": 1, "type": "work.change", "key": "abcd-1234", "change": {"type": "waive", "item": 1}}),
         ] {
             assert_eq!(built(request.clone()).await, 0, "{request}");

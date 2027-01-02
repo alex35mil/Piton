@@ -58,8 +58,8 @@ pub struct WorkFolder {
 
 /// Which file or folder it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Identity {
-    device: libc::dev_t,
+pub(super) struct Identity {
+    pub device: libc::dev_t,
     inode: libc::ino_t,
 }
 
@@ -464,6 +464,11 @@ impl WorkFolder {
         }
     }
 
+    /// The work folder itself, walked to anew.
+    pub(super) fn itself(&self) -> Result<OwnedFd> {
+        self.folder(Walk::First, &mut unwatched)
+    }
+
     /// `folders` in the work folder; the folder itself when that's empty.
     fn inside(&self, folders: &Path, nth: Walk, watch: Watch<'_>) -> Result<OwnedFd> {
         let folder = self.folder(nth, watch)?;
@@ -472,7 +477,13 @@ impl WorkFolder {
         })
     }
 
-    fn path_of(&self, path: &str) -> PathBuf {
+    /// `name` in the work folder, below the project's shared folder: `work/P-12/plan.md`.
+    pub(super) fn shared_name(&self, name: &str) -> String {
+        let below = self.below.strip_prefix(LOCAL_DIR).unwrap_or(&self.below);
+        below.join(name).to_string_lossy().into_owned()
+    }
+
+    pub(super) fn path_of(&self, path: &str) -> PathBuf {
         self.source.join(&self.below).join(path)
     }
 }
@@ -526,7 +537,7 @@ enum Entry {
     File { size: u64, changed: (i64, i64) },
 }
 
-enum Kind {
+pub(super) enum Kind {
     File,
     Folder,
     Other(Special),
@@ -551,7 +562,7 @@ fn age((seconds, nanos): (i64, i64)) -> Result<Age> {
     })
 }
 
-const FOLDER: OFlag = OFlag::O_RDONLY
+pub(super) const FOLDER: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_DIRECTORY)
     .union(OFlag::O_NOFOLLOW)
     .union(OFlag::O_CLOEXEC);
@@ -599,7 +610,7 @@ fn state(dir: &OwnedFd) -> Result<FolderState> {
 }
 
 /// The folder `name` in the open folder `dir`, on `device` when that's given.
-fn enter(dir: &OwnedFd, name: &OsStr, device: Option<libc::dev_t>) -> Result<OwnedFd> {
+pub(super) fn enter(dir: &OwnedFd, name: &OsStr, device: Option<libc::dev_t>) -> Result<OwnedFd> {
     let inside = match openat(dir, name, FOLDER, Mode::empty()) {
         Ok(inside) => inside,
         Err(Errno::ELOOP | Errno::ENOTDIR) => {
@@ -616,7 +627,7 @@ fn enter(dir: &OwnedFd, name: &OsStr, device: Option<libc::dev_t>) -> Result<Own
 }
 
 /// What it is; a link is refused.
-fn kind(stat: &FileStat) -> Result<Kind> {
+pub(super) fn kind(stat: &FileStat) -> Result<Kind> {
     match stat.st_mode & libc::S_IFMT {
         libc::S_IFREG => Ok(Kind::File),
         libc::S_IFDIR => Ok(Kind::Folder),
@@ -636,7 +647,7 @@ fn one_name(stat: &FileStat) -> Result<()> {
     }
 }
 
-fn size(stat: &FileStat) -> u64 {
+pub(super) fn size(stat: &FileStat) -> u64 {
     u64::try_from(stat.st_size).unwrap_or(u64::MAX)
 }
 
@@ -647,7 +658,7 @@ fn stat_identity(stat: &FileStat) -> Identity {
     }
 }
 
-fn identity(open: &impl AsFd) -> Result<Identity> {
+pub(super) fn identity(open: &impl AsFd) -> Result<Identity> {
     Ok(stat_identity(&fstat(open)?))
 }
 

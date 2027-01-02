@@ -20,7 +20,7 @@ use crate::{
         relocation::{NotAlong, Relocation, WorkerNow},
         repository::Repository,
     },
-    session::{Lifecycle, PendingWorkerStatus, Placement, Record, SessionKey, WorkerPlacement, lock},
+    session::{SessionKey, lock},
     state::{InUse, MovedProject, StateError, TrustRow},
 };
 
@@ -112,28 +112,6 @@ enum Planned {
         relocation: Relocation,
         project: ProjectId,
     },
-}
-
-/// Whether `record`'s session runs or starts.
-fn runs(record: &Record) -> bool {
-    match &record.placement {
-        Placement::Source { lifecycle }
-        | Placement::Worker {
-            worker: WorkerPlacement::Active { lifecycle, .. },
-        } => match lifecycle {
-            Lifecycle::Creating { .. } | Lifecycle::Live { .. } => true,
-            Lifecycle::Failed { .. } | Lifecycle::Stopped { .. } => false,
-        },
-        Placement::Worker {
-            worker: WorkerPlacement::Pending { status, .. },
-        } => match status {
-            PendingWorkerStatus::Creating { .. } => true,
-            PendingWorkerStatus::Failed { .. } => false,
-        },
-        Placement::Worker {
-            worker: WorkerPlacement::Archived { .. },
-        } => false,
-    }
 }
 
 impl Daemon {
@@ -267,7 +245,9 @@ impl Daemon {
         let keys = lock(&self.state).sessions_in_project(project)?;
         let running: Vec<SessionKey> = keys
             .into_iter()
-            .filter(|key| self.session(*key).is_some() || self.records.get(*key).is_some_and(|record| runs(&record)))
+            .filter(|key| {
+                self.session(*key).is_some() || self.records.get(*key).is_some_and(|record| record.placement.runs())
+            })
             .collect();
         if !running.is_empty() {
             return Err(MoveRefusal::Running { running });
@@ -449,7 +429,7 @@ impl Daemon {
         self.records.rewrite(|records| {
             let state = lock(&self.state);
             let keys = state.sessions_in_project(moved.project)?;
-            let starts = |key: &SessionKey| records.get(key).is_some_and(runs);
+            let starts = |key: &SessionKey| records.get(key).is_some_and(|record| record.placement.runs());
             let running: Vec<SessionKey> = keys.iter().copied().filter(starts).collect();
             if !running.is_empty() {
                 return Err(MoveRefusal::Running { running });

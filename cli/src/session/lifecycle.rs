@@ -679,6 +679,28 @@ impl Placement {
         }
     }
 
+    /// Whether its pi runs or is about to.
+    pub fn runs(&self) -> bool {
+        match self {
+            Placement::Source { lifecycle }
+            | Placement::Worker {
+                worker: WorkerPlacement::Active { lifecycle, .. },
+            } => match lifecycle {
+                Lifecycle::Creating { .. } | Lifecycle::Live { .. } => true,
+                Lifecycle::Failed { .. } | Lifecycle::Stopped { .. } => false,
+            },
+            Placement::Worker {
+                worker: WorkerPlacement::Pending { status, .. },
+            } => match status {
+                PendingWorkerStatus::Creating { .. } => true,
+                PendingWorkerStatus::Failed { .. } => false,
+            },
+            Placement::Worker {
+                worker: WorkerPlacement::Archived { .. },
+            } => false,
+        }
+    }
+
     /// Why the session's start failed, while it's failed: at any step, its worker created or not.
     pub fn failure(&self) -> Option<&StepError> {
         match self {

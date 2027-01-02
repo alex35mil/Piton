@@ -68,6 +68,18 @@ private func update(_ line: Data) throws -> WorkUpdate {
     #expect(revisions.map(\.by) == [.user, agent, .folder, .piton])
 }
 
+/// What the user saw goes back to the host as it came.
+@Test func scratchFilesGoBackAsTheHostNamedThem() throws {
+    let lines = try lines("work.jsonl")
+    let scratch = try #require(JSONDecoder().decode(RemovableScratchReply.self, from: lines[6]).scratch)
+    #expect(scratch.files == 3 && scratch.bytes == 5_000_000_000)
+    #expect(try JSONDecoder().decode(RemovableScratchReply.self, from: lines[7]).scratch == nil)
+    let said = try #require(JSONDecoder().decode(JSON.self, from: lines[6])["scratch"])
+    let request = Request.attemptRemoveScratch(2, seen: scratch).json(id: "1")
+    #expect(request["type"] == .string("attempt.remove_scratch") && request["attempt"] == .integer(2))
+    #expect(request["seen"] == said)
+}
+
 /// A change that doesn't follow the last one: everything is asked for, and what's here stays until it comes.
 @Test func aMissedChangeIsNoticed() throws {
     let lines = try lines("work.jsonl")

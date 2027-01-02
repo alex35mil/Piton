@@ -617,6 +617,18 @@ struct DocumentRevisionList: Decodable {
     let revisions: [DocumentRevision]
 }
 
+/// An attempt's scratch files, which the user can remove once its item is finished. Piton has no copy of them.
+public struct RemovableScratch: Codable, Sendable, Hashable {
+    /// Which folder it is on the host's disk. It goes back as it came: only what the user saw is removed.
+    public let folder: String
+    public let files: Int
+    public let bytes: Int64
+}
+
+struct RemovableScratchReply: Decodable {
+    let scratch: RemovableScratch?
+}
+
 /// A piece of a document or a file, and how long all of it is.
 struct ContentPiece: Decodable {
     let data: Data

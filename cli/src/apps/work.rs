@@ -1,6 +1,6 @@
 //! The view protocol's requests about the user's work: the boards and items' pages a connection has open
 //! (`daemon/work_feeds.rs`), the user's changes (`daemon/work_changes.rs`), search, and what a page only names: documents'
-//! texts and files. Most of them read a project's settings or files: off the connection's loop.
+//! texts and files; also removing finished work's scratch files. Most of them read a project's settings or files: off the connection's loop.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -14,7 +14,8 @@ use crate::{
     daemon::{Daemon, Following, WatchedWork, WorkChange},
     project::identity::ProjectId,
     state::ChangeKey,
-    work_files::{ContentId, DocumentId, RevisionNumber},
+    work::AttemptId,
+    work_files::{ContentId, DocumentId, RevisionNumber, Scratch},
 };
 
 /// The boards and pages a connection has open. Its end closes them.
@@ -93,6 +94,23 @@ pub(super) fn file(daemon: &Arc<Daemon>, content: String, from: usize) -> Handle
     };
     let daemon = daemon.clone();
     blocking(move || daemon.work_file_content(&content).map(|content| piece(&content, from)))
+}
+
+pub(super) fn scratch(daemon: &Arc<Daemon>, attempt: AttemptId) -> Handled {
+    let daemon = daemon.clone();
+    blocking(move || daemon.removable_scratch(attempt).map(scratch_reply))
+}
+
+pub(super) fn remove_scratch(daemon: &Arc<Daemon>, attempt: AttemptId, seen: Scratch) -> Handled {
+    let daemon = daemon.clone();
+    blocking(move || daemon.remove_scratch(attempt, &seen).map(|()| json!({})))
+}
+
+pub(crate) fn scratch_reply(scratch: Option<Scratch>) -> Value {
+    match scratch {
+        Some(scratch) => json!({"scratch": scratch}),
+        None => json!({}),
+    }
 }
 
 /// What's in `content` from `from` on, as much as fits, and how much there is in all.

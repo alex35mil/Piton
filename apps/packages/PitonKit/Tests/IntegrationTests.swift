@@ -730,6 +730,22 @@ struct IntegrationTests {
         try await eventually { store.unsentChanges.isEmpty }
         #expect(store.page(card.id)?.comments.map(\.text) == ["Looks good"])
         #expect(store.page(card.id)?.item.can.moves == [.done, .canceled])
+
+        // Its scratch files, once it's finished.
+        let scratch = daemon.workspace.appending(path: ".piton/.local/work/P-1/scratch")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        try Data("12345".utf8).write(to: scratch.appending(path: "try"))
+        try Data("/.piton/.local\n".utf8).write(to: daemon.workspace.appending(path: ".gitignore"))
+        let attempt = try #require(store.page(card.id)?.attempts.first?.id)
+        await #expect(throws: (any Error).self) { try await store.scratch(of: attempt) }
+        store.change(.state(card.id, .done))
+        try await eventually { store.page(card.id)?.item.state == .done }
+        let seen = try #require(try await store.scratch(of: attempt))
+        #expect(seen.files == 1 && seen.bytes == 5)
+        try await store.removeScratch(of: attempt, seen: seen)
+        #expect(!FileManager.default.fileExists(atPath: scratch.path))
+        #expect(try await store.scratch(of: attempt) == nil)
+        #expect(try await store.itemFile(file.content) == design)
     }
 
     /// The chats in the store's list: the app's is there from the start, with no pi; opening a project's chat (a project
