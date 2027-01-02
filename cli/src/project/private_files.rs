@@ -1575,7 +1575,7 @@ fn is_link(path: &Path) -> Result<bool> {
 mod trial;
 mod work_folder;
 
-pub use self::work_folder::{WorkFileWrite, open_work_folder, write_work_files};
+pub use self::work_folder::{WorkFileWrite, check_work_name, open_work_folder, write_work_files};
 
 #[cfg(test)]
 pub(crate) mod tests;

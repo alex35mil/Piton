@@ -5,13 +5,15 @@
 //! folder the user closed anything in. How, and why
 //! each step is needed: `read` and "Reading work folders" in docs/design.md.
 //!
-//! What's kept of what it finds is `document` (Markdown, with its revisions) and `contents` (other files).
+//! What's kept of what it finds is `document` (Markdown, with its revisions) and `contents` (other files). `scratch` is the one
+//! thing it removes.
 //!
 //! Reading blocks: call it from a blocking task.
 
 mod contents;
 mod document;
 mod read;
+mod scratch;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +26,7 @@ pub use self::{
         ItemFile, KeptAs, RevisionBy, RevisionNumber, SCRATCH, SeenConflict, WORK, attempt_name, fit,
     },
     read::WorkFolder,
+    scratch::{REMOVED_SCRATCH, Scratch, ScratchRefusal},
 };
 use crate::project::place::PlaceRefusal;
 

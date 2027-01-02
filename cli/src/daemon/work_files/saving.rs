@@ -21,8 +21,8 @@ use crate::{
     state::{State, StateError},
     work::AttemptId,
     work_files::{
-        AttemptFolder, ContentId, Contents, Document, Extent, FolderRefusal, KeptAs, Limits, Listing, Refusal, SCRATCH,
-        WorkFolder, WorkPath, attempt_name,
+        AttemptFolder, ContentId, Contents, Document, Extent, FolderRefusal, KeptAs, Limits, Listing, REMOVED_SCRATCH,
+        Refusal, SCRATCH, WorkFolder, WorkPath, attempt_name,
     },
 };
 
@@ -283,7 +283,7 @@ impl Saver {
             _ => 1,
         };
         let others: Vec<String> = (2..=later).map(attempt_name).collect();
-        let mut skipped = vec![SCRATCH];
+        let mut skipped = vec![SCRATCH, REMOVED_SCRATCH];
         skipped.extend(others.iter().map(String::as_str));
         let listing = folder.list(&skipped);
         Ok((folder, listing))

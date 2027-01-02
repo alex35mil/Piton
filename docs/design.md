@@ -2042,6 +2042,7 @@ arrive out of request order.
 | `work.change {key, change}` | `{item}` once every open board and page was sent the change, or `{refused: {code: "changed", now, yours} \| {code: "other"}, message}`. `change` is one of `WorkChange` (`daemon/work_changes.rs`); the same `key` again is applied once |
 | `document.revisions {document}` | `{revisions: [{number, by, at}]}` |
 | `document.text {document, revision, from?}`, `item.file {content, from?}` | `{data, size}`: at most 4 MiB from the byte `from` on, in base64, and how long all of it is: a WebSocket message the apps take has 16 MiB |
+| `attempt.scratch {attempt}`, `attempt.remove_scratch {attempt, seen}` | `{scratch?: {folder, files, bytes}}`, the scratch files there are to remove, and `{}` once they're gone, also when they were already. `seen` is that `scratch`. Refused for an item that isn't finished, while a session runs for it, and when the files are others by now. See "Removing scratch files" |
 | `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {about, source, repository, asked, grants, added, resources: {pi, mcp_servers}}}` when the repository, a folder above it, or its fnox files (`about`: `repository`, `folder`, or `fnox`) need the user's trust first (nothing created). `repository` is the number the answer names, and `asked` why it's asked (`first_time`, `new_grants`, `another_repository`). `expected` is the displayed target for a saved draft; its creation also answers what became of the draft, as `draft.save`. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
 | `session.retry {session, approve?}` | `{}`; runs a failed session again from its failed step; `approve` is the commit a new worker's protected-files refusal named |
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
@@ -2933,8 +2934,9 @@ The store's link (`Sessions/Link.swift`) is one state: `offline` (no network; no
 (with when the next attempt is due). A request the connection loses is `notSent` (it was never written) or
 `unconfirmed` (written, its reply lost), and each kind follows one rule, decided by the path the store sends it through:
 draft saves and outbox messages are sent again once the link is connected again (the daemon settles a repeat by key and
-time, or by message id); reads are retried once on the next connection, and so is a worker's deletion, which joins the
-one it started; watches are redone by every reconnect; other
+time, or by message id); reads are retried once on the next connection, and so are a worker's deletion, which joins the
+one it started, and the removal of scratch files, which is over when they're gone and otherwise only takes what the user
+saw. Neither waits on the device beyond that, as a change of the user's work does; watches are redone by every reconnect; other
 changes fail, saying which of the two happened. A prompt box shows the host's refusals (`DraftRefusal`), not a change
 lost to a drop: that one is sent again, and the link says what happened.
 
@@ -5162,6 +5164,18 @@ change: the last version, and every one it sees in between.
   check with Git, the folder, and its files.
 - **What can't be saved** is a problem with its reason, kept in memory for each attempt and logged once.
 - **Lock order:** a pass's lock, then the state's. Nothing is read and no Git runs while the state is held.
+
+**Removing scratch files** (`work_files/scratch.rs`, `daemon/work_files/scratch.rs`). The user asks for it in an app, for an attempt whose item is
+finished.
+
+- **What the user saw** is the folder (its inode and when it was made), its number of files, and their size. All three have to be the same.
+- **Aside first:** `scratch` becomes `.removed-scratch` in one rename, once Git is known to ignore that name. It's counted there, and the item
+  and its sessions are looked at again. If anything differs it goes back. So no lock is held while files are removed, and reopened work never
+  shares a folder with the removal.
+- **By open folders, never by a path:** each folder is opened from the one it's in, no link is followed, and another volume is refused.
+- **A rest** of a removal that stopped stays in `.removed-scratch`, which saving skips, and is the next offer.
+- **Which session runs for the item** is `check_finished`'s to say. Until sessions start from items (#1133), it goes by the item's copy on the
+  tracker.
 
 Nothing starts an attempt yet, so nothing is watched: sessions of items (#1133) open the folders. The apps get what's kept with an item's page ("Boards and items" under "The `view` protocol").
 

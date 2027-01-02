@@ -22,14 +22,14 @@ use crate::{
 
 const LOGIN: &str = "the login";
 
-struct Fixture {
-    disk: Disk,
-    source: PathBuf,
-    folder: PathBuf,
+pub(super) struct Fixture {
+    pub disk: Disk,
+    pub source: PathBuf,
+    pub folder: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let disk = Disk::new();
         let source = disk.repository("team/app");
         let folder = source.join(".piton/.local/work/P-1");
@@ -40,11 +40,11 @@ impl Fixture {
         Self { disk, source, folder }
     }
 
-    fn login(&self) -> PathBuf {
+    pub fn login(&self) -> PathBuf {
         self.disk.root.join("secret/login")
     }
 
-    fn write(&self, name: &str, text: impl AsRef<[u8]>) {
+    pub fn write(&self, name: &str, text: impl AsRef<[u8]>) {
         let path = self.folder.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
@@ -55,7 +55,7 @@ impl Fixture {
         fs::write(self.disk.root.join("config/config.toml"), text).unwrap();
     }
 
-    fn place(&self) -> CheckoutPlace {
+    pub fn place(&self) -> CheckoutPlace {
         CheckoutPlace::kept_source(&self.source).unwrap()
     }
 
@@ -84,7 +84,7 @@ impl Fixture {
         self.open_at(&self.place(), "work/P-1", limits)
     }
 
-    fn open(&self) -> WorkFolder {
+    pub fn open(&self) -> WorkFolder {
         self.open_with(Limits::WORK_FOLDER).unwrap()
     }
 
@@ -950,16 +950,16 @@ fn a_hard_link_made_and_removed_all_the_time() {
 
 /// What `cli/tests/e2e/work-files.mjs` asks for, as JSON in `PITON_TEST_WORK_FILES`.
 #[derive(serde::Deserialize)]
-struct Asked {
-    source: PathBuf,
+pub(super) struct Asked {
+    pub source: PathBuf,
     /// The test's global tier.
-    config: PathBuf,
-    folder: String,
+    pub config: PathBuf,
+    pub folder: String,
     /// Names to ask for besides the listed ones, as the session wrote them down: one on each line of this file.
     names: Option<PathBuf>,
     /// The text that must never come back.
     marker: String,
-    millis: u64,
+    pub millis: u64,
 }
 
 /// What the reader saw, printed as one line of JSON.

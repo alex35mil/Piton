@@ -173,6 +173,15 @@ pub enum ViewRequest {
         #[serde(default)]
         from: usize,
     },
+    /// The scratch files of an attempt whose item is finished, which the user can remove: `{scratch?: {folder, files, bytes}}`.
+    #[serde(rename = "attempt.scratch")]
+    AttemptScratch { attempt: crate::work::AttemptId },
+    /// Removes them, when they're still what `attempt.scratch` answered: `{}`, also when they're gone already.
+    #[serde(rename = "attempt.remove_scratch")]
+    AttemptRemoveScratch {
+        attempt: crate::work::AttemptId,
+        seen: crate::work_files::Scratch,
+    },
     /// A project chosen for a new session, by its folder (Piton may not know it yet): its trust question first, else what
     /// the new-session flow does next.
     #[serde(rename = "project.open")]

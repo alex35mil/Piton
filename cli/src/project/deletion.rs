@@ -20,9 +20,10 @@
 
 use std::{
     collections::BTreeSet,
+    fs::{File, Metadata},
     hash::{DefaultHasher, Hash, Hasher},
     io,
-    os::unix::fs::MetadataExt,
+    os::{fd::AsFd, unix::fs::MetadataExt},
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
@@ -67,7 +68,15 @@ pub struct FolderOnDisk {
 impl FolderOnDisk {
     /// The one at `path` itself: a link isn't followed. An error on a volume that doesn't say when a folder was made.
     pub fn of(path: &Path) -> io::Result<Self> {
-        let meta = path.symlink_metadata()?;
+        Self::from_metadata(&path.symlink_metadata()?)
+    }
+
+    /// The open folder `folder`, wherever it is by now.
+    pub fn of_open(folder: &impl AsFd) -> io::Result<Self> {
+        Self::from_metadata(&File::from(folder.as_fd().try_clone_to_owned()?).metadata()?)
+    }
+
+    fn from_metadata(meta: &Metadata) -> io::Result<Self> {
         let made = meta.created()?.duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
         Ok(FolderOnDisk {
             inode: meta.ino(),

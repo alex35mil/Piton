@@ -686,6 +686,14 @@ public actor Connection {
         try await inPieces { .itemFile(content: content, from: $0) }
     }
 
+    public func scratch(of attempt: AttemptID) async throws -> RemovableScratch? {
+        try decode(try await send(.attemptScratch(attempt)), as: RemovableScratchReply.self).scratch
+    }
+
+    public func removeScratch(of attempt: AttemptID, seen: RemovableScratch) async throws {
+        _ = try await send(.attemptRemoveScratch(attempt, seen: seen))
+    }
+
     /// Something too long for one reply, piece by piece.
     private func inPieces(_ request: (Int) -> Request) async throws -> Data {
         var all = Data()

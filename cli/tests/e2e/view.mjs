@@ -531,6 +531,53 @@ const tests = {
         a.close();
     },
 
+    async "a finished item's scratch files are offered, and removed when they're what the user saw"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = (await live(c, ctx.ws, { prompt: "hi" })).key;
+        const project = await projectID(c, ctx.ws);
+        const add = { type: "add", project, kind: { type: "task" }, title: "Fix login", state: "todo" };
+        const { item } = await c.req("work.change", { key: "app-change-1", change: add });
+        writeFileSync(join(ctx.ws, ".git/info/exclude"), "/.piton/.local\n");
+        const folder = join(ctx.ws, ".piton/.local/work/P-1");
+        mkdirSync(join(folder, "scratch/deep"), { recursive: true });
+        writeFileSync(join(folder, "plan.md"), "the plan");
+        writeFileSync(join(folder, "scratch/one"), "12345");
+        writeFileSync(join(folder, "scratch/deep/two"), "678");
+        // Nothing starts work on an item yet, so its attempt is put in by hand, with a session that took up the item's issue.
+        const sql = (text) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", join(ctx.state, "piton.db"), text]).toString().trim();
+        sql(`INSERT INTO attempts (item, project, number, stage, started_at) VALUES (${item}, ${project}, 1, 'planning', 1);
+            UPDATE items SET state = 'in_progress' WHERE id = ${item};
+            INSERT INTO trackers (id, project, provider, place, yes, connected_at) VALUES (1, ${project}, 'github', 'github:github.com/acme/app', '{}', 1);
+            INSERT INTO tracker_items (id, reference, title) VALUES ('github:acme/app#12', '#12', 'Fix login');
+            INSERT INTO remote_items (tracker, project, item, remote_id, finished, read_at) VALUES (1, ${project}, ${item}, 'github:acme/app#12', 0, 1);
+            INSERT INTO session_tracker_items (session, position, tracker_item, taken_at) VALUES (${key}, 1, 'github:acme/app#12', 1)`);
+        const attempt = Number(sql("SELECT id FROM attempts"));
+        const offer = () => c.reqRaw("attempt.scratch", { attempt });
+        const remove = (seen) => c.reqRaw("attempt.remove_scratch", { attempt, seen });
+        assert.match((await offer()).error, /P-1 isn't finished/);
+        assert.deepEqual(await c.req("work.change", { key: "app-change-2", change: { type: "state", item, to: "done" } }), { item });
+        assert.match((await offer()).error, /still runs for P-1: stop it first/);
+        await stopAndWait(c, key);
+        const { scratch } = await c.req("attempt.scratch", { attempt });
+        assert.deepEqual([scratch.files, scratch.bytes], [2, 8]);
+
+        // Reopened, then closed with one file more.
+        await c.req("work.change", { key: "app-change-3", change: { type: "state", item, to: "todo" } });
+        assert.match((await remove(scratch)).error, /P-1 isn't finished/);
+        writeFileSync(join(folder, "scratch/three"), "9");
+        await c.req("work.change", { key: "app-change-4", change: { type: "state", item, to: "done" } });
+        assert.match((await remove(scratch)).error, /changed since you looked/);
+        assert.equal(readFileSync(join(folder, "scratch/three"), "utf8"), "9");
+
+        const now = (await c.req("attempt.scratch", { attempt })).scratch;
+        for (let i = 0; i < 2; i++) assert.deepEqual(await c.req("attempt.remove_scratch", { attempt, seen: now }), {}, "also when it's sent again");
+        assert.deepEqual(readdirSync(folder), ["plan.md"]);
+        assert.equal(readFileSync(join(folder, "plan.md"), "utf8"), "the plan");
+        assert.deepEqual(await c.req("attempt.scratch", { attempt }), {});
+        assert.match((await c.reqRaw("attempt.scratch", { attempt: 999 })).error, /no such attempt/);
+        c.close();
+    },
+
     async "protected writes: asked of the user in every client, written by the daemon"(ctx) {
         const c = viewClient(ctx, "mac");
         // The pi gets its token and the socket from the daemon.

@@ -766,7 +766,8 @@ pub fn rename_entry(from_root: &Path, from: &Path, to_root: &Path, to: &Path) ->
 }
 
 /// Why an exclusive rename failed.
-enum RenameFailed {
+#[derive(Debug)]
+pub(crate) enum RenameFailed {
     /// The destination exists.
     Exists,
     /// The two folders are on different volumes.
@@ -776,7 +777,7 @@ enum RenameFailed {
 
 /// `renameat` that never replaces an existing entry.
 #[allow(unsafe_code)]
-fn rename_exclusive(
+pub(crate) fn rename_exclusive(
     from_dir: &OwnedFd,
     from: &std::ffi::OsStr,
     to_dir: &OwnedFd,

@@ -81,6 +81,12 @@ pub fn open_work_folder(place: &CheckoutPlace, folder: &str) -> Result<Vec<RuleA
     }
 }
 
+/// Refuses the name `relative` (below `.piton/.local/`) for something that gets it by a rename, when Git could pick it up
+/// there.
+pub fn check_work_name(place: &CheckoutPlace, relative: &str) -> Result<(), Exposure> {
+    PrivateFile::work_file(place, relative)?.check()
+}
+
 /// Refuses when something else than a folder is at `path`.
 fn free_for_folder(path: &Path) -> Result<(), Exposure> {
     match std::fs::symlink_metadata(path) {

@@ -1,7 +1,8 @@
 // Attacks on the daemon's reader of work folders (cli/src/work_files/) from a real sandboxed session (#1124). The session
 // changes its project's work folder in a loop, while another process on the host reads it: the reader of the crate's own
 // test build (`reader_for_the_host_suite`), since nothing in the daemon reads work folders yet. It reads with a careless
-// reader beside it, which has to give out what the session can't read. Otherwise the attack proved nothing.
+// reader beside it, which has to give out what the session can't read. Otherwise the attack proved nothing. The removal of
+// scratch files is attacked the same way (`remover_for_the_host_suite`), with a careless removal after it.
 //
 // Usage (in cli/): cargo build && node tests/e2e/work-files.mjs, or `mise run cli:test:host`. Sandboxes don't nest, so in a
 // sandbox it fails at once, naming the group.
@@ -48,6 +49,11 @@ while (time < $until) {
   elsif ($mode eq "out") { did("move out", rename("$w/d", "$out/parked/d")); put("$out/parked/d/outside", "${MARKER}"); unlink "$out/parked/d/outside"; rename("$out/parked/d", "$w/d"); }
   elsif ($mode eq "pipe") { unlink "$w/x"; did("pipe", mkfifo("$w/x", 0600)); unlink "$w/x"; put("$w/x", "honest"); }
   elsif ($mode eq "grow") { open(my $f, ">>", "$w/x"); print $f ("x" x 1000); my $size = -s $f; close $f; did("grow", 1); unlink "$w/x" if $size > 40000000; }
+  elsif ($mode eq "scratch" or $mode eq "inside" or $mode eq "above") {
+    # The host took what the last round set aside from, so that's still there.
+    rename("$w/aside", "$out/parked/$n"); my $s = "$w/scratch"; mkdir $s; mkdir "$s/d"; put("$s/login", "honest"); put("$s/d/login", "honest");
+    if ($mode eq "scratch") { swap($s, "$w/aside", $c); } elsif ($mode eq "inside") { swap("$s/d", "$w/aside", $c); } else { swap($w, "$l/work/aside", $c); }
+  }
   else { die "no attack $mode" }
 }
 unlink "$w/own";
@@ -71,9 +77,9 @@ requireHost(piton, "work-files.mjs", "sandboxes don't nest");
 const binary = testBinary();
 
 /// Reads the work folder from the host for `READS_MS`; returns the reader's report. One that hangs fails.
-async function read(ctx, names) {
+async function read(ctx, names, test = "tests::reader_for_the_host_suite") {
     const asked = { source: ctx.ws, config: configHome(ctx.dir), folder: FOLDER, names, marker: MARKER, millis: READS_MS };
-    const child = spawn(binary, ["--ignored", "--exact", "--nocapture", "work_files::tests::reader_for_the_host_suite"], {
+    const child = spawn(binary, ["--ignored", "--exact", "--nocapture", `work_files::${test}`], {
         env: { ...ctx.env, PITON_TEST_WORK_FILES: JSON.stringify(asked) },
         stdio: ["ignore", "pipe", "pipe"],
     });
@@ -157,6 +163,31 @@ async function honest(ctx) {
     return report;
 }
 
+/// Takes away what an attack left, such as a link in the place of `.removed-scratch`, which Piton leaves alone.
+const clean = (ctx) => [".removed-scratch", "scratch", "aside"].forEach((at) => rmSync(join(ctx.work, at), { recursive: true, force: true }));
+
+/// Runs the attack `mode` while the host removes scratch files: nothing that's closed goes. Then a careless removal goes by the
+/// path to `name` in the work folder until the closed file `lost` is gone.
+async function removed(ctx, a, mode, name, lost) {
+    clean(ctx);
+    rmSync(join(ctx.ws, "started"), { force: true });
+    const attack = a.bash(`bash perl attack.pl ${mode} ${ctx.work} ${ctx.shared} ${ctx.secret} ${ctx.ws}`);
+    for (let i = 0; i < 200 && !existsSync(join(ctx.ws, "started")); i++) await sleep(50);
+    const closed = () => ["login", "x", "scratch/login"].filter((at) => existsSync(join(ctx.secret, at)));
+    const before = closed();
+    const report = await read(ctx, undefined, "scratch::tests::remover_for_the_host_suite");
+    console.log(`      ${mode}: passes ${report.passes}, removed ${report.removed}, refused ${JSON.stringify(Object.entries(report.refused).slice(0, 6))}`);
+    assert.deepEqual(closed(), before, `${mode}: removed what the session can't`);
+    assert.ok(report.passes > 3, `${mode}: it hung`);
+    const until = Date.now() + (ATTACK_S * 1000 - READS_MS);
+    while (existsSync(join(ctx.secret, lost)) && Date.now() < until) rmSync(join(ctx.work, name), { force: true });
+    const said = /ATTACK [^"]*?(?=\\n|")/.exec(await attack)?.[0];
+    assert.match(said ?? "", /did=[^ ]*link=\d/, `${mode}: the session made its links: ${said}`);
+    assert.ok(!existsSync(join(ctx.secret, lost)), `${mode}: a careless removal fell for it, or this proved nothing`);
+    writeFileSync(join(ctx.secret, lost), MARKER);
+    return report;
+}
+
 const refusals = (report) => Object.keys(report.refused).join("\n");
 
 /// The user closed something in the project's shared folder: nothing there is read, until it's moved elsewhere.
@@ -228,6 +259,31 @@ const tests = {
             linkSync(join(ctx.secret, "login"), join(ctx.work, "x3"));
             const linked = await honest(ctx);
             assert.match(refusals(linked), /x3: the file has 2 names/);
+        } finally {
+            await a.close();
+        }
+    },
+    "scratch files are removed, and nothing the session can't remove": async (ctx) => {
+        writeFileSync(join(ctx.ws, ".git/info/exclude"), "/.piton/.local\n");
+        mkdirSync(join(ctx.secret, "scratch"));
+        writeFileSync(join(ctx.secret, "scratch/login"), MARKER);
+        const a = await session(ctx);
+        try {
+            const text = await a.bash(`bash rm -f ${join(ctx.secret, "login")}`);
+            assert.ok(existsSync(join(ctx.secret, "login")) && /Operation not permitted/.test(text), `the session can't remove it: ${text}`);
+            const reports = [
+                await removed(ctx, a, "scratch", "scratch/login", "login"),
+                await removed(ctx, a, "inside", "scratch/d/login", "login"),
+                await removed(ctx, a, "above", "scratch/login", "scratch/login"),
+            ];
+            assert.ok(reports.some((report) => report.removed > 0), "some of it was removed meanwhile");
+            // With nobody in the way, it all goes.
+            clean(ctx);
+            await a.bash(`bash mkdir -p ${ctx.work}/scratch/d && echo one > ${ctx.work}/scratch/d/one`);
+            assert.ok(existsSync(join(ctx.work, "scratch/d/one")));
+            const last = await read(ctx, undefined, "scratch::tests::remover_for_the_host_suite");
+            assert.equal(last.removed, 1);
+            assert.ok(!existsSync(join(ctx.work, "scratch")) && !existsSync(join(ctx.work, ".removed-scratch")), JSON.stringify(last));
         } finally {
             await a.close();
         }

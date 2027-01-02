@@ -601,6 +601,18 @@ public final class Store {
         try await read { try await $0.itemFile(content) }
     }
 
+    /// The scratch files of an attempt whose item is finished, for the user to remove; nil without any. Throws why they stay, such as
+    /// a session that still runs for the item. The host looks through the whole folder for it.
+    public func scratch(of attempt: AttemptID) async throws -> RemovableScratch? {
+        try await read { try await $0.scratch(of: attempt) }
+    }
+
+    /// Removes what the user `seen` and confirmed. Nothing is removed when it's different by now: ask for it again then. It
+    /// never waits on the device for a host that's away, as a change does.
+    public func removeScratch(of attempt: AttemptID, seen: RemovableScratch) async throws {
+        try await read { try await $0.removeScratch(of: attempt, seen: seen) }
+    }
+
     /// How far this connection's events were applied, by its marks (`Connection.changeWork`).
     @ObservationIgnored private var marks = Marks()
 
@@ -2113,7 +2125,8 @@ public final class Store {
     /// `readWait` for one.
     ///
     /// What a request lost with its connection becomes is decided where the store makes it ("Lost replies" in
-    /// docs/design.md): reads go through `read`, and a worker's deletion, which is safe to repeat; other changes through `require`, failing `notSent` or `unconfirmed`; text
+    /// docs/design.md): reads go through `read`, and a worker's deletion and the removal of scratch files, which are safe to
+    /// repeat; other changes through `require`, failing `notSent` or `unconfirmed`; text
     /// saves through `saveDraft`, kept and sent again; messages through the outbox, sent again by id. Watches are
     /// redone by every reconnect (`prepare`).
     private func read<T: Sendable>(_ body: @escaping (Connection) async throws -> T) async throws -> T {

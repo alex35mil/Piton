@@ -44,7 +44,7 @@ every new file.
   look, `agent/browser.rs` the request and DevTools' messages, `session/task/browser.rs` where it runs), `notifications` (what the user's devices are told: what happened and its text, who is
   looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s), `work_files` (the files of an item's work folder, which agents
   write: `read.rs` is the only way the daemon reads them; whether the user closed anything there is `launch/sandbox/closed.rs`;
-  `document.rs` what's kept of them, documents with revisions and conflicts, and whose folder is whose, `contents.rs` the contents of other files;
+  `document.rs` what's kept of them, documents with revisions and conflicts, and whose folder is whose, `contents.rs` the contents of other files, `scratch.rs` removing the scratch files of finished work;
   `state/documents.rs` and `state/item_files.rs` the tables; `daemon/work_files/` the operations, with `saving.rs` one pass over a folder and `watching.rs` when one runs), `backups` (the daily copies
   of the state: what's in one, which stay, and the folder's name, which every sandbox closes; `daemon/backups.rs` when one is made and what the apps hear).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the

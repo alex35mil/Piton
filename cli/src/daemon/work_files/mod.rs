@@ -1,5 +1,6 @@
 //! Items' work folders across the daemon (`crate::work_files` has the model): opening one when work starts, saving what
-//! agents write there, and edits from the apps and tools. `saving.rs` is one pass over a folder, `watching.rs` when one runs.
+//! agents write there, and edits from the apps and tools. `saving.rs` is one pass over a folder, `watching.rs` when one runs,
+//! and `scratch.rs` removes the scratch files of finished work.
 //!
 //! An attempt's folder is found by its number: its project, where that one's source is now, and whether that source is still
 //! the project's. Everything here reads files or asks Git: call it from a blocking task.
@@ -7,6 +8,7 @@
 //! **Lock order:** a pass's (`Saver`), then the state's. Nobody who holds the state's calls anything here.
 
 mod saving;
+mod scratch;
 #[cfg(test)]
 mod tests;
 mod watching;
@@ -48,6 +50,8 @@ const SAVE_WITHIN: Duration = Duration::from_secs(5);
 pub struct WorkFiles {
     saver: Saver,
     watching: Watching,
+    /// Held while scratch files are counted or removed: one at a time.
+    scratch: Mutex<()>,
     /// Taken when the watching starts.
     changes: Mutex<Option<UnboundedReceiver<Changed>>>,
 }
@@ -58,6 +62,7 @@ impl WorkFiles {
         Self {
             saver: Saver::new(state, Contents::new(state_dir)),
             watching,
+            scratch: Mutex::default(),
             changes: Mutex::new(Some(changes)),
         }
     }
