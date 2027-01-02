@@ -29,6 +29,7 @@
 //! - [`failed_starts`]: an agent retries the failed start of a session it started or manages.
 //! - [`merge_queue`]: an agent asks for its turn to merge into a branch, or leaves the line.
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
+//! - [`items`]: the items of the agent's own project, read: the list, one, or a document.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
 //! - [`user_news`]: what the session's agent or workflow has to tell the user, though nothing is needed from them.
 //! - [`project_apps`]: the session's project apps: starting one, its output, and reloading, resetting, or stopping it.
@@ -56,6 +57,7 @@ mod failed_starts;
 mod filter;
 pub mod form;
 mod git;
+mod items;
 pub mod lift;
 mod merge_queue;
 mod messages;

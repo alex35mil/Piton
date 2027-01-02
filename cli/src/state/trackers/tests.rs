@@ -10,7 +10,7 @@ use crate::{
     tracker::connection::{ComesIn, Exchange, Standing as Stands, look},
     work::{
         AttemptBranches, BlockedBy, BlockerChange, Hold, ItemChange, ItemError, ItemKind, ItemRules, ItemState, Mover,
-        NewBlocker, NewItem, Writer, plain_rules,
+        NewBlocker, NewItem, SeenBlocker, Writer, plain_rules,
     },
 };
 
@@ -543,11 +543,12 @@ fn adding_it_again_follows_it_through_the_connected_tracker() {
     assert_eq!(db.waits_for(item), [(by.clone(), Hold::Waits, FOLLOWED)]);
     db.read(db.through(item), &theirs, RemoteReading::Standing(Standing::Closed), 7);
     assert_eq!(db.waits_for(item), [(by.clone(), Hold::Finished, FOLLOWED)]);
-    assert_eq!(db.owed(), [WaitEnd::Finished(by)]);
+    assert_eq!(db.owed(), [WaitEnd::Finished(SeenBlocker::Named(by))]);
     // One that finished meanwhile ends the wait as it's added.
     let (db, item, theirs) = last_followed_elsewhere();
     db.wait(item, &theirs, Standing::Closed, 6).unwrap();
-    assert_eq!(db.owed(), [WaitEnd::Finished(BlockedBy::Issue(theirs))]);
+    let by = SeenBlocker::Named(BlockedBy::Issue(theirs));
+    assert_eq!(db.owed(), [WaitEnd::Finished(by)]);
 }
 
 #[test]
@@ -557,7 +558,7 @@ fn connecting_its_own_tracker_again_follows_it() {
     let by = BlockedBy::Issue(theirs.clone());
     assert_eq!(db.waits_for(item), [(by.clone(), Hold::Waits, FOLLOWED)]);
     db.read(db.through(item), &theirs, RemoteReading::Standing(Standing::Closed), 7);
-    assert_eq!(db.owed(), [WaitEnd::Finished(by)]);
+    assert_eq!(db.owed(), [WaitEnd::Finished(SeenBlocker::Named(by))]);
 }
 
 #[test]
@@ -582,7 +583,8 @@ fn removing_it_ends_the_wait() {
         by_attempt: None,
     };
     db.state.change_item_blockers(item, remove, Mover::User, 6).unwrap();
-    assert_eq!((db.waits_for(item), db.owed()), (vec![], vec![WaitEnd::Removed(by)]));
+    let end = WaitEnd::Removed(SeenBlocker::Named(by));
+    assert_eq!((db.waits_for(item), db.owed()), (vec![], vec![end]));
 }
 
 /// A tracker of another kind, or on another server, can't say anything of an issue.
@@ -635,7 +637,7 @@ fn what_waits_for_an_issue_waits_for_the_item_it_becomes() {
             assert_eq!(db.waits_for(held), [(BlockedBy::Item(item), holds, None)], "{case}");
         }
         assert_eq!(db.waits_for(item), [], "{case}: not for itself");
-        let end = WaitEnd::Finished(BlockedBy::Item(item));
+        let end = WaitEnd::Finished(SeenBlocker::Named(BlockedBy::Item(item)));
         assert_eq!(db.owed(), Vec::from_iter(owed.then_some(end)), "{case}");
         // From then on the item says how far it is, not a read of its issue, and waiting for the issue is waiting for it.
         db.read(db.through(item), &theirs, RemoteReading::Standing(Standing::Closed), 60);

@@ -213,7 +213,7 @@ fn refused<T: std::fmt::Debug>(result: Result<T>) -> ItemRefusal {
 }
 
 fn finished(item: ItemId) -> WaitEnd {
-    WaitEnd::Finished(BlockedBy::Item(item))
+    WaitEnd::Finished(SeenBlocker::Named(BlockedBy::Item(item)))
 }
 
 /// No tracker, and nothing started: what can start is what nothing holds up.
@@ -445,7 +445,8 @@ fn who_removes_the_last_blocker_isnt_told() {
         let db = db.reopened();
         let owed: Vec<AttemptId> = db.owed().into_iter().map(|(attempt, _)| attempt).collect();
         assert_eq!(attempts.map(|attempt| owed.contains(&attempt)), told, "{remover:?}");
-        assert!(db.owed().iter().all(|(_, end)| *end == WaitEnd::Removed(by.clone())));
+        let end = WaitEnd::Removed(SeenBlocker::Named(by));
+        assert!(db.owed().iter().all(|(_, owed)| *owed == end));
         assert_eq!(db.holds(item), []);
     }
 }
@@ -521,7 +522,7 @@ fn a_known_issue_is_as_far_as_its_last_read() {
         (db.holds(one), db.holds(two)),
         (vec![Hold::Finished], vec![Hold::Finished])
     );
-    let end = WaitEnd::Finished(BlockedBy::Issue(theirs.clone()));
+    let end = WaitEnd::Finished(SeenBlocker::Named(BlockedBy::Issue(theirs.clone())));
     let db = db.reopened();
     assert_eq!(db.owed(), [(attempt, end)]);
     db.unblock(two, BlockedBy::Issue(theirs), None);
@@ -529,26 +530,34 @@ fn a_known_issue_is_as_far_as_its_last_read() {
     assert_eq!((db.holds(one).len(), db.holds(two).len()), (1, 0));
 }
 
-/// Another project's blocker holds work up as any other, and no agent is told anything about it.
+/// Another project's blocker holds work up as any other, and its end is owed like any other, without a word of which it was.
 #[test]
-fn no_agent_is_told_of_another_projects_blocker() {
+fn another_projects_blocker_ends_a_wait_without_its_name() {
     let db = db();
     let [item, own] = std::array::from_fn(|_| db.item());
     let there = db.elsewhere();
     let attempt = db.start(item);
+    let elsewhere = WaitEnd::Finished(SeenBlocker::Elsewhere);
     db.block(item, there);
     assert_eq!(db.holds(item), [Hold::Waits]);
-    db.move_to(there, ItemState::Done);
-    assert_eq!(
-        (db.holds(item), db.owed()),
-        (vec![Hold::Finished], vec![]),
-        "the only one"
-    );
-    db.move_to(there, ItemState::Todo);
+    for closed in [ItemState::Done, ItemState::Canceled] {
+        db.move_to(there, closed);
+        assert_eq!(
+            (db.holds(item), db.owed()),
+            (vec![Hold::Finished], vec![(attempt, elsewhere.clone())]),
+            "the only one, {closed:?}"
+        );
+        let kept = "SELECT wait_over FROM attempts WHERE wait_over IS NOT NULL";
+        let kept = db.state.items().rows(kept, [], |row| row.get::<_, String>(0)).unwrap();
+        assert_eq!(kept, [r#"{"finished":"elsewhere"}"#]);
+        db.move_to(there, ItemState::Todo);
+        assert_eq!(db.owed(), [], "reopened");
+    }
     db.block(item, own);
     db.move_to(own, ItemState::Done);
+    assert_eq!(db.owed(), [], "one is left");
     db.move_to(there, ItemState::Done);
-    assert_eq!(db.owed(), [], "the last one");
+    assert_eq!(db.owed(), [(attempt, elsewhere)], "the last one");
     db.move_to(own, ItemState::Todo);
     db.move_to(own, ItemState::Done);
     assert_eq!(
@@ -558,7 +567,11 @@ fn no_agent_is_told_of_another_projects_blocker() {
     );
     db.move_to(there, ItemState::Todo);
     db.unblock(item, BlockedBy::Item(there), None);
-    assert_eq!(db.owed(), [], "removed");
+    assert_eq!(
+        db.owed(),
+        [(attempt, WaitEnd::Removed(SeenBlocker::Elsewhere))],
+        "removed"
+    );
 }
 
 #[test]
@@ -777,7 +790,7 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
                         at,
                     },
                 };
-                end = Some(WaitEnd::Finished(blocker.clone()));
+                end = Some(WaitEnd::Finished(SeenBlocker::Named(blocker.clone())));
                 let added = db
                     .state
                     .change_item_blockers(item, BlockerChange::Add(new), Mover::Agent, at);
@@ -800,7 +813,7 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
                     some => own[random.usize(..some)].0.clone(),
                 };
                 own.retain(|(by, _)| *by != blocker);
-                end = Some(WaitEnd::Removed(blocker.clone()));
+                end = Some(WaitEnd::Removed(SeenBlocker::Named(blocker.clone())));
                 knows = attempt.filter(|_| random.bool());
                 let change = BlockerChange::Remove {
                     blocker,
@@ -821,7 +834,7 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
                     .map(drop)
             }
             (4, _) => {
-                end = Some(WaitEnd::Finished(BlockedBy::Issue(theirs.clone())));
+                end = Some(WaitEnd::Finished(SeenBlocker::Named(BlockedBy::Issue(theirs.clone()))));
                 let project = model.project(item);
                 let through = db.through[usize::from(project == db.other.0)];
                 let known = model.issues.entry((project, theirs.clone()));
@@ -880,11 +893,15 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
             let kept = db.state.item_blockers(*item).unwrap();
             let kept: Vec<_> = kept.iter().map(|b| (b.by.named(), b.hold)).collect();
             assert_eq!(kept, model.holds(*item), "{at}: {item:?}");
-            let told = end.as_ref().filter(|end| match end {
-                WaitEnd::Finished(BlockedBy::Item(by)) | WaitEnd::Removed(BlockedBy::Item(by)) => {
-                    elsewhere.contains(by) == elsewhere.contains(item)
+            let seen = |by: &SeenBlocker| match by {
+                SeenBlocker::Named(BlockedBy::Item(by)) if model.project(*by) != model.project(*item) => {
+                    SeenBlocker::Elsewhere
                 }
-                WaitEnd::Finished(BlockedBy::Issue(_)) | WaitEnd::Removed(BlockedBy::Issue(_)) => true,
+                SeenBlocker::Named(_) | SeenBlocker::Elsewhere => by.clone(),
+            };
+            let told = end.as_ref().map(|end| match end {
+                WaitEnd::Finished(by) => WaitEnd::Finished(seen(by)),
+                WaitEnd::Removed(by) => WaitEnd::Removed(seen(by)),
             });
             for attempt in db.state.item_attempts(*item).unwrap() {
                 let under_way = matches!(attempt.stage.name(), StageName::Planning | StageName::Implementing);
@@ -892,7 +909,7 @@ fn whatever_happens_who_waits_and_whos_owed_is_true() {
                     model.owed.remove(&attempt.id);
                 } else if before[index]
                     && knows != Some(attempt.id)
-                    && let Some(end) = told
+                    && let Some(end) = &told
                 {
                     ends += 1;
                     model.owed.insert(attempt.id, end.clone());

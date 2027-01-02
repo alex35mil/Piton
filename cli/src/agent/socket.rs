@@ -340,6 +340,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             });
             send(&mut write, &answer).await;
         }
+        Authorized::Item { session, op } => {
+            // The state database: off the runtime.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::items::serve(&daemon, session, op)).await
+            };
+            let answer = answer.unwrap_or_else(|e| super::items::ItemAnswer::ItemRefused { message: e.to_string() });
+            send(&mut write, &answer).await;
+        }
         Authorized::AgentConversation { session, op } => {
             // Reads pi's files: off the runtime.
             let answer = {
