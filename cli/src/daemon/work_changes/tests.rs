@@ -139,6 +139,15 @@ fn every_change_sent_twice_is_applied_once() {
         "First",
         "the words it was written from are back, and it isn't applied to them"
     );
+    db.twice(json!({"type": "text", "item": first, "from": "", "to": "mine"}), || {
+        let edit = Edit {
+            from: "mine".into(),
+            to: String::new(),
+        };
+        let revision = Revision::UserEdit;
+        by_other(ItemChange::Text { edit, revision })
+    });
+    assert_eq!(db.item(first).text.text, "", "emptied since, it stays so");
     db.twice(
         json!({"type": "place", "item": second, "side": "above", "other": first}),
         || by_other(ItemChange::Move(Beside::Above(second))),
@@ -296,16 +305,26 @@ fn a_documents_clash_sent_again_is_one_clash_and_an_outdated_choice_keeps_no_key
     db.state.take_in_document(attempt, folder, &plan, "one", 42).unwrap();
     db.state.take_in_document(attempt, folder, &plan, "two", 43).unwrap();
     let key = |text: &str| ChangeKey::parse(text).unwrap();
-    for _ in 0..2 {
-        let edited = db.state.once(&key("document-1"), 44, || {
+    let restarted = || State::open(&db.dir.path().join("piton.db")).unwrap();
+    let edit = |state: &State| {
+        let edited = state.once(&key("document-1"), 44, || {
             let edit = ("mine", &Writer::User);
-            db.state.edit_document(attempt, folder, &plan, Some(1), edit, 44)?;
+            state.edit_document(attempt, folder, &plan, Some(1), edit, 44)?;
             Ok::<_, DocumentError>(item)
         });
         assert_eq!(edited.unwrap(), item);
-    }
+    };
     let document = || db.state.documents(attempt, folder).unwrap().remove(0);
-    assert_eq!(db.state.document_revisions(document().id).unwrap().len(), 3);
+    let revisions = || db.state.document_revisions(document().id).unwrap().len();
+    edit(&db.state);
+    assert_eq!(revisions(), 3);
+    // The agent goes on, and the edit comes again after a restart.
+    db.state
+        .take_in_document(attempt, folder, &plan, "two, later", 44)
+        .unwrap();
+    let (later, kept) = (document(), revisions());
+    edit(&restarted());
+    assert_eq!((document(), revisions()), (later, kept));
     let [conflict] = &document().conflicts[..] else {
         panic!("one conflict")
     };
@@ -315,21 +334,32 @@ fn a_documents_clash_sent_again_is_one_clash_and_an_outdated_choice_keeps_no_key
         theirs: conflict.theirs,
     };
     let before = document();
-    let settle = |seen| {
-        db.state.once(&key("document-2"), 45, || {
-            db.state.settle_document(seen, ("mine", &Writer::User), 45)?;
+    let settle = |state: &State, seen| {
+        state.once(&key("document-2"), 45, || {
+            state.settle_document(seen, ("mine", &Writer::User), 45)?;
             Ok::<_, DocumentError>(item)
         })
     };
-    assert!(settle(seen).is_err(), "the user saw an older version");
+    assert!(settle(&db.state, seen).is_err(), "the user saw an older version");
     assert_eq!(document(), before);
     assert_eq!(db.state.applied(&key("document-2")).unwrap(), None);
-    settle(SeenConflict {
+    let seen = SeenConflict {
         shown: before.shown,
         ..seen
-    })
-    .unwrap();
+    };
+    settle(&db.state, seen).unwrap();
     assert_eq!(document().conflicts, []);
+    // Another device's edit of what was chosen stays when the choice comes again.
+    let other = ("mine and more", &Writer::User);
+    let shown = document().shown;
+    db.state
+        .edit_document(attempt, folder, &plan, Some(shown), other, 46)
+        .unwrap();
+    let (later, kept) = (document(), revisions());
+    assert_eq!(settle(&restarted(), seen).unwrap(), item);
+    assert_eq!((document(), revisions()), (later.clone(), kept));
+    let text = db.state.document_text(later.id, later.shown).unwrap();
+    assert_eq!(text.as_deref(), Some("mine and more"));
 }
 
 #[test]

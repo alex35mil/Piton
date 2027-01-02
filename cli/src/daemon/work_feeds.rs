@@ -48,9 +48,9 @@ impl WorkFeed {
     /// The project it's in, as what it's open as says.
     fn project(&self, what: WatchedWork) -> Option<ProjectId> {
         match (self, what) {
-            (WorkFeed::Page { project, .. }, _) => Some(*project),
+            (WorkFeed::Page { project, .. }, WatchedWork::Page(_)) => Some(*project),
             (WorkFeed::Board(_), WatchedWork::Board(project)) => Some(project),
-            (WorkFeed::Board(_), WatchedWork::Page(_)) => None,
+            (WorkFeed::Board(_), WatchedWork::Page(_)) | (WorkFeed::Page { .. }, WatchedWork::Board(_)) => None,
         }
     }
 }

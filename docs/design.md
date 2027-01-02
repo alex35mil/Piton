@@ -2008,7 +2008,8 @@ of those that are gone. A part has its `key`, and `part` says what it is: a boar
 - **The reply to a change goes out after the lines that show it,** and PitonKit takes the change for done only once it applied them
   (`Connection.Event.reached`), so a screen never goes back to the old state for a moment.
 - **Closing an item saves its attempts' work folders first** (`Daemon::save_before_move`), since it ends them. When that fails, such as with a full disk, the
-  item stays as it is and the refusal says why. Files that can never be kept (over 20 MB, not text) hold nothing up: the page names them.
+  item stays as it is and the refusal says why. What Piton doesn't keep at all holds nothing up, or the item
+  could never be closed: a file over 20 MB, a Markdown file that isn't UTF-8, or a whole folder it can't or mustn't read, such as one the user's settings close. The page names it.
 - **A project's rules** (the names of Priorities, label groups) are read when something of it is opened or changed in an app, when it moves, and
   after an answer about trust, since that asks Git. A change itself always reads them anew. When they can't be read, everything still shows, `locked` says why, and nothing can be changed.
 - **None of these requests builds the session list.**

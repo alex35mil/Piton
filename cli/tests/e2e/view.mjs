@@ -451,7 +451,13 @@ const tests = {
         const design = Buffer.alloc(9 * 1024 * 1024, "design");
         writeFileSync(join(folder, "design.bin"), design);
         execFileSync("sqlite3", [join(ctx.state, "piton.db"), `INSERT INTO attempts (item, project, number, stage, started_at) VALUES (${item}, ${project}, 1, 'planning', 1);
-            UPDATE items SET state = 'in_progress' WHERE id = ${item}`]);
+            UPDATE items SET state = 'in_progress' WHERE id = ${item};
+            INSERT INTO items (id, project, number, kind, title, state, rank, created_at, updated_at) VALUES (900, ${project}, 2, 'task', 'Closed off', 'in_progress', '5000000009', 1, 1);
+            INSERT INTO attempts (item, project, number, stage, started_at) VALUES (900, ${project}, 1, 'planning', 1);
+            INSERT INTO trackers (id, project, provider, place, yes, connected_at) VALUES (1, ${project}, 'github', 'github:github.com/acme/app', '{}', 1);
+            INSERT INTO tracker_items (id, reference, title) VALUES ('github:acme/app#12', '#12', 'Fix login');
+            INSERT INTO remote_items (tracker, project, item, remote_id, finished, read_at) VALUES (1, ${project}, ${item}, 'github:acme/app#12', 0, 1)`]);
+        symlinkSync(ctx.root, join(folder, "../P-2"));
         ctx.daemon = await startDaemon(ctx);
 
         const a = viewClient(ctx, "mac");
@@ -466,6 +472,18 @@ const tests = {
         const read = await inPieces(a, "item.file", { content: parts("file")[0].content });
         assert.ok(read.data.equals(design));
         assert.equal(read.pieces, 3);
+
+        // The tracker is disconnected, which changes nothing of the item: what's open goes by its number again, as a new app gets it.
+        await a.req("board.watch", { project });
+        const open = (app) => [shownWork(app, "board", { project }).parts, shownWork(app, "item", { item }).parts];
+        assert.deepEqual([open(a)[0][`card/${item}`].name, parts("item")[0].name], ["#12", "#12"]);
+        execFileSync(piton, pitonArgs(ctx.dir, ["tracker", "disconnect"]), { env: ctx.env, cwd: ctx.ws, stdio: "pipe" });
+        await a.wait(() => open(a)[0][`card/${item}`].name === "P-1" && parts("item")[0].name === "P-1");
+        const fresh = viewClient(ctx, "fresh");
+        await fresh.req("board.watch", { project });
+        await fresh.req("item.watch", { item });
+        assert.deepEqual(open(a), open(fresh));
+        fresh.close();
 
         // An edit that clashes, twice as after a lost reply: one version, one question.
         const attempt = plan().attempt;
@@ -504,6 +522,12 @@ const tests = {
         assert.equal(await text(plan().shown), "the last words");
         assert.ok(parts("file").some((file) => file.path === "last.bin"));
         assert.deepEqual(parts("attempt")[0].problems.map((problem) => problem.path), ["odd.md"]);
+
+        // A folder Piton doesn't read at all, here a link elsewhere, holds nothing up either: it could never be closed.
+        await a.req("item.watch", { item: 900 });
+        assert.deepEqual(await a.req("work.change", { key: "app-change-5", change: { type: "state", item: 900, to: "canceled" } }), { item: 900 });
+        const closed = Object.values(shownWork(a, "item", { item: 900 }).parts).find((part) => part.part === "attempt");
+        assert.deepEqual([closed.stage, closed.problems.length, closed.problems[0].path], ["dropped", 1, undefined]);
         a.close();
     },
 
