@@ -1,6 +1,5 @@
 //! The agents that work for a session (`crate::session::subagent`) in the state database: `subagents`. The only writer of
-//! it. One starts and ends with what it's for, in that one's transaction: a reviewer with its review (`reviews.rs`). A row
-//! outlives its session.
+//! it. One of an item's review starts and ends with it, in its transaction (`reviews.rs`). A row outlives its session.
 
 use rusqlite::params;
 
@@ -18,6 +17,35 @@ use crate::{
 };
 
 impl State {
+    pub fn start_subagent(
+        &self,
+        session: SessionKey,
+        kind: SubagentKind,
+        runs_on: &SubagentModel,
+        at: u64,
+    ) -> Result<SubagentId> {
+        self.items().start_subagent(session, kind, runs_on, at)
+    }
+
+    /// `session`'s own subagent `id`, while it runs.
+    pub fn running_subagent(&self, session: SessionKey, id: SubagentId) -> Result<Option<Subagent>> {
+        let items = self.items();
+        let runs = items.sql(items.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM subagents WHERE id = ?1 AND session = ?2 AND state = 'running')",
+            params![id.0 as i64, session as i64],
+            |row| row.get(0),
+        ))?;
+        match runs {
+            true => items.subagent(id.0 as i64).map(Some),
+            false => Ok(None),
+        }
+    }
+
+    /// Ends one that runs.
+    pub fn end_subagent(&self, id: SubagentId, end: SubagentEnd, at: u64) -> Result<()> {
+        self.items().end_subagent(id, end, at)
+    }
+
     /// `session`'s pi ended, and its subagents with it.
     pub fn stop_subagents_of(&self, session: SessionKey, at: u64) -> std::result::Result<(), StateError> {
         self.sql(self.conn().execute(

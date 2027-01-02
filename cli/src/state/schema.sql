@@ -546,6 +546,34 @@ CREATE TABLE subagents (
 ) STRICT;
 CREATE INDEX subagents_running ON subagents (session) WHERE state = 'running';
 
+-- What each run used (`runs.rs`, `session::usage`): one row for each model and thinking level in it, added to as its
+-- responses end. Rows are never deleted, and hold no text.
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session INTEGER NOT NULL,                                -- a number only: what it used outlives a deleted session
+    item INTEGER REFERENCES items (id),                      -- this, its attempt, and its stage are NULL until sessions start from items
+    attempt INTEGER,
+    stage TEXT,
+    machine INTEGER NOT NULL REFERENCES machines (id),
+    account TEXT,                                            -- the login's name; NULL until Piton knows accounts
+    subagent INTEGER REFERENCES subagents (id),              -- NULL: the session's own agent
+    provider TEXT,                                           -- NULL with the model: pi names none, as for what a tool used by itself
+    model TEXT,
+    thinking TEXT,                                           -- NULL: pi didn't say
+    started_at INTEGER NOT NULL,                             -- the run's start, the same in all its rows; between runs, when it was used
+    ended_at INTEGER NOT NULL,                               -- when this model's last response in it ended
+    input INTEGER NOT NULL,
+    output INTEGER NOT NULL,
+    cache_read INTEGER NOT NULL,
+    cache_write INTEGER NOT NULL,
+    cost REAL,                                               -- US dollars, as pi reports it; NULL: unknown
+    FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
+    CHECK (attempt IS NULL OR item IS NOT NULL),
+    CHECK ((provider IS NULL) = (model IS NULL))
+) STRICT;
+CREATE UNIQUE INDEX run_models ON runs (session, started_at, ifnull(subagent, 0), ifnull(provider, ''), ifnull(model, ''), ifnull(thinking, ''));
+CREATE INDEX runs_item ON runs (item) WHERE item IS NOT NULL;
+
 -- The pi files sessions and chats work on or left, each once: it's the session's that has or last had it
 -- (`conversations.rs`), and, in a chat's chain, the chat's (`chats.rs`). Of a chat's, the chain says when it was the
 -- current one; of any other, the session.

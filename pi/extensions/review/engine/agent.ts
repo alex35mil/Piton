@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { parseReviewReport, renderReviewDocument } from "./findings.js"
 import type { ReviewerLaunch } from "./model.js"
 import { DESTINATION_ENV } from "./provider-guard.js"
+import type { ReviewerSubagent } from "./subagent.js"
 
 // The package's general extensions, from this file's place: `extensions/review/engine/`.
 const EXTENSIONS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -48,6 +49,8 @@ export interface ReviewAgentRunOptions {
     agentName: string
     progressLabel: string
     jsonlPath?: string
+    /** Hears what the reviewer's pi writes, for its usage. */
+    subagent?: ReviewerSubagent
     onUpdate?: (update: string) => void
 }
 
@@ -67,6 +70,8 @@ export async function runReviewAgent(options: ReviewAgentRunOptions): Promise<Re
     const args = buildReviewerArgs(options.agentName, promptPath, launch, options.session, options.toolset)
 
     const invocation = getPiInvocation(args)
+    // One prompt, so one run.
+    const runStarted = Date.now()
     const child = spawn(invocation.command, invocation.args, {
         cwd: options.cwd,
         env: launch.kind === "extension" ? { ...process.env, [DESTINATION_ENV]: launch.destination } : process.env,
@@ -87,8 +92,14 @@ export async function runReviewAgent(options: ReviewAgentRunOptions): Promise<Re
     const publishUpdate = (status: ReviewStatus) => {
         options.onUpdate?.(formatReviewUpdate(options.progressLabel, status, currentActivity))
     }
+    // When the answer that the reviewer is writing started.
+    let answeringSince: number | undefined
     const handleEvent = (event: any) => {
         events.push(event)
+        options.subagent?.wrote(runStarted, event)
+        if (event?.type === "message_start" && event.message?.role === "assistant")
+            answeringSince = event.message.timestamp
+        if (event?.type === "message_end") answeringSince = undefined
         if (event?.type === "tool_execution_start") {
             currentActivity = formatToolActivity(event.toolName, event.args)
             publishUpdate("running")
@@ -132,6 +143,12 @@ export async function runReviewAgent(options: ReviewAgentRunOptions): Promise<Re
         }
     }
 
+    // One that's stopped while it answers saves the answer with its usage, and writes nothing about it.
+    if (answeringSince !== undefined) {
+        const message = answerSince(options.session.directory, answeringSince)
+        if (message) options.subagent?.wrote(runStarted, { type: "message_end", message })
+    }
+
     if (jsonl) {
         jsonl.end()
         await new Promise<void>((resolve) => jsonl.on("finish", () => resolve()))
@@ -142,6 +159,20 @@ export async function runReviewAgent(options: ReviewAgentRunOptions): Promise<Re
     publishUpdate(exitCode === 0 ? "completed" : "failed")
 
     return { exitCode, finalOutput, stderr, events }
+}
+
+/** The newest answer in the private session's file that started at `since` or later, if the reviewer saved one. */
+function answerSince(directory: string, since: number): unknown {
+    try {
+        const file = fs.readdirSync(directory).find((name) => name.endsWith(".jsonl"))
+        if (!file) return undefined
+        const entries = fs.readFileSync(path.join(directory, file), "utf-8").trim().split("\n")
+        const messages = entries.map((line) => JSON.parse(line).message)
+        return messages.reverse().find((message) => message?.role === "assistant" && message.timestamp >= since)
+    } catch {
+        // Its usage goes uncounted.
+        return undefined
+    }
 }
 
 export function renderReviewTranscript(events: unknown[]): string {
@@ -198,7 +229,8 @@ export function buildReviewerArgs(
             args.push("--extension", launch.extensionPath, "--extension", PROVIDER_GUARD_PATH)
             break
     }
-    args.push("--provider", launch.provider, "--model", launch.model)
+    const model = launch.thinking === undefined ? launch.model : `${launch.model}:${launch.thinking}`
+    args.push("--provider", launch.provider, "--model", model)
     args.push(`@${promptPath}`)
     return args
 }

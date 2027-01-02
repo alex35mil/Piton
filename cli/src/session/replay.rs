@@ -147,6 +147,16 @@ impl Replay {
         lines
     }
 
+    /// When the agent's message that pi is writing started (Unix ms).
+    pub fn answering_since(&self) -> Option<i64> {
+        let record: Value = serde_json::from_str(self.message.first()?).ok()?;
+        let message = record.get("message")?;
+        match message.get("role")?.as_str()? {
+            "assistant" => message.get("timestamp")?.as_i64(),
+            _ => None,
+        }
+    }
+
     /// The user aborted the run: what it still asks until it settles is cancelled ([`Self::aborting`]). pi's abort waits
     /// for the run, and the run for its dialogs, unless whoever asked passed pi the run's signal.
     pub fn abort_run(&mut self) {
@@ -244,6 +254,18 @@ mod tests {
         feed(&mut replay, &[json!({"type":"agent_settled"})]);
         assert!(!replay.working());
         assert_eq!(types(&replay.frames(None)), ["queue_update", "extension_ui_request:ui"]);
+    }
+
+    #[test]
+    fn an_answer_is_written_from_its_start_to_its_end() {
+        let mut replay = Replay::default();
+        let start = |role: &str| json!({"type":"message_start","message":{"role":role,"timestamp":12}});
+        feed(&mut replay, &[json!({"type":"agent_start"}), start("user")]);
+        assert_eq!(replay.answering_since(), None);
+        feed(&mut replay, &[json!({"type":"message_end"}), start("assistant")]);
+        assert_eq!(replay.answering_since(), Some(12));
+        feed(&mut replay, &[json!({"type":"message_end"})]);
+        assert_eq!(replay.answering_since(), None);
     }
 
     /// An aborted run asks nothing more until it settles; the next one does.

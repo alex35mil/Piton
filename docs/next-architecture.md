@@ -519,7 +519,7 @@ This changes the rule that Piton never touches pi's agent directory. It becomes:
 
 Recorded from the start:
 
-- **Usage, for each run and model:** the session, item, attempt, stage, machine, account name, model, thinking level, tokens, cost, times, and whether it was the main agent or which subagent.
+- **Usage, for each run, model, and thinking level in it:** the session, item, attempt, stage, machine, account name, model, thinking level, tokens, cost, times, and whether it was the main agent or which subagent. What pi names no model for, such as what a tool used by itself, is there without one.
 - **Stages:** each change, when, and whether the user, an agent, or the tracker made it.
 
 Neither holds any message text.

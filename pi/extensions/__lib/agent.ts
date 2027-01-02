@@ -482,6 +482,75 @@ export function tellUser(session: SessionChannel, news: UserNews, signal?: Abort
     return send<NotedLine, void>(session, { type: "user_news", news }, noted, signal)
 }
 
+// An agent that code in this process runs for the session, such as a reviewer (`cli/src/agent/subagents.rs`).
+
+/** What the daemon is told of a subagent as it starts. */
+export interface StartingSubagent {
+    works_as: "review"
+    model: { provider: string; id: string }
+    /** Absent: the model's own default. */
+    thinking?: string
+}
+
+type SubagentLine =
+    | { type: "subagent_started"; subagent: number }
+    | { type: "subagent_noted" }
+    | { type: "subagent_refused"; message: string }
+
+function subagentRequest(
+    session: SessionChannel,
+    op: { kind: string } & Record<string, unknown>,
+    signal?: AbortSignal,
+): Promise<number | undefined> {
+    return send<SubagentLine, number | undefined>(
+        session,
+        { type: "subagent", op },
+        (line) => {
+            switch (line.type) {
+                case "subagent_started":
+                    return { done: line.subagent }
+                case "subagent_noted":
+                    return { done: undefined }
+                case "subagent_refused":
+                    throw new Error(line.message)
+            }
+        },
+        signal,
+    )
+}
+
+/** A subagent starts: its number. */
+export async function subagentStarted(
+    session: SessionChannel,
+    subagent: StartingSubagent,
+    signal?: AbortSignal,
+): Promise<number> {
+    const number = await subagentRequest(session, { kind: "started", ...subagent }, signal)
+    if (number === undefined) throw new Error("piton's daemon named no subagent")
+    return number
+}
+
+/** Its pi's `record` has usage, in the run that started at `runStarted` (Unix ms). Never pass a record's content. */
+export async function subagentReported(
+    session: SessionChannel,
+    subagent: number,
+    runStarted: number,
+    record: object,
+    signal?: AbortSignal,
+): Promise<void> {
+    await subagentRequest(session, { kind: "reported", subagent, run_started: runStarted, record }, signal)
+}
+
+/** It ended: whether with an answer the session can use. */
+export async function subagentEnded(
+    session: SessionChannel,
+    subagent: number,
+    answered: boolean,
+    signal?: AbortSignal,
+): Promise<void> {
+    await subagentRequest(session, { kind: "ended", subagent, answered }, signal)
+}
+
 /** What became of a request to stop a process. */
 export type ProcessStopOutcome =
     /** `stopped` names what ran. */

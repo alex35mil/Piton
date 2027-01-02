@@ -724,22 +724,26 @@ CREATE TABLE preview_comments (
 CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with);
 
 -- ───────────── History: only added to ─────────────
-CREATE TABLE runs (                -- what a run used; one row for each model in it
+CREATE TABLE runs (                -- what a run used; one row for each model and thinking level in it
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session INTEGER REFERENCES sessions (id),
-  item INTEGER REFERENCES items (id),
+  session INTEGER NOT NULL REFERENCES sessions (id),     -- refers to the row with #1169, as a subagent's does
+  item INTEGER REFERENCES items (id),                    -- with #1133, as its attempt and its stage
   attempt INTEGER,
   stage TEXT,
   machine INTEGER NOT NULL REFERENCES machines (id),
-  account TEXT,                                          -- the login's name, so it reads the same once the account is gone
+  account TEXT,                                          -- the login's name, so it reads the same once the account is gone; with #1089
   subagent INTEGER REFERENCES subagents (id),            -- none: the session's main agent
-  provider TEXT NOT NULL, model TEXT NOT NULL, thinking TEXT,
-  started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
+  provider TEXT, model TEXT, thinking TEXT,              -- no model: pi names none, as for what a tool used by itself
+  started_at INTEGER NOT NULL,                           -- the run's, the same in all its rows
+  ended_at INTEGER NOT NULL,                             -- when this model's last response in it ended
   input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
   cost REAL,                                             -- US dollars, as pi reports it; none: unknown
-  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item)
+  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
+  CHECK (attempt IS NULL OR item IS NOT NULL),
+  CHECK ((provider IS NULL) = (model IS NULL))
 ) STRICT;
-CREATE INDEX runs_item ON runs (item);
+CREATE UNIQUE INDEX run_models ON runs (session, started_at, ifnull(subagent, 0), ifnull(provider, ''), ifnull(model, ''), ifnull(thinking, ''));
+CREATE INDEX runs_item ON runs (item) WHERE item IS NOT NULL;
 CREATE TABLE stage_changes (       -- each state of an item, and each stage of its attempts
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL REFERENCES items (id),

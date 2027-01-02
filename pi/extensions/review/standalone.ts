@@ -198,7 +198,7 @@ export async function buildStandaloneReviewPrompt(root: string, input: Standalon
 
 /**
  * Runs one review of `target` with the shared reviewer and returns its rendered findings. Needs no entity, tracker, or
- * forge, and keeps nothing: the round's files live in a temporary directory removed afterwards. Returns the validated
+ * forge, and keeps nothing of the review, only what the reviewer used (`engine/subagent.ts`): the round's files live in a temporary directory removed afterwards. Returns the validated
  * report too, which the tool declares as its view.
  */
 export async function runStandaloneReview(
@@ -241,7 +241,7 @@ export async function runStandaloneReview(
 export const REVIEW_GUIDELINES = [
     "Use review when the user asks for a review of a change: uncommitted work, a commit, a range, the current branch against a base, or a set of paths.",
     "Pass what the change must do as context (requirements, decisions, project policies that apply, or earlier findings to verify); without it the reviewer checks correctness, regressions, and security.",
-    "review saves nothing: show the user the returned findings and signoff, and to verify fixes run it again with the earlier findings in context.",
+    "review keeps no findings: show the user the returned findings and signoff, and to verify fixes run it again with the earlier findings in context.",
     "Check each blocking finding against the code before acting on it; accept it when evidence confirms it, reject it with the reason when evidence disproves it, and ask the user when fixing it needs their decision. A signoff is only critique and authorizes nothing.",
 ]
 
@@ -250,7 +250,7 @@ export function registerStandaloneReview(pi: ExtensionAPI): void {
         name: "review",
         label: "review",
         description:
-            "Run one independent read-only review of uncommitted work, one commit, a commit range, the current branch against a base, or a set of paths, optionally against stated requirements. Returns the findings and signoff; saves nothing.",
+            "Run one independent read-only review of uncommitted work, one commit, a commit range, the current branch against a base, or a set of paths, optionally against stated requirements. Returns the findings and signoff, and saves neither.",
         promptGuidelines: REVIEW_GUIDELINES,
         parameters: StandaloneReviewSchema,
         async execute(_id, params, signal, onUpdate, ctx) {

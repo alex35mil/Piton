@@ -28,13 +28,14 @@
 //! - [`previews`]: what sessions' agents showed the user.
 //! - [`preview_comments`]: the user's comments on it.
 //! - [`project_apps`]: the project apps that run, and the ones the user always allows on the host.
+//! - [`runs`]: what each run of a session's agent and its subagents used.
 //! - [`project_moves`]: what changes when the user moved a project to another folder.
 //! - [`trackers`]: projects' connections to trackers, the issues known through them, and items' copies there.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust`, `folder_trust`, `fnox_trust`,
-//! `local_file_sightings`, and `local_file_claims` (`crate::trust`), `sessions`, `subagents`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
+//! `local_file_sightings`, and `local_file_claims` (`crate::trust`), `sessions`, `subagents`, `runs`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`, `state_changes`, `session_tracker_items`,
 //! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `review_rounds`, `review_reports`, `blockers`, `app_changes`, and `remote_items` (`crate::work`), `documents`, `document_revisions`, `working_copies`, `document_conflicts`, and `item_files` (`crate::work_files`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
@@ -78,12 +79,9 @@ mod relations;
     expect(dead_code, reason = "its callers come with the next Tasks of #1070")
 )]
 mod reviews;
+mod runs;
 mod sessions;
 mod shown_items;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "its callers come with the next Tasks of #1070")
-)]
 mod subagents;
 mod trackers;
 mod transfer;
@@ -113,6 +111,7 @@ pub use self::{
     project_moves::{InUse, MovedProject},
     projects::FoundSource,
     relations::StatusPublication,
+    runs::RunOf,
     sessions::check_draft,
     shown_items::Showing,
     trackers::Declined,

@@ -159,6 +159,8 @@ pub enum Run {
     Active {
         verbs: VerbPair,
         started: Instant,
+        /// The same as a time of day (Unix ms): what the run used is kept under it (`usage.rs`).
+        started_at: u64,
         /// The stop reason of the run's last agent message so far.
         last_stop: Option<Stop>,
     },
@@ -223,13 +225,14 @@ impl Settled {
 }
 
 impl Run {
-    /// pi's `agent_start`: a run starts with a new pair, unless one is already active (a retry).
-    pub fn start(&mut self, verbs: &Verbs, now: Instant) {
+    /// pi's `agent_start`: a run starts with a new pair, unless one is already active (a retry). `at` is `now` in Unix ms.
+    pub fn start(&mut self, verbs: &Verbs, now: Instant, at: u64) {
         match self {
             Run::Idle => {
                 *self = Run::Active {
                     verbs: verbs.pick(),
                     started: now,
+                    started_at: at,
                     last_stop: None,
                 };
             }
@@ -250,6 +253,7 @@ impl Run {
         let Run::Active {
             verbs,
             started,
+            started_at: _,
             last_stop,
         } = std::mem::take(self)
         else {
@@ -265,6 +269,14 @@ impl Run {
             done: verbs.done,
             duration: now.saturating_duration_since(started),
         })
+    }
+
+    /// When the active run started (Unix ms).
+    pub fn started_at(&self) -> Option<u64> {
+        match self {
+            Run::Active { started_at, .. } => Some(*started_at),
+            Run::Idle => None,
+        }
     }
 
     /// The active verb while a run is active.
@@ -360,15 +372,16 @@ mod tests {
         let t0 = Instant::now();
         let mut run = Run::default();
         assert_eq!(run.settle(false, t0), None);
-        run.start(&verbs, t0);
+        run.start(&verbs, t0, 1_000);
         assert_eq!(run.active_verb(), Some("Cooking spaghetti"));
         // A retry: an error, then pi starts the agent again before settling.
         run.message_stopped(Stop::Error);
-        run.start(&verbs, t0 + Duration::from_secs(30));
+        run.start(&verbs, t0 + Duration::from_secs(30), 31_000);
+        assert_eq!(run.started_at(), Some(1_000));
         run.message_stopped(Stop::Other);
         let settled = run.settle(false, t0 + Duration::from_secs(63)).unwrap();
         assert_eq!(settled.line(), "Cooked in 1m 3s");
-        assert_eq!(run.active_verb(), None);
+        assert_eq!((run.active_verb(), run.started_at()), (None, None));
         assert_eq!(run.settle(false, t0), None);
     }
 
@@ -378,7 +391,7 @@ mod tests {
         let t0 = Instant::now();
         let settle = |stop: Option<Stop>, aborted: bool, millis: u64| {
             let mut run = Run::default();
-            run.start(&verbs, t0);
+            run.start(&verbs, t0, 0);
             if let Some(stop) = stop {
                 run.message_stopped(stop);
             }

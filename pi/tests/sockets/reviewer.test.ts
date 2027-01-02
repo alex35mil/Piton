@@ -34,13 +34,13 @@ describe("the reviewer a session has", () => {
             )
             const model = async (own?: string) => {
                 const launch = await resolveReviewerLaunch(environment, own)
-                return `${launch.provider}/${launch.model}`
+                return [`${launch.provider}/${launch.model}`, launch.thinking]
             }
             answer.reviewers = [{ kind: "follow", thinking: "low" }]
-            assert.equal(await model(), "openai-codex/gpt-5.3-codex:low")
+            assert.deepEqual(await model(), ["openai-codex/gpt-5.3-codex", "low"])
             answer.reviewers = [{ kind: "fixed", model: { provider: "zai", id: "glm-4.7" } }]
-            assert.equal(await model(), "zai/glm-4.7")
-            assert.equal(await model("openai-codex/gpt-5.3-codex"), "openai-codex/gpt-5.3-codex")
+            assert.deepEqual(await model(), ["zai/glm-4.7", undefined])
+            assert.deepEqual(await model("openai-codex/gpt-5.3-codex"), ["openai-codex/gpt-5.3-codex", undefined])
             assert.deepEqual(daemon.requests, [{ type: "facts" }, { type: "facts" }])
         } finally {
             if (previous.socket === undefined) delete process.env.PITON_AGENT_SOCKET
