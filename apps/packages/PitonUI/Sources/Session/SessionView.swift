@@ -54,7 +54,7 @@ public struct SessionView: View {
                 }
             case .live?, nil:
                 ConversationView(
-                    store: store, session: session, draft: entry?.draft, footer: .prompt,
+                    store: store, session: session, draft: store.draft(of: session), footer: .prompt,
                     images: images?.library(for: session) ?? ImageLibrary(store: store))
             }
         }
@@ -150,7 +150,7 @@ struct ConversationView: View {
     let store: Store
     let session: SessionKey
     /// The host's copy of the prompt box's draft.
-    let hostDraft: SessionDraft?
+    let hostDraft: Draft?
     /// The prompt box's text: a draft the host keeps, so it's there on every device and after a restart.
     @State private var draft: PromptDraft
     /// The prompt box's images, kept with its draft.
@@ -178,7 +178,7 @@ struct ConversationView: View {
     let images: ImageLibrary
     private let footer: Footer
 
-    init(store: Store, session: SessionKey, draft: SessionDraft?, footer: Footer, images: ImageLibrary) {
+    init(store: Store, session: SessionKey, draft: Draft?, footer: Footer, images: ImageLibrary) {
         self.store = store
         self.session = session
         self.footer = footer
@@ -492,7 +492,7 @@ private struct UnsentActions {
     private func takeBack(_ message: Store.Outgoing) {
         guard store.withdraw(message.id, for: .edit) != nil else { return }
         if message.draft != nil {
-            attachments.follow(store.entry(session)?.draft?.images)
+            attachments.follow(store.draft(of: session)?.images)
             attachments.restore()
         }
         draft.edit(message.text)

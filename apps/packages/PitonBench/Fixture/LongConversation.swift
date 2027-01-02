@@ -126,16 +126,32 @@ public struct LongConversation: Sendable {
     /// The `sessions` line with `entries` (`entry`), all in the same project.
     public static func sessions(_ entries: [JSON]) -> JSON {
         .object([
-            "type": .string("sessions"), "drafts": .array([]), "draft_revision": .integer(0), "groups": .array([]),
+            "type": .string("sessions"), "groups": .array([]),
             "sessions": .array(entries),
         ])
     }
 
-    /// A live session's entry in the `sessions` line, with `draft` in its prompt box when given.
+    /// The `drafts` line: what each of these sessions' prompt boxes holds.
+    public static func drafts(_ texts: [SessionKey: String]) -> JSON {
+        .object([
+            "type": .string("drafts"), "revision": .integer(0),
+            "drafts": .array(
+                texts.map { session, text in
+                    .object([
+                        "key": .string("bench-draft-\(session)"),
+                        "text": .array([.object(["text": .string(text)])]), "images": .array([]),
+                        "target": .object(["kind": .string("session"), "session": .integer(Int64(session))]),
+                        "updated_at": .integer(time),
+                    ])
+                }),
+        ])
+    }
+
+    /// A live session's entry in the `sessions` line, which marks one with a draft in its prompt box.
     public static func entry(
-        session: SessionKey, title: String, status: SessionStatus, draft: String? = nil
+        session: SessionKey, title: String, status: SessionStatus, hasDraft: Bool = false
     ) -> JSON {
-        var fields: [String: JSON] = [
+        let fields: [String: JSON] = [
             "key": .integer(Int64(session)), "kind": .string("session"), "project": ProjectRef.at(workspace).json,
             "checkout": .object(["kind": .string("source")]), "workspace": .string(workspace),
             "runtime": .string("host"), "reviewers": .array([.object(["kind": .string("follow")])]),
@@ -144,14 +160,8 @@ public struct LongConversation: Sendable {
             "state": .string("live"),
             "status": .string(status.rawValue), "active_at": .integer(time), "clients": .integer(1),
             "created_at": .integer(time), "updated_at": .integer(time), "message_at": .integer(time),
+            "draft": .bool(hasDraft),
         ]
-        if let draft {
-            fields["draft"] = .object([
-                "key": .string("bench-draft-\(session)"), "text": .array([.object(["text": .string(draft)])]),
-                "images": .array([]),
-                "updated_at": .integer(time),
-            ])
-        }
         return .object(fields)
     }
 

@@ -3,15 +3,15 @@ import Testing
 
 @testable import PitonKit
 
-// Session lists that began to build before the host answered about a draft, over a store and a fake transport: no box goes
-// back to an older draft, and each follows what's newer.
+// The host's drafts over a store and a fake transport: what it sent before it answered a request never takes a box back to an
+// older draft, and each box follows what's newer.
 
-/// A host as its answers and lists show it: the test says what each request answers, and pushes the lists.
+/// A host as its answers and lines show it: the test says what each request answers, and pushes the drafts and lists.
 @MainActor
 private final class Host {
     let store: Store
     private let connector: FakeConnector
-    private var pushed = 0
+    private var pushed: Int64 = 1
     var connections: Int { connector.transports.count }
     var transport: FakeTransport { connector.last! }
 
@@ -20,12 +20,14 @@ private final class Host {
         _ draft: Fields? = nil, drafts: [Fields] = [], revision: Int64,
         answer: @escaping @Sendable (String, JSON) -> FakeTransport.Answer
     ) async throws {
-        let first = list("first", draft, drafts: drafts, revision: revision)
+        let all = allDrafts(draft, drafts, revision: revision)
+        let first = listLine("first", hasDraft: draft != nil)
         let connector = FakeConnector {
             let transport = FakeTransport()
             await transport.setAnswer { type, json in
                 guard type == "sessions.subscribe" else { return answer(type, json) }
                 Task {
+                    await transport.push(all.json)
                     await transport.push(first.json)
                     if let state = try? stateLine("h") { await transport.push(state) }
                 }
@@ -42,24 +44,39 @@ private final class Host {
         self.connector = connector
     }
 
-    /// The host's list comes, and the store shows it.
+    /// All the host's drafts come, session 1's and the new sessions', and the store shows them.
     func push(_ draft: Fields? = nil, drafts: [Fields] = [], revision: Int64) async throws {
+        await transport.push(allDrafts(draft, drafts, revision: revision).json)
+        try await list(hasDraft: draft != nil)
+    }
+
+    /// One draft's change comes: `what` is the draft, or that it's gone.
+    func change(_ what: [String: Fields], revision: Int64) async throws {
+        await transport.push(
+            Fields.object(what.merging(["type": "draft", "revision": .integer(revision)]) { $1 }).json)
+        try await list()
+    }
+
+    /// A list comes, with `session` alone, a chat's when `inChat`: what came before it is shown by then.
+    func list(
+        _ session: Int64 = 1, titled title: String? = "list", hasDraft: Bool = false, inChat: Bool = false
+    ) async throws {
         pushed += 1
-        let title = "list \(pushed)"
-        await transport.push(list(title, draft, drafts: drafts, revision: revision).json)
-        try await until { store.entry(1)?.title == title }
+        await transport.push(
+            listLine(title, hasDraft: hasDraft, session: session, inChat: inChat, at: pushed).json)
+        try await until { store.entry(SessionKey(session))?.updatedAt == UInt64(pushed) }
     }
 
     /// Session 1's prompt box and its images, as its screen opens them.
     func box() -> (draft: PromptDraft, images: DraftImages) {
-        let host = store.entry(1)?.draft
+        let host = store.draft(of: 1)
         let draft = PromptDraft(store: store, target: .session(1), key: host?.key ?? "mine", existing: host?.text)
         return (draft, DraftImages(store: store, draft: draft, attached: host?.images ?? []))
     }
 
     /// What the screen does as the store's draft changes.
     func follow(_ box: PromptDraft, _ images: DraftImages? = nil) {
-        let host = store.entry(1)?.draft
+        let host = store.draft(of: 1)
         box.follow(session: host.map { HostDraft(key: $0.key, text: $0.text) })
         images?.follow(host?.images)
     }
@@ -87,17 +104,27 @@ private struct Fields: Sendable, ExpressibleByStringLiteral, ExpressibleByIntege
 
 private func ok(_ data: Fields) -> FakeTransport.Answer { .ok(data.json) }
 
-private func list(_ title: String, _ draft: Fields?, drafts: [Fields], revision: Int64) -> Fields {
+private func allDrafts(_ draft: Fields?, _ drafts: [Fields], revision: Int64) -> Fields {
+    ["type": "drafts", "drafts": .array((draft.map { [$0] } ?? []) + drafts), "revision": .integer(revision)]
+}
+
+private func listLine(
+    _ title: String?, hasDraft: Bool, session key: Int64 = 1, inChat: Bool = false, at: Int64 = 1
+) -> Fields {
     var session: [String: Fields] = [
-        "key": 1, "kind": "session", "project": project, "runtime": "sandbox", "reviewers": [["kind": "follow"]],
-        "gates": Fields(Gates.defaults.json), "created_at": 1, "updated_at": 1, "title": .string(title),
+        "key": .integer(key), "draft": Fields(.bool(hasDraft)), "kind": "session", "project": project,
+        "runtime": "sandbox", "reviewers": [["kind": "follow"]],
+        "gates": Fields(Gates.defaults.json), "created_at": 1, "updated_at": .integer(at),
         "checkout": ["kind": "worker", "name": "w"], "state": "live", "status": "idle", "active_at": 0, "clients": 0,
     ]
-    session["draft"] = draft
-    return [
-        "type": "sessions", "drafts": .array(drafts), "draft_revision": .integer(revision), "groups": [],
-        "sessions": [.object(session)],
+    session["title"] = title.map(Fields.string)
+    guard inChat else { return ["type": "sessions", "groups": [], "sessions": [.object(session)]] }
+    let chat: Fields = [
+        "chat": 3, "subject": ["kind": "project", "project": project], "name": "app's agent", "favorite": false,
+        "models": ["chosen": ["kind": "default"], "default": ["reviewers": [["kind": "follow"]]]],
+        "session": .object(session),
     ]
+    return ["type": "sessions", "groups": [], "sessions": [], "chats": [chat]]
 }
 
 private let target: Fields = ["kind": "session", "session": 1]
@@ -145,13 +172,13 @@ private final class Counter: @unchecked Sendable {
     }
 }
 
-/// The bug: the save is answered, then a list from before it comes with the older text, or with no draft.
-@Test @MainActor func aSavedBoxNeverGoesBackToAnOlderListsDraft() async throws {
+/// The save is answered, then what the host sent before it comes with the older text, or with no draft.
+@Test @MainActor func aSavedBoxNeverGoesBackToAnOlderDraft() async throws {
     let host = try await Host(draft("Fix"), revision: 4, answer: keeping(from: 5))
     let box = host.box().draft
     box.edit("Fix the login")
     #expect(await box.commit() == .saved)
-    #expect(host.store.entry(1)?.draft?.text == "Fix the login", "at once, before any list")
+    #expect(host.store.draft(of: 1)?.text == "Fix the login", "at once, before any line")
     try await host.push(draft("Fix"), revision: 4)
     host.follow(box)
     #expect(box.text == "Fix the login")
@@ -160,7 +187,7 @@ private final class Counter: @unchecked Sendable {
     #expect(box.text == "Fix the login" && box.state == .synced(onHost: true))
     // A box opened meanwhile has it too.
     #expect(host.box().draft.text == "Fix the login")
-    // The list with the save, then another device's newer text, whose clock is far behind.
+    // The line with the save, then another device's newer text, whose clock is far behind.
     try await host.push(draft("Fix the login", at: 9), revision: 5)
     host.follow(box)
     #expect(box.text == "Fix the login")
@@ -169,7 +196,7 @@ private final class Counter: @unchecked Sendable {
     #expect(box.text == "Fix the logout")
 }
 
-@Test @MainActor func textTypedSinceTheSaveStaysThroughAnOlderList() async throws {
+@Test @MainActor func textTypedSinceTheSaveStaysThroughAnOlderDraft() async throws {
     let host = try await Host(draft("a"), revision: 1, answer: keeping(from: 2))
     let box = host.box().draft
     box.edit("ab")
@@ -179,10 +206,10 @@ private final class Counter: @unchecked Sendable {
     host.follow(box)
     #expect(box.text == "abc" && box.state == .edited(onHost: true))
     #expect(await box.commit() == .saved)
-    #expect(host.store.entry(1)?.draft?.text == "abc")
+    #expect(host.store.draft(of: 1)?.text == "abc")
 }
 
-@Test @MainActor func aListDuringTheSaveChangesNothingInTheBox() async throws {
+@Test @MainActor func aDraftDuringTheSaveChangesNothingInTheBox() async throws {
     let host = try await Host(draft("a"), revision: 1) { type, _ in type == "draft.save" ? .none : ok([:]) }
     let box = host.box().draft
     box.edit("ab")
@@ -191,7 +218,7 @@ private final class Counter: @unchecked Sendable {
     try await host.push(draft("older"), revision: 1)
     host.follow(box)
     #expect(box.text == "ab" && box.state == .saving(onHost: true, again: false))
-    // Its answer comes after a list that has it and more: the list is newer.
+    // Its answer comes after a line that has it and more: the line is newer.
     try await host.push(draft("theirs"), revision: 3)
     let id = try #require(await host.transport.received.last { $0.type == "draft.save" }?.json["id"])
     let reply: Fields = [
@@ -199,10 +226,10 @@ private final class Counter: @unchecked Sendable {
     ]
     await host.transport.push(reply.json)
     #expect(await saving.value == .saved)
-    #expect(host.store.entry(1)?.draft?.text == "theirs", "the list was newer than the answer")
+    #expect(host.store.draft(of: 1)?.text == "theirs", "the line was newer than the answer")
 }
 
-/// Another device's draft in the same session, replaced by this box's, which is then emptied: a list from before has the
+/// Another device's draft in the same session, replaced by this box's, which is then emptied: a line from before has the
 /// first one, under a key this box never named.
 @Test @MainActor func anEmptiedBoxStaysEmptyThoughItReplacedAnotherDevicesDraft() async throws {
     let host = try await Host(revision: 4, answer: keeping(from: 6))
@@ -213,7 +240,7 @@ private final class Counter: @unchecked Sendable {
     #expect(await box.commit() == .saved)
     try await host.push(draft("theirs", key: "theirs"), revision: 5)
     host.follow(box)
-    #expect(box.text.isEmpty && host.store.entry(1)?.draft == nil)
+    #expect(box.text.isEmpty && host.store.draft(of: 1) == nil)
     // Theirs, made since: the box joins it.
     try await host.push(draft("again", key: "theirs"), revision: 8)
     host.follow(box)
@@ -247,7 +274,7 @@ private final class Counter: @unchecked Sendable {
     let message = try #require(host.store.send(1, text: "look", draft: "mine", images: ["i1"]))
     images.cleared()
     try await until { await host.transport.count("session.send") == 1 }
-    #expect(host.store.entry(1)?.draft?.images.map(\.id) == ["i1"], "the host's draft has it")
+    #expect(host.store.draft(of: 1)?.images.map(\.id) == ["i1"], "the host's draft has it")
     host.follow(box, images)
     #expect(images.isEmpty)
     #expect(host.box().images.isEmpty, "opened again before the answer")
@@ -257,7 +284,7 @@ private final class Counter: @unchecked Sendable {
     #expect(host.store.outbox.map(\.id) == [message])
 }
 
-@Test @MainActor func anImageStaysAttachedOrRemovedThroughAnOlderList() async throws {
+@Test @MainActor func anImageStaysAttachedOrRemovedThroughAnOlderDraft() async throws {
     let host = try await Host(draft("a", images: ["i0"]), revision: 1) { type, request in
         switch (type, request["image"]?.string) {
         case ("draft.attach", _): ok(["draft": draft("a", images: ["i0", "i1"]), "revision": 2])
@@ -272,7 +299,7 @@ private final class Counter: @unchecked Sendable {
     host.follow(box, images)
     #expect(images.attached.map(\.id) == ["i0", "i1"])
     await images.remove(images.attached[0])
-    try await until { host.store.entry(1)?.draft?.images.map(\.id) == ["i1"] }
+    try await until { host.store.draft(of: 1)?.images.map(\.id) == ["i1"] }
     try await host.push(draft("a", images: ["i0", "i1"]), revision: 2)
     host.follow(box, images)
     #expect(images.attached.map(\.id) == ["i1"])
@@ -302,7 +329,7 @@ private final class Counter: @unchecked Sendable {
     _ = try await host.store.createSession(draft: "new", expected: new.target)
     #expect(host.store.drafts.isEmpty)
     try await host.push(drafts: [draft("ab", key: "new", for: after)], revision: 3)
-    #expect(host.store.drafts.isEmpty, "sent: a list from before doesn't offer it again")
+    #expect(host.store.drafts.isEmpty, "sent: a line from before doesn't offer it again")
 }
 
 /// A project that's only listed for a draft: emptied in its open box, the box still says which project it's for.
@@ -321,38 +348,129 @@ private final class Counter: @unchecked Sendable {
     #expect(host.store.project(only.project)?.path == "/p/site" && host.store.projectName(only.project) == "site")
 }
 
-/// The list can have what came after its count: a session made from the draft keeps it.
-@Test @MainActor func aSubmittedDraftIsTheSessionsThoughItsAnswerIsNewerThanTheCount() async throws {
+/// A save's answer, the line of the same change, and the draft's session: in its project, then the session's.
+@Test @MainActor func aSubmittedDraftIsTheSessions() async throws {
     let new = Fields(NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host).target.json)
     let host = try await Host(revision: 1) { type, _ in
         type == "draft.save" ? ok(["draft": draft("ab", key: "new", for: new), "revision": 2]) : ok([:])
     }
     _ = try await host.store.saveDraft(key: "new", target: .session(1), text: "ab", at: 1)
     #expect(host.store.drafts.map(\.key) == ["new"])
-    #expect(host.store.projects.map { $0.drafts.map(\.key) } == [["new"]], "in its project before any list")
-    try await host.push(draft("ab", key: "new"), revision: 1)
-    #expect(host.store.drafts.isEmpty && host.store.entry(1)?.draft?.key == "new")
+    #expect(host.store.projects.map { $0.drafts.map(\.key) } == [["new"]], "in its project before any line")
+    try await host.change(["draft": draft("ab", key: "new", for: new)], revision: 2)
+    #expect(host.store.drafts.map(\.key) == ["new"], "once")
+    try await host.change(["draft": draft("ab", key: "new")], revision: 3)
+    #expect(host.store.drafts.isEmpty && host.store.draft(of: 1)?.key == "new")
 }
 
-/// The host started again and counts from the beginning: the new connection's list is the newest there is, and what an
+/// Two devices on one draft: the other one's message took it, and its text and images leave this box.
+@Test @MainActor func aMessageSentFromAnotherDeviceEmptiesTheBox() async throws {
+    let host = try await Host(draft("look", key: "theirs", images: ["i1"]), revision: 1) { _, _ in ok([:]) }
+    let (box, images) = host.box()
+    #expect(box.text == "look" && images.attached.count == 1)
+    try await host.change(["gone": ["draft": "theirs", "session": 1]], revision: 2)
+    host.follow(box, images)
+    #expect(box.text.isEmpty && images.isEmpty && box.state == .synced(onHost: false))
+}
+
+/// A new session's draft open on two devices: sent from the other one it's that session here, deleted there it's empty here.
+@Test @MainActor func aNewSessionsBoxFollowsWhatAnotherDeviceDoes() async throws {
+    let new = NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host)
+    let listed = draft("ab", key: "new", images: ["i1"], for: Fields(new.target.json))
+    let host = try await Host(drafts: [listed], revision: 1) { _, _ in ok([:]) }
+    func open() -> (PromptDraft, DraftImages) {
+        let box = PromptDraft(store: host.store, target: new.target, key: "new", existing: "ab")
+        return (box, DraftImages(store: host.store, draft: box, attached: host.store.drafts.first?.images ?? []))
+    }
+    let (sent, sentImages) = open()
+    #expect(sent.follow(host.store.newSessionDraft("new"), images: sentImages) == nil && sent.text == "ab")
+    let (deleted, deletedImages) = open()
+    let (taken, takenImages) = open()
+    // Session 2's now, which the list doesn't have yet: the box keeps what it shows.
+    let itsSession: Fields = ["kind": "session", "session": 2]
+    try await host.change(["draft": draft("ab", key: "new", images: ["i1"], for: itsSession)], revision: 2)
+    #expect(sent.follow(host.store.newSessionDraft("new"), images: sentImages) == nil)
+    #expect(sent.text == "ab" && sentImages.attached.count == 1 && sent.target == new.target)
+    #expect(host.store.drafts.isEmpty)
+    // A parent's chat took it: the session is the chat's, and this box is for something new again.
+    try await host.list(2, hasDraft: true, inChat: true)
+    #expect(taken.follow(host.store.newSessionDraft("new"), images: takenImages) == nil)
+    #expect(taken.text.isEmpty && takenImages.isEmpty && taken.target == new.target)
+    try await host.list(2, hasDraft: true)
+    #expect(sent.follow(host.store.newSessionDraft("new"), images: sentImages) == 2)
+    try await host.change(["gone": ["draft": "new", "session": 2]], revision: 3)
+    #expect(deleted.follow(host.store.newSessionDraft("new"), images: deletedImages) == nil)
+    #expect(deleted.text.isEmpty && deletedImages.isEmpty && deleted.target == new.target)
+}
+
+/// A draft changed on another device, with the same drafts as before: the filter finds the rows by what it says now.
+@Test @MainActor func theFilterFindsWhatAnotherDeviceWrote() async throws {
+    let new = Fields(NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host).target.json)
+    let host = try await Host(draft("alpha"), drafts: [draft("beta", key: "new", for: new)], revision: 1) { _, _ in
+        ok([:])
+    }
+    func found(_ text: String) -> [SessionListRow] {
+        SessionListContent(host.store.projects, unfolded: [], shipped: .whole, filter: SessionFilter([], text: text))
+            .order
+    }
+    try await host.list(titled: nil)
+    #expect(found("alpha") == [.session(1)] && found("beta") == [.draft("new")])
+    #expect(host.store.entry(1)?.displayTitle == "alpha")
+    // No list: only what changed.
+    for (n, changed) in [draft("gamma"), draft("delta", key: "new", for: new)].enumerated() {
+        let line: Fields = ["type": "draft", "draft": changed, "revision": .integer(Int64(n + 2))]
+        await host.transport.push(line.json)
+    }
+    try await until { host.store.drafts.map(\.text) == ["delta"] }
+    #expect(found("alpha").isEmpty && found("beta").isEmpty)
+    #expect(found("gamma") == [.session(1)] && found("delta") == [.draft("new")])
+    #expect(host.store.entry(1)?.displayTitle == "gamma")
+}
+
+/// The host started again and counts from the beginning: the new connection's drafts are the newest there are, and what an
 /// earlier connection still says changes nothing.
-@Test @MainActor func aNewConnectionStartsFromItsOwnList() async throws {
+@Test @MainActor func aNewConnectionStartsFromItsOwnDrafts() async throws {
     let host = try await Host(draft("after the restart"), revision: 0, answer: keeping(from: 8))
     let box = host.box().draft
     box.edit("mine")
     #expect(await box.commit() == .saved)
     try await host.push(draft("older"), revision: 7)
-    #expect(host.store.entry(1)?.draft?.text == "mine")
+    #expect(host.store.draft(of: 1)?.text == "mine")
     let first = try #require(host.store.draftConnection)
     await host.transport.reset()
-    // The same first list as before, at count 0.
+    // The same first lines as before, at count 0.
     try await until { host.connections == 2 && host.store.entry(1)?.title == "first" }
-    #expect(host.store.entry(1)?.draft?.text == "after the restart")
+    #expect(host.store.draft(of: 1)?.text == "after the restart")
     let late: Fields = ["draft": draft("mine"), "revision": 9]
     let answer = try #require(try DraftAnswer(reply: late.json))
     host.store.take(answer, over: first)
-    #expect(host.store.entry(1)?.draft?.text == "after the restart", "the earlier connection's")
+    #expect(host.store.draft(of: 1)?.text == "after the restart", "the earlier connection's")
     host.store.take(answer, over: try #require(host.store.draftConnection))
-    #expect(host.store.entry(1)?.draft?.text == "mine")
+    #expect(host.store.draft(of: 1)?.text == "mine")
     #expect(try DraftAnswer(reply: .object([:])) == nil)
+}
+
+/// Two devices type in one box by turns: each change comes as a line, before or after the answer to the same save.
+@Test @MainActor func twoDevicesOnOneDraftFollowEachOther() async throws {
+    let host = try await Host(draft("a"), revision: 1, answer: keeping(from: 2))
+    let box = host.box().draft
+    box.edit("ab")
+    #expect(await box.commit() == .saved)
+    // The same change as a line.
+    try await host.change(["draft": draft("ab")], revision: 2)
+    host.follow(box)
+    #expect(box.text == "ab")
+    try await host.change(["draft": draft("abc", at: 1)], revision: 3)
+    host.follow(box)
+    #expect(box.text == "abc", "theirs, whatever their clock says")
+    // An answer that's handled late: what came since stays.
+    let late: Fields = ["draft": draft("ab"), "revision": 2]
+    host.store.take(try #require(try DraftAnswer(reply: late.json)), over: try #require(host.store.draftConnection))
+    #expect(host.store.draft(of: 1)?.text == "abc")
+    // Another device's box under its own key takes the session's one draft.
+    try await host.change(["draft": draft("theirs", key: "theirs")], revision: 4)
+    host.follow(box)
+    #expect(box.text == "theirs" && box.key == "theirs")
+    try await host.change(["gone": ["draft": "mine"]], revision: 5)
+    #expect(host.store.draft(of: 1)?.key == "theirs", "the other key's end isn't its")
 }

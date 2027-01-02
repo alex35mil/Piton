@@ -6,8 +6,12 @@ import Foundation
 /// session with `resume(_:)` and the model it had, which gets a catch-up or a fresh snapshot.
 public actor Connection {
     public enum Event: Sendable, Hashable {
-        /// The session list and new-session drafts (after `subscribeSessions`, then on every change).
+        /// The session list (after `subscribeSessions`, then on every change).
         case sessions(SessionList)
+        /// Every draft (after `subscribeSessions`, and again when this connection fell behind).
+        case drafts(DraftList)
+        /// One draft changed: after `drafts`, in the order of their count, none left out.
+        case draft(DraftAnswer)
         /// Daemon-wide state (after `subscribeSessions`, then on every change).
         case daemon(DaemonState)
         /// A watched session's model changed.
@@ -232,7 +236,7 @@ public actor Connection {
     }
 
     /// Sends a request that can change a draft. What the host answers about it is told first, so whoever waits for the
-    /// request never goes on with a session list that's older than the answer.
+    /// request never goes on with a draft that's older than the answer.
     private func changeDraft(_ request: Request) async throws -> JSON {
         let reply = try await send(request)
         if let answer = try DraftAnswer(reply: reply) { await draftAnswered(answer) }
@@ -840,6 +844,10 @@ public actor Connection {
         case .sessions(let list):
             diagnostics.record("list.received \(Diagnostics.summary(list))")
             continuation.yield(.sessions(list))
+        case .drafts(let all):
+            continuation.yield(.drafts(all))
+        case .draft(let change):
+            continuation.yield(.draft(change))
         case .daemon(let state):
             continuation.yield(.daemon(state))
         case .notification(let notification):

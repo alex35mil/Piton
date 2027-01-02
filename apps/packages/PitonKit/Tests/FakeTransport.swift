@@ -218,6 +218,5 @@ func stateLine(_ host: String) throws -> JSON {
 
 /// An empty session list, as the daemon pushes after `sessions.subscribe`.
 let emptySessions: JSON = .object([
-    "type": .string("sessions"), "sessions": .array([]), "drafts": .array([]), "draft_revision": .integer(0),
-    "groups": .array([]),
+    "type": .string("sessions"), "sessions": .array([]), "groups": .array([]),
 ])

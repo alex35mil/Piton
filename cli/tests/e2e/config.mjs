@@ -81,6 +81,16 @@ export function plainOf(parts) {
     return parts?.map((part) => part.text ?? part.reference.path).join("");
 }
 
+/// The draft in session `session`'s prompt box, as the apps get it; undefined without one.
+export async function boxDraft(client, session) {
+    return (await client.req("drafts.list")).drafts.find((draft) => draft.target.session === session);
+}
+
+/// The drafts of sessions not created yet, as the apps get them.
+export async function newDrafts(client) {
+    return (await client.req("drafts.list")).drafts.filter((draft) => draft.target.kind === "new_session");
+}
+
 /// A live session through the creation route, for a test that needs a running pi: created in `project` (a checkout: the
 /// source, or a clone, which names itself) with a title, so no title model runs, and submitted with `prompt` ("hi" when
 /// none; the faux model echoes it at once), for `item` when given. `client` has `req` and `reqRaw`. Returns the live list

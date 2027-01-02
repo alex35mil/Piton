@@ -14,14 +14,19 @@ private func decoded(_ line: JSON) throws -> Incoming {
 @Test func theBenchSessionListDecodes() throws {
     let line = LongConversation.sessions([
         LongConversation.entry(session: LongConversation.session, title: LongConversation.title, status: .idle),
-        LongConversation.entry(
-            session: 2, title: "With a draft", status: .working, draft: LongConversation.draft),
+        LongConversation.entry(session: 2, title: "With a draft", status: .working, hasDraft: true),
     ])
     guard case .sessions(let list) = try decoded(line) else {
         Issue.record("not a sessions line")
         return
     }
     #expect(list.sessions.map(\.key) == [LongConversation.session, 2])
+    #expect(list.sessions.map(\.hasDraft) == [false, true])
+    guard case .drafts(let all) = try decoded(LongConversation.drafts([2: LongConversation.draft])) else {
+        Issue.record("not a drafts line")
+        return
+    }
+    #expect(all.drafts.map(\.session) == [2] && all.drafts[0].text == MessageText(LongConversation.draft))
     // The list shows them, so ⌥↑ and ⌥↓ switch between them: a thread shows only under its project's chat, which the
     // fake daemon has none of.
     #expect(list.sessions.allSatisfy { $0.kind == .session })

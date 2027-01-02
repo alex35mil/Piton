@@ -282,7 +282,7 @@ mod tests {
                 name: project.rsplit('/').next().unwrap().into(),
                 path: project.into(),
             }),
-            ..SessionEntry::of(&record, None, None, None).unwrap()
+            ..SessionEntry::of(&record, None, None).unwrap()
         }
     }
 

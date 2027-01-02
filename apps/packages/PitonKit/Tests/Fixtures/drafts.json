@@ -1,0 +1,99 @@
+[
+  {
+    "drafts": [
+      {
+        "key": "composer-7",
+        "text": [
+          {
+            "text": "and then"
+          }
+        ],
+        "images": [],
+        "target": {
+          "kind": "session",
+          "session": 7
+        },
+        "updated_at": 4
+      },
+      {
+        "key": "new-1",
+        "text": [
+          {
+            "text": "/task #12 Fix login in "
+          },
+          {
+            "reference": {
+              "kind": "file",
+              "path": "src/auth/login.rs"
+            }
+          },
+          {
+            "text": " "
+          }
+        ],
+        "images": [
+          {
+            "id": "0f3a",
+            "mime_type": "image/png",
+            "size": 2048
+          }
+        ],
+        "target": {
+          "kind": "new_session",
+          "project": {
+            "id": 1,
+            "host": "0123456789abcdef0123456789abcdef"
+          },
+          "checkout": {
+            "kind": "new_worker"
+          },
+          "runtime": "sandbox",
+          "item": {
+            "id": "github:me/app#12",
+            "reference": "#12",
+            "title": "Fix login"
+          },
+          "gates": {
+            "plan": false,
+            "submit": true,
+            "ship": true
+          }
+        },
+        "updated_at": 6,
+        "project": {
+          "id": 1,
+          "name": "app",
+          "path": "/Users/me/Projects/app"
+        }
+      }
+    ],
+    "revision": 12,
+    "type": "drafts"
+  },
+  {
+    "type": "draft",
+    "draft": {
+      "key": "composer-7",
+      "text": [
+        {
+          "text": "and then look"
+        }
+      ],
+      "images": [],
+      "target": {
+        "kind": "session",
+        "session": 7
+      },
+      "updated_at": 4
+    },
+    "revision": 13
+  },
+  {
+    "type": "draft",
+    "gone": {
+      "draft": "composer-7",
+      "session": 7
+    },
+    "revision": 14
+  }
+]

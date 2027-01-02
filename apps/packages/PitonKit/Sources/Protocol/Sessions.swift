@@ -104,8 +104,11 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// Where its work stands; nil for a session on no workflow entity, a thread, a chat's but an Epic's or a parent Task's,
     /// and finished work while the agent runs.
     public let stage: WorkStage?
-    /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
-    public internal(set) var draft: SessionDraft?
+    /// Its prompt box has a draft: a live session's composer, or a failed first run's kept prompt. The draft itself is the
+    /// store's (`Store.draft(of:)`).
+    public let hasDraft: Bool
+    /// Its draft's first line, which names it while it has no title: the store's to say.
+    public internal(set) var promptLine: String?
     /// The model and thinking level a first run launches with, until it launched; a live session's are its view's.
     public let choice: ModelChoice
     /// Which workflow gates wait for the user. A chat's session follows its chat's (`ChatEntry.gates`).
@@ -138,10 +141,11 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, stage, draft, choice, reviewers, gates,
+        case key, kind, project, checkout, workspace, runtime, title, item, stage, choice, reviewers, gates,
             unread,
             flag,
             previews
+        case hasDraft = "draft"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case messageAt = "message_at"
@@ -162,7 +166,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         title = try c.decodeIfPresent(String.self, forKey: .title)
         item = try c.decodeIfPresent(SessionItem.self, forKey: .item)
         stage = try c.decodeIfPresent(WorkStage.self, forKey: .stage)
-        draft = try c.decodeIfPresent(SessionDraft.self, forKey: .draft)
+        hasDraft = try c.decodeIfPresent(Bool.self, forKey: .hasDraft) ?? false
         gates = try c.decode(Gates.self, forKey: .gates)
         createdAt = try c.decode(UInt64.self, forKey: .createdAt)
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
@@ -172,35 +176,6 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         flag = try c.decodeIfPresent(SessionFlag.self, forKey: .flag)
         previews = try c.decodeIfPresent(PreviewsMark.self, forKey: .previews)
         state = try SessionState(from: decoder)
-    }
-}
-
-/// A session's prompt box text, as the list carries it: its key (saves go under it), its text, and when it was typed.
-public struct SessionDraft: Decodable, Sendable, Hashable {
-    public let key: String
-    public let text: MessageText
-    public let images: [DraftImage]
-    public let updatedAt: UInt64
-
-    /// A session's `draft`, as the list would carry it.
-    init(_ draft: Draft) {
-        key = draft.key
-        text = draft.text
-        images = draft.images
-        updatedAt = draft.updatedAt
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        key = try c.decode(String.self, forKey: .key)
-        text = try c.decode(MessageText.self, forKey: .text)
-        images = try c.decodeIfPresent([DraftImage].self, forKey: .images) ?? []
-        updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case key, text, images
-        case updatedAt = "updated_at"
     }
 }
 
@@ -214,12 +189,20 @@ public struct Draft: Decodable, Sendable, Hashable, Identifiable {
     /// The images attached, in order: their data comes by id (`draft.image`).
     public let images: [DraftImage]
     public let target: DraftTarget
-    /// A new session's project, in the session list.
+    /// A new session's project, which the session list shows it under.
     public let project: ProjectRef?
     /// Unix milliseconds of when its text was typed: the newer save wins.
     public let updatedAt: UInt64
 
     public var id: String { key }
+
+    /// The session whose prompt box it's in; nil for a new session's.
+    public var session: SessionKey? {
+        switch target {
+        case .session(let key): key
+        case .newSession: nil
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case key, text, target, images, project

@@ -13,7 +13,7 @@ private let endpoint = Endpoint.remote(url: URL(string: "ws://127.0.0.1:1")!)
 /// watched session forgets it, as one that ended.
 private func liveSessions(_ keys: Int64...) -> JSON {
     .object([
-        "type": .string("sessions"), "drafts": .array([]), "draft_revision": .integer(0), "groups": .array([]),
+        "type": .string("sessions"), "groups": .array([]),
         "sessions": .array(
             keys.map { key in
                 .object([

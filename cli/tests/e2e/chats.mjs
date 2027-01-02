@@ -11,7 +11,7 @@ import { basename, join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { asParts, configHome, liveSession, newSession, piton, pitonArgs, projectID, projectNow, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { asParts, boxDraft, configHome, liveSession, newDrafts, newSession, piton, pitonArgs, projectID, projectNow, requireHost, testEnv, writeConfig } from "./config.mjs";
 import { answering, said } from "./questions.mjs";
 import { pausedCheckout } from "./worker-fixture.mjs";
 
@@ -1350,7 +1350,7 @@ const tests = {
             assert.equal(refused.ok, false, JSON.stringify(refused));
             assert.match(refused.error, /another prompt box's/);
         }
-        const drafts = async () => Object.fromEntries((await list(c)).drafts.map((one) => [one.key, one.target]));
+        const drafts = async () => Object.fromEntries((await newDrafts(c)).map((one) => [one.key, one.target]));
         assert.deepEqual(await drafts(), { own: kept.target, foreign: foreign.target });
         renameSync(team, join(ctx.dir, "Projects/moved"));
         symlinkSync(join(ctx.dir, "Projects/moved"), team);
@@ -1373,7 +1373,7 @@ const tests = {
         // What's unsent in the chat's own box isn't that prompt's.
         await c.req("draft.save", { draft: "reply", target: { kind: "session", session: session.key }, text: "not done yet", at: 1 });
         assert.equal((await c.req("session.create", { draft: "more", expected: more.target })).chat, sent.chat);
-        assert.equal((await running()).draft?.key, "reply", "the chat's own draft stays");
+        assert.equal((await boxDraft(c, (await running()).key))?.key, "reply", "the chat's own draft stays");
         const pictured = () => items().filter((i) => i?.type === "user" && i.content.some((b) => b.type === "image")).map((i) => i.id);
         await until(() => new Set(pictured()).size, (n) => n >= 2, "its image didn't come", 60000);
         assert.deepEqual(Object.keys(await drafts()), ["foreign"]);
@@ -1408,7 +1408,7 @@ const tests = {
         const opened = await until(() => c.req("chat.open", { subject: subject40 }), (o) => o.session?.state === "live", "no Epic chat session", 60000);
         assert.equal(opened.chat, started.chat);
         assert.ok(!(await c.req("sessions.list")).sessions.some((s) => s.key === opened.session.key), "the chat's session isn't listed");
-        assert.equal((await c.req("sessions.list")).drafts.length, 0, "the draft went with the prompt");
+        assert.equal((await newDrafts(c)).length, 0, "the draft went with the prompt");
         await c.req("session.watch", { session: opened.session.key });
         const first = await until(
             () =>
@@ -1439,7 +1439,8 @@ const tests = {
         await until(() => c.req("chat.open", { subject: subject41 }), (o) => o.session?.state === "live", "no session in Epic 41's chat", 60000);
         const lists = c.lines.slice(from).filter((m) => m.type === "sessions");
         assert.ok(lists.length > 0, "the lists were sent");
-        assert.ok(lists.every((m) => m.drafts.length === 0), "no list had the Epic's prompt as a draft");
+        const told = c.lines.slice(from).flatMap((m) => (m.type === "drafts" ? m.drafts : m.type === "draft" && m.draft ? [m.draft] : []));
+        assert.ok(told.every((draft) => draft.target.kind === "session"), "the apps never had the Epic's prompt as a new session's draft");
         // Task #50's plan lists subtasks: it's recorded as a parent Task, and its session becomes its chat's. Sent here
         // while the session is idle, so its pi restarts at once and may close this channel before the reply (from pi's
         // own tool, mid-run, the restart waits for the run to end).

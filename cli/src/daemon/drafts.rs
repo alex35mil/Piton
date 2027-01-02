@@ -1,16 +1,20 @@
 //! Drafts (`session::Draft`): the unsent text of every prompt box, kept so every client shows it and it survives
 //! restarts. A draft exists only while it has text; a save older than the one kept loses (each device says when its
-//! text was typed). Every change raises their revision, which the session list and each answer about a draft carry, so an
-//! app never takes an older list's draft for a newer one. See "Drafts" in docs/design.md.
+//! text was typed). Every change raises their revision and is told to the apps as that one draft (`apps/drafts.rs`); each
+//! answer about a draft carries the revision too, so an app never takes an older copy for a newer one. The session list only
+//! marks the sessions that have one. See "Drafts" in docs/design.md.
+
+use std::{collections::BTreeSet, sync::Arc};
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 
 use super::{Daemon, route::RouteError};
 use crate::{
     launch::SessionRuntime,
     project::{Relation, identity::ProjectOnHost, place::CheckoutPlace},
     session::{
-        Draft, DraftKey, DraftProject, DraftTarget, NewCheckout, SessionKey,
+        Draft, DraftKey, DraftProject, DraftTarget, NewCheckout, Placement, SessionKey, WorkerPlacement,
         attachments::{AttachError, ImageId, ImageType},
         lock,
         message_text::MessageText,
@@ -19,12 +23,26 @@ use crate::{
 };
 
 /// The saved drafts.
-#[derive(Default)]
 pub struct Drafts(std::sync::Mutex<Kept>);
 
+/// What's told of each change: what became of the draft, as a request that changed it is answered.
+pub type Changes = broadcast::Receiver<Arc<Answer<Draft>>>;
+
 impl Drafts {
-    pub fn all(&self) -> Vec<Draft> {
-        lock(&self.0).all().cloned().collect()
+    /// None yet. `list_changed` is told when a session gets a draft or loses it, which the session list marks.
+    pub(super) fn new(list_changed: broadcast::Sender<()>) -> Self {
+        Self(std::sync::Mutex::new(Kept::new(list_changed)))
+    }
+
+    /// The sessions whose box has one.
+    pub fn sessions(&self) -> BTreeSet<SessionKey> {
+        lock(&self.0).all().filter_map(|draft| draft.target.session()).collect()
+    }
+
+    /// Every draft, their revision, and every change after it: nothing falls between.
+    fn follow(&self) -> (Vec<Draft>, u64, Changes) {
+        let kept = lock(&self.0);
+        (kept.all().cloned().collect(), kept.revision(), kept.changes())
     }
 
     pub fn get(&self, key: &DraftKey) -> Option<Draft> {
@@ -34,11 +52,6 @@ impl Drafts {
     /// The draft of `session`'s prompt box.
     pub fn of_session(&self, session: SessionKey) -> Option<Draft> {
         lock(&self.0).of_session(session).cloned()
-    }
-
-    /// How many changes there have been. Read before the drafts, it says which changes a list has at least.
-    pub fn revision(&self) -> u64 {
-        lock(&self.0).revision()
     }
 
     /// The drafts the state database had at start.
@@ -52,20 +65,47 @@ impl Drafts {
 
 use kept::Kept;
 
-/// The drafts and their revision, in a module of their own so nothing changes one without the other.
+/// The drafts and their revision, in a module of their own so nothing changes one without the other, or without telling.
 mod kept {
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, sync::Arc};
 
-    use super::{Answer, Now};
+    use tokio::sync::broadcast;
+
+    use super::{Answer, Changes, Now};
     use crate::session::{Draft, DraftKey, SessionKey};
 
-    #[derive(Default)]
     pub struct Kept {
         drafts: BTreeMap<DraftKey, Draft>,
         revision: u64,
+        /// Sent to while the drafts are held, so in the order of their revision.
+        changed: broadcast::Sender<Arc<Answer<Draft>>>,
+        list_changed: broadcast::Sender<()>,
     }
 
     impl Kept {
+        pub fn new(list_changed: broadcast::Sender<()>) -> Self {
+            Self {
+                drafts: BTreeMap::new(),
+                revision: 0,
+                changed: broadcast::channel(64).0,
+                list_changed,
+            }
+        }
+
+        pub fn changes(&self) -> Changes {
+            self.changed.subscribe()
+        }
+
+        /// The change just made is the next one: `answer` is made with its revision. `marks`: a session got its box's draft
+        /// or lost it.
+        fn tell(&mut self, marks: bool, answer: impl FnOnce(&Self) -> Answer<Draft>) {
+            self.revision += 1;
+            let _ = self.changed.send(Arc::new(answer(self)));
+            if marks {
+                let _ = self.list_changed.send(());
+            }
+        }
+
         pub fn all(&self) -> impl Iterator<Item = &Draft> {
             self.drafts.values()
         }
@@ -84,23 +124,25 @@ mod kept {
 
         /// Keeps `draft`. A session has one draft: another key for it is replaced, and returned.
         pub fn insert(&mut self, draft: Draft) -> Option<DraftKey> {
-            let replaced = draft
-                .target
-                .session()
+            let session = draft.target.session();
+            let before = session
                 .and_then(|session| self.of_session(session))
-                .map(|other| other.key.clone())
-                .filter(|key| *key != draft.key);
+                .map(|other| other.key.clone());
+            let marks = session.is_some() && before.is_none();
+            let replaced = before.filter(|key| *key != draft.key);
             if let Some(key) = &replaced {
                 self.drafts.remove(key);
             }
-            self.drafts.insert(draft.key.clone(), draft);
-            self.revision += 1;
+            let key = draft.key.clone();
+            self.drafts.insert(key.clone(), draft);
+            self.tell(marks, |kept| kept.answer(&key, None));
             replaced
         }
 
         pub fn remove(&mut self, key: &DraftKey) {
-            if self.drafts.remove(key).is_some() {
-                self.revision += 1;
+            if let Some(removed) = self.drafts.remove(key) {
+                let session = removed.target.session();
+                self.tell(session.is_some(), |kept| kept.answer(key, session));
             }
         }
 
@@ -207,7 +249,7 @@ impl SentDraft {
     }
 }
 
-/// A draft as the apps get it, in the session list and in answers.
+/// A draft as the apps get it, among all of them and in answers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum ShownDraft {
@@ -245,12 +287,20 @@ pub struct NewSessionDraft {
     pub project: crate::project::identity::ProjectRef,
 }
 
-/// What a request that changes a draft answers: `{draft, revision}` or `{gone, revision}`.
+/// Every draft the apps show, as they were at `revision`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShownDrafts {
+    pub drafts: Vec<ShownDraft>,
+    pub revision: u64,
+}
+
+/// What a request that changes a draft answers, and what every app is told of the change: `{draft, revision}` or `{gone,
+/// revision}`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Answer<D = ShownDraft> {
     #[serde(flatten)]
     pub now: Now<D>,
-    /// The drafts' revision this was read at: a list with a lower one is older than this answer.
+    /// The drafts' revision this was read at: a copy with a lower one is older than this answer.
     pub revision: u64,
 }
 
@@ -561,8 +611,6 @@ impl Daemon {
             }
             false => self.change(&mut drafts, draft)?,
         };
-        drop(drafts);
-        let _ = self.list_changed.send(());
         Ok(answer)
     }
 
@@ -574,7 +622,7 @@ impl Daemon {
         drafts.answer(key, session).shown(|draft| self.shown_draft(draft))
     }
 
-    /// An answer that goes with a request's own outcome, which stands without it: the next list has the draft.
+    /// An answer that goes with a request's own outcome, which stands without it: the apps are told of the draft anyway.
     fn answer_beside(&self, answer: Answer<Draft>) -> Option<Answer> {
         answer
             .shown(|draft| self.shown_draft(draft))
@@ -636,10 +684,7 @@ impl Daemon {
             target: new.kept(project),
             ..kept.clone()
         };
-        let answer = self.change(&mut drafts, draft)?;
-        drop(drafts);
-        let _ = self.list_changed.send(());
-        Ok(answer)
+        self.change(&mut drafts, draft)
     }
 
     /// A message was sent from `session`'s prompt box: its draft is done. What the box holds now.
@@ -664,28 +709,39 @@ impl Daemon {
         self.drafts.of_session(key).is_some_and(|draft| !draft.is_empty())
     }
 
-    /// The drafts' revision ([`Drafts::revision`]).
-    pub fn draft_revision(&self) -> u64 {
-        self.drafts.revision()
-    }
-
-    /// The drafts of sessions not created yet, for the session list (newest first).
-    pub fn new_session_drafts(&self) -> Vec<NewSessionDraft> {
-        let mut drafts: Vec<NewSessionDraft> = self
-            .drafts
-            .all()
+    /// Every draft the apps show as it is now, and every change after that ([`Daemon::shown_change`]).
+    pub fn follow_drafts(&self) -> (ShownDrafts, Changes) {
+        let (drafts, revision, changes) = self.drafts.follow();
+        let drafts = drafts
             .into_iter()
-            .filter_map(|draft| match self.shown_draft(draft) {
-                Ok(ShownDraft::NewSession(draft)) => Some(draft),
-                Ok(ShownDraft::Session(_)) => None,
-                Err(e) => {
-                    crate::log!("drafts: one can't be listed: {e}");
-                    None
-                }
+            .filter(|draft| self.has_box(&draft.target))
+            .filter_map(|draft| {
+                self.shown_draft(draft)
+                    .inspect_err(|e| crate::log!("drafts: one can't be shown: {e}"))
+                    .ok()
             })
             .collect();
-        drafts.sort_by_key(|d| std::cmp::Reverse(d.draft.updated_at));
-        drafts
+        (ShownDrafts { drafts, revision }, changes)
+    }
+
+    /// A change as the apps are told of it; none for a draft that can't be shown.
+    pub fn shown_change(&self, change: &Answer<Draft>) -> Option<Answer> {
+        self.answer_beside(change.clone())
+    }
+
+    /// Whether the apps have a box for a draft of `target`: an archived session, which they don't list, keeps its draft
+    /// without one. A session that isn't here yet is being created from this draft.
+    fn has_box(&self, target: &DraftTarget) -> bool {
+        let Some(session) = target.session() else { return true };
+        self.records.get(session).is_none_or(|record| match record.placement {
+            Placement::Source { .. }
+            | Placement::Worker {
+                worker: WorkerPlacement::Active { .. } | WorkerPlacement::Pending { .. },
+            } => true,
+            Placement::Worker {
+                worker: WorkerPlacement::Archived { .. },
+            } => false,
+        })
     }
 
     /// Removes a draft and its images (sent, or its session gone).
@@ -693,7 +749,6 @@ impl Daemon {
         lock(&self.state).delete_draft(key)?;
         lock(&self.drafts.0).remove(key);
         self.attachments.remove_all(key);
-        let _ = self.list_changed.send(());
         Ok(())
     }
 
@@ -732,8 +787,6 @@ impl Daemon {
         let answer = self
             .change(&mut drafts, draft)
             .inspect_err(|_| self.attachments.remove(&key, &image.id))?;
-        drop(drafts);
-        let _ = self.list_changed.send(());
         Ok(answer)
     }
 
@@ -766,8 +819,6 @@ impl Daemon {
                 answer
             }
         };
-        drop(drafts);
-        let _ = self.list_changed.send(());
         Ok(answer)
     }
 
@@ -962,9 +1013,56 @@ mod tests {
         }
     }
 
+    fn none_kept() -> Kept {
+        Kept::new(broadcast::channel(8).0)
+    }
+
+    /// Each change is told in order as it's answered, and the list only when a session's mark changes.
+    #[test]
+    fn every_change_is_told_and_the_list_only_of_marks() {
+        let (list_changed, mut list) = broadcast::channel(8);
+        let drafts = Drafts::new(list_changed);
+        let key = |key: &str| DraftKey::parse(key).unwrap();
+        drafts.load(vec![draft("old", None, "before")]);
+        let (all, revision, mut changes) = drafts.follow();
+        assert_eq!((all.len(), revision), (1, 1));
+        let mut told = || {
+            let change = serde_json::json!(*changes.try_recv().unwrap());
+            (change, std::iter::from_fn(|| list.try_recv().ok()).count())
+        };
+        let keep = |draft| lock(&drafts.0).insert(draft);
+        keep(draft("new", None, "a new session's"));
+        let (change, marks) = told();
+        assert_eq!(
+            (&change["draft"]["key"], &change["revision"], marks),
+            (&"new".into(), &2.into(), 0)
+        );
+        keep(draft("box", Some(7), "h"));
+        assert_eq!(told().1, 1, "session 7 has one now");
+        keep(draft("box", Some(7), "hi"));
+        let (change, marks) = told();
+        assert_eq!(
+            (&change["draft"]["text"][0]["text"], marks),
+            (&"hi".into(), 0),
+            "typing"
+        );
+        keep(draft("theirs", Some(7), "another device's"));
+        assert_eq!(told().1, 0, "it still has one");
+        keep(draft("new", Some(8), "submitted"));
+        assert_eq!(told().1, 1);
+        assert_eq!(drafts.sessions(), BTreeSet::from([7, 8]));
+        lock(&drafts.0).remove(&key("theirs"));
+        let gone = serde_json::json!({"gone": {"draft": "theirs", "session": 7}, "revision": 7});
+        assert_eq!(told(), (gone, 1));
+        lock(&drafts.0).remove(&key("old"));
+        assert_eq!(told().1, 0);
+        lock(&drafts.0).remove(&key("old"));
+        assert!(changes.try_recv().is_err(), "gone already: nothing changed");
+    }
+
     #[test]
     fn every_change_raises_the_revision() {
-        let mut kept = Kept::default();
+        let mut kept = none_kept();
         let key = |key: &str| DraftKey::parse(key).unwrap();
         assert_eq!(kept.insert(draft("a", None, "one")), None);
         assert_eq!(kept.revision(), 1);
@@ -983,7 +1081,7 @@ mod tests {
 
     #[test]
     fn an_answer_says_whether_the_sessions_box_is_empty() {
-        let mut kept = Kept::default();
+        let mut kept = none_kept();
         let key = |key: &str| DraftKey::parse(key).unwrap();
         kept.insert(draft("theirs", Some(7), "text"));
         let wire = |answer: Answer<Draft>| serde_json::json!(answer);
@@ -1005,17 +1103,17 @@ mod tests {
         );
     }
 
-    /// The apps list a new session's draft under its project, from an answer as from the list.
+    /// The apps list a new session's draft under its project, from an answer as from all of them.
     #[test]
     fn a_new_sessions_draft_is_shown_with_its_project() {
         let dir = tempfile::tempdir().unwrap();
         let state = crate::state::State::open(&dir.path().join("piton.db")).unwrap();
         let key = |key: &str| DraftKey::parse(key).unwrap();
-        let mut kept = Kept::default();
+        let mut kept = none_kept();
         for path in ["/p/app", "/p/other"] {
             state.project_at(std::path::Path::new(path)).unwrap();
         }
-        // Saved, another one's, and with an image: each answer is what the list then has.
+        // Saved, another one's, and with an image: each answer is what an app that connects then gets.
         let saved = draft("new", None, "text");
         let mut others = saved.clone();
         if let DraftTarget::NewSession { project, .. } = &mut others.target {
@@ -1040,7 +1138,7 @@ mod tests {
             assert_eq!(
                 shown,
                 serde_json::json!(ShownDraft::of(changed, &state).unwrap()),
-                "the list's"
+                "among all"
             );
         }
         // Listing makes no project.

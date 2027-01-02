@@ -239,9 +239,10 @@ pub struct SessionEntry {
     /// absent when nothing was chosen (pi's defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice: Option<crate::pi::models::ModelChoice>,
-    /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub draft: Option<ListedDraft>,
+    /// Its prompt box has a draft (a live session's composer, or a failed first run's kept prompt): the list marks it. The
+    /// draft itself comes to the apps apart (`apps/drafts.rs`). Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
     /// Unix milliseconds of its creation: the list's order. Its key isn't a time: keys count up from the daemon's start.
     pub created_at: u64,
     /// Unix milliseconds of its last change.
@@ -269,27 +270,6 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-/// A draft as the list carries it: its key (the client saves under it) and text, and when it was typed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ListedDraft {
-    pub key: super::DraftKey,
-    pub text: super::message_text::MessageText,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub images: Vec<super::attachments::Attachment>,
-    pub updated_at: u64,
-}
-
-impl From<&super::Draft> for ListedDraft {
-    fn from(draft: &super::Draft) -> Self {
-        ListedDraft {
-            key: draft.key.clone(),
-            text: draft.text.clone(),
-            images: draft.images.clone(),
-            updated_at: draft.updated_at,
-        }
-    }
-}
-
 impl SessionEntry {
     /// Where its project is: its source, or the Assistant's folder, where its session runs. None only for a session whose
     /// project can't be read, before it has a folder.
@@ -302,14 +282,8 @@ impl SessionEntry {
 
     /// `record`'s entry, whatever its owner (a chat's session has one too, for its chat): `None` for an archived session
     /// (History lists it). `current` is its current item (the latest
-    /// it took up, from the relations; without one, the item it was created for), `live` its running pi's, `draft` its
-    /// prompt box's draft.
-    pub fn of(
-        record: &Record,
-        current: Option<TrackerItem>,
-        live: Option<super::LiveInfo>,
-        draft: Option<ListedDraft>,
-    ) -> Option<Self> {
+    /// it took up, from the relations; without one, the item it was created for), `live` its running pi's.
+    pub fn of(record: &Record, current: Option<TrackerItem>, live: Option<super::LiveInfo>) -> Option<Self> {
         let failed = |run: ListedRun, step: Step, error: &StepError| ListedState::Failed {
             run,
             step,
@@ -363,12 +337,12 @@ impl SessionEntry {
             item: current.or_else(|| record.item.clone()),
             state,
             choice: record.placement.choice().filter(|c| !c.is_empty()).cloned(),
-            draft,
             created_at: record.created_at,
             updated_at: record.updated_at,
             message_at: record.message_at,
             // The daemon's to know: `daemon/route.rs` fills them.
             project: None,
+            draft: false,
             stage: None,
             messages_waiting: 0,
             unread: false,
@@ -477,7 +451,7 @@ mod tests {
         let mut chat = source.clone();
         chat.owner = Owner::Chat { chat: 3 };
         assert_eq!(chat.kind(), SessionKind::Chat);
-        let entry = SessionEntry::of(&source, None, None, None).unwrap();
+        let entry = SessionEntry::of(&source, None, None).unwrap();
         assert_eq!(serde_json::to_value(&entry).unwrap()["kind"], "thread");
     }
 
@@ -489,14 +463,8 @@ mod tests {
                 file: "/s.jsonl".into(),
             },
         });
-        assert_eq!(SessionEntry::of(&archived, None, None, None), None);
-        let draft = ListedDraft {
-            key: crate::session::DraftKey::parse("d1").unwrap(),
-            text: crate::session::message_text::MessageText::plain("hi"),
-            images: Vec::new(),
-            updated_at: 3,
-        };
-        let pending = SessionEntry::of(&record(pending()), None, None, Some(draft.clone())).unwrap();
+        assert_eq!(SessionEntry::of(&archived, None, None), None);
+        let mut pending = SessionEntry::of(&record(pending()), None, None).unwrap();
         assert_eq!(pending.checkout, ListedCheckout::NewWorker);
         assert_eq!(
             pending.state,
@@ -528,6 +496,8 @@ mod tests {
                 "retrying": {"host": "github.com", "attempt": 2, "attempts": 3},
             })
         );
-        assert_eq!(pending.draft, Some(draft));
+        assert_eq!(serde_json::to_value(&pending).unwrap().get("draft"), None);
+        pending.draft = true;
+        assert_eq!(serde_json::to_value(&pending).unwrap()["draft"], true);
     }
 }
