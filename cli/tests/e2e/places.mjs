@@ -523,16 +523,26 @@ await runCases({
         writeFileSync(plan, "last");
         await ctx.restart(undefined, "SIGKILL");
         await until(() => texts() === "before|while|last", "a change right before the daemon ended isn't saved");
+        // The project moves, and its documents with it: they're watched at the new place, without a restart.
+        const source = join(ctx.dir, "moved");
+        const moved = await cli(ctx, ["project", "move", ctx.source, source], ctx.dir);
+        assert.equal(moved.code, 0, moved.err);
+        const there = join(source, ".piton/.local/work/P-7/plan.md");
+        writeFileSync(there, "moved");
+        await until(() => texts() === "before|while|last|moved", "a change after a move isn't saved");
+        // Past the first look there, only the watch can tell.
+        writeFileSync(there, "on");
+        await until(() => texts() === "before|while|last|moved|on", "the new place isn't watched");
         // Another project's checkout is at the source: its files aren't the item's.
         await ctx.restart(() => {
-            renameSync(ctx.source, join(ctx.dir, "away"));
-            repository(ctx.source);
+            renameSync(source, join(ctx.dir, "away"));
+            repository(source);
             // Without a history, nobody could tell it from the project's own.
-            git(ctx.source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "theirs");
-            mkdirSync(folder, { recursive: true });
-            writeFileSync(plan, "theirs");
+            git(source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "theirs");
+            mkdirSync(join(there, ".."), { recursive: true });
+            writeFileSync(there, "theirs");
         });
         await sleep(1500);
-        assert.equal(texts(), "before|while|last");
+        assert.equal(texts(), "before|while|last|moved|on");
     },
 }, runWorker);

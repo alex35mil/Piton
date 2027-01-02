@@ -28,7 +28,11 @@ pub enum DocumentRefusal {
     #[error("there's no such conflict, or it's settled already")]
     NoConflict,
     #[error("{path} changed since you looked at the two versions: look again")]
-    ConflictWentOn { path: WorkPath },
+    ConflictWentOn {
+        path: WorkPath,
+        /// What there is to choose between now.
+        now: SeenConflict,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -215,7 +219,12 @@ impl State {
             };
             if (shown, theirs) != (seen.shown, seen.theirs) {
                 let path = self.work_path(path)?;
-                return Ok(Err(DocumentRefusal::ConflictWentOn { path }));
+                let now = SeenConflict {
+                    id: seen.id,
+                    shown,
+                    theirs,
+                };
+                return Ok(Err(DocumentRefusal::ConflictWentOn { path, now }));
             }
             if self.revision_text(document, theirs)? == text {
                 self.show(document, theirs)?;

@@ -33,7 +33,7 @@ use crate::{
         private_files::RuleAdded,
     },
     session::{lock, now_ms},
-    state::{DocumentError, State, StateError},
+    state::{DocumentError, DocumentRefusal, State, StateError},
     work::{AttemptId, Writer},
     work_files::{
         AttemptFolder, ContentId, Contents, Document, DocumentId, DocumentRevision, Edited, ItemFile, KeptAs,
@@ -76,10 +76,20 @@ pub enum WorkFilesError {
     Open(#[from] OpenFailed),
     #[error(transparent)]
     NotSaved(#[from] NotSaved),
+    /// An edit or a choice that isn't taken: what the app goes on with is in it.
     #[error(transparent)]
-    Document(#[from] DocumentError),
+    Document(#[from] DocumentRefusal),
     #[error(transparent)]
     State(#[from] StateError),
+}
+
+impl From<DocumentError> for WorkFilesError {
+    fn from(error: DocumentError) -> Self {
+        match error {
+            DocumentError::Refused(refusal) => WorkFilesError::Document(refusal),
+            DocumentError::State(error) => WorkFilesError::State(error),
+        }
+    }
 }
 
 /// A work folder that's ready.

@@ -18,7 +18,7 @@ use crate::{
     },
     session::now_ms,
     work::{AttemptBranches, AttemptChange, ItemKind, ItemState, Mover, NewItem, Writer, plain_rules},
-    work_files::{FoundIn, RevisionBy},
+    work_files::{FoundIn, Limits, RevisionBy},
 };
 
 struct Fixture {
@@ -430,7 +430,12 @@ fn a_clash_keeps_both_until_the_user_chooses() {
     assert_eq!((doc.conflicts.len(), doc.conflicts[0].id), (1, seen.id));
     // A choice between the earlier two would write over the newer one.
     let outdated = lock(&f.state).settle_document(seen, (agent, &Writer::User), 9);
-    assert!(outdated.unwrap_err().to_string().contains("look again"));
+    let current = f.seen("plan.md");
+    assert_ne!(current, seen);
+    assert!(
+        matches!(&outdated, Err(DocumentError::Refused(DocumentRefusal::ConflictWentOn { now, .. })) if *now == current),
+        "{outdated:?}"
+    );
     assert_eq!(f.document("plan.md"), doc);
     let theirs = lock(&f.state).document_text(doc.id, doc.conflicts[0].theirs).unwrap();
     assert_eq!(theirs.as_deref(), Some(further));
@@ -638,6 +643,37 @@ fn what_is_not_saved_says_why() {
     assert_eq!(f.shown("plan.md"), "plan\n");
 }
 
+/// Everything past a limit is named with its reason, and what's within it is saved.
+#[test]
+fn what_is_past_a_limit_says_so() {
+    let limited = |change: fn(&mut Limits), files: &[(&str, usize)]| {
+        let mut f = Fixture::new();
+        change(&mut f.saver.limits);
+        for (name, size) in files {
+            f.write(name, vec![b'x'; *size]);
+        }
+        f.save();
+        let saved: Vec<String> = f.files().iter().map(|file| file.path.to_string()).collect();
+        (saved, f.problems())
+    };
+    let (saved, problems) = limited(|limits| limits.total = 15, &[("a", 10), ("b", 10)]);
+    assert_eq!(saved, ["a"]);
+    assert!(problems.len() == 1 && problems[0].0.as_deref() == Some("b"));
+    assert!(problems[0].1.contains("files are larger than"), "{problems:?}");
+    let (saved, problems) = limited(|limits| limits.files = 1, &[("a", 1), ("b", 1)]);
+    assert_eq!(saved, ["a"]);
+    assert!(problems.len() == 1 && problems[0].0.as_deref() == Some("b"));
+    assert!(problems[0].1.contains("more than 1 files"), "{problems:?}");
+    let (saved, problems) = limited(|limits| limits.depth = 1, &[("a", 1), ("one/two/b", 1)]);
+    assert_eq!(saved, ["a"]);
+    assert!(problems.len() == 1 && problems[0].0.as_deref() == Some("one/two"));
+    assert!(problems[0].1.contains("folders deep"), "{problems:?}");
+    let (saved, problems) = limited(|limits| limits.entries = 2, &[("a", 1), ("b", 1), ("c", 1)]);
+    assert_eq!(saved.len(), 2);
+    assert!(problems.len() == 1 && problems[0].0.is_none());
+    assert!(problems[0].1.contains("more than 2 entries"), "{problems:?}");
+}
+
 /// A change can't be written back while Git could pick the folder up. It stays in Piton, and comes later.
 #[test]
 fn an_edit_waits_while_git_could_pick_it_up() {
@@ -733,8 +769,6 @@ fn a_save_that_is_asked_for_says_when_it_is_not_done() {
 /// The daemon's part while it runs: a watcher, and passes until it's dropped.
 struct Running {
     fixture: Arc<Fixture>,
-    /// What `plan.md` had during a whole pass: each pass read it.
-    read: Arc<Mutex<Vec<String>>>,
     _watching: Watching,
     _runtime: tokio::runtime::Runtime,
 }
@@ -750,33 +784,17 @@ impl Running {
             .unwrap();
         let (watching, changes) = Watching::new();
         let (folders, passes) = (fixture.clone(), fixture.clone());
-        let read: Arc<Mutex<Vec<String>>> = Arc::default();
-        let reads = read.clone();
         runtime.spawn(watching::run(
             changes,
             move |_| vec![folders.site.folder],
             move |_, folder| {
                 assert_eq!(folder, passes.site.folder);
-                let changed = || {
-                    Some(
-                        std::fs::metadata(passes.folder().join("plan.md"))
-                            .ok()?
-                            .modified()
-                            .unwrap(),
-                    )
-                };
-                let (text, before) = (passes.file("plan.md"), changed());
-                let next = passes.saver.save(&passes.site, &passes.paths(), &Env::default());
-                if next == Next::AtAChange && before == changed() {
-                    lock(&reads).extend(text);
-                }
-                next
+                passes.saver.save(&passes.site, &passes.paths(), &Env::default())
             },
         ));
         watching.watch(&fixture.source.join(SHARED_PATH).join(WORK), project);
         Self {
             fixture,
-            read,
             _watching: watching,
             _runtime: runtime,
         }
@@ -853,8 +871,9 @@ fn two_writers_and_the_user_lose_nothing_that_was_read() {
         let text = |n| lock(&f.state).document_text(doc.id, n).unwrap().unwrap();
         doc.in_folder.is_some_and(|n| text(n) == "the last\n")
     });
+    // First: what's read later may not be saved yet.
+    let read = lock(&f.saver.read).clone();
     let history = f.history("plan.md");
-    let read = lock(&running.read).clone();
     assert!(!read.is_empty());
     for text in mine.iter().chain(&read) {
         assert!(history.contains(text), "{text:?} of {history:?}");

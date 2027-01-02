@@ -84,10 +84,14 @@ const AGAIN: Duration = Duration::from_millis(50);
 pub struct Saver {
     state: Arc<Mutex<State>>,
     contents: Contents,
+    pub(super) limits: Limits,
     /// Held for a whole pass.
     passing: Mutex<HashMap<AttemptId, Seen>>,
     /// What the last pass over each folder couldn't do. None of a folder without problems.
     problems: Mutex<HashMap<AttemptId, Vec<Problem>>>,
+    /// Every document text a pass read, before anything was done with it.
+    #[cfg(test)]
+    pub(super) read: Mutex<Vec<String>>,
 }
 
 /// The files of a folder as they were when they were last read, by size and time: the same ones aren't read again.
@@ -142,8 +146,11 @@ impl Saver {
         Self {
             state,
             contents,
+            limits: Limits::WORK_FOLDER,
             passing: Mutex::default(),
             problems: Mutex::default(),
+            #[cfg(test)]
+            read: Mutex::default(),
         }
     }
 
@@ -252,7 +259,7 @@ impl Saver {
                 }
                 Err(e) => crate::log!("work files: {} isn't written again: {e}", below(site, &file.path)),
             }
-            if bytes > Limits::WORK_FOLDER.file as usize {
+            if bytes > self.limits.file as usize {
                 write(&waiting)?;
                 waiting.clear();
                 bytes = 0;
@@ -269,7 +276,7 @@ impl Saver {
         paths: &Paths,
         env: &Env,
     ) -> Result<(WorkFolder, Result<Listing, Refusal>), FolderRefusal> {
-        let folder = WorkFolder::open(&site.source, &site.folder.path(), paths, env, Limits::WORK_FOLDER)?;
+        let folder = WorkFolder::open(&site.source, &site.folder.path(), paths, env, self.limits)?;
         // Later attempts are in the first one's folder.
         let later = match site.folder.attempt {
             1 => lock(&self.state).last_attempt(site.attempt).unwrap_or(1),
@@ -362,6 +369,10 @@ impl Saver {
                     continue;
                 }
             };
+            #[cfg(test)]
+            if let (KeptAs::Document, Ok(text)) = (kept_as, std::str::from_utf8(&content)) {
+                lock(&self.read).push(text.into());
+            }
             let taken = match kept_as {
                 KeptAs::Nothing => Ok(()),
                 KeptAs::File => self.take_file(site, &file.path, &content),

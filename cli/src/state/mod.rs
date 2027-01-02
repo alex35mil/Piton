@@ -96,7 +96,7 @@ pub use self::{
     chats::Hit,
     db::{FILE, State},
     devices::NotifiedDevice,
-    documents::DocumentError,
+    documents::{DocumentError, DocumentRefusal},
     preview_comments::Added,
     project_apps::KeptProjectApp,
     project_moves::{InUse, MovedProject},
