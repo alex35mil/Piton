@@ -733,6 +733,28 @@
         "description": "Sessions start with your login shell's environment ($SHELL -l)"
       },
       {
+        "key": "backups.folder",
+        "scope": "host",
+        "value": null,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "text"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "place": {
+          "section": "general",
+          "subsection": "Backups",
+          "advanced": false
+        },
+        "title": "Folder",
+        "description": "Every day, Piton copies its own data into piton-backups in this folder, which has to exist. Empty: Piton's own folder"
+      },
+      {
         "key": "workspace.session_list.cards",
         "scope": "client",
         "value": "normal",
@@ -1161,6 +1183,10 @@
           {
             "title": "Daemon",
             "caption": "config.host.toml › [daemon]"
+          },
+          {
+            "title": "Backups",
+            "caption": "config.host.toml › [backups]"
           },
           {
             "title": "Notifications",
@@ -4210,6 +4236,7 @@
       ]
     },
     "settings_error": null,
+    "backup_problem": "Today's backup in /Volumes/Backup failed: the folder isn't there",
     "credential_refresh": {
       "state": "waiting",
       "secrets": {

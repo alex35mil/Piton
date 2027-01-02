@@ -11,7 +11,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use super::tool_view::{CallWords, Signoff, ToolView};
+use super::tool_view::{CallWords, ToolView};
+use crate::review_report::Signoff;
 
 /// Tool output preview bounds.
 const PREVIEW_LINES: usize = 40;

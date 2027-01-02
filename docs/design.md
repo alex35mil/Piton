@@ -2024,7 +2024,7 @@ arrive out of request order.
 | `sessions.list` | `{sessions, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewers, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`. `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is true when its prompt box has one ("Drafts"), absent when not. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `drafts` once and `draft` lines on change, and `sessions` and `daemon {state}` lines on change |
 | `drafts.list` | `{drafts, revision}`, as the `drafts` line has it. See "Drafts" |
-| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.clone.skipped_paths`, `models.profiles`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it; a profile's is its model choice), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `command_line` (a command as one line, as typed in a terminal; the daemon splits it, quotes and backslashes only, into the file's list of arguments), `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `integer_or_word` with an `integer`'s fields, `start` (the number a change from the word starts with), `number_title`, and `word` (a choice), `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `models` (its value is `{kind: "profile", name, choice}`, `{kind: "own", choice}`, or null), `model_profiles`, `text_pairs` with `placeholders` (an example of each half), `session_widgets` with `widgets` (each `name`, `description`, and `extends`), `token` with `token_type`; a choice or a value is `{name, title?, description?}`), `applies` (`live`, or `restart` with `pending`), `place` (`section`, `subsection`, `advanced`, and `widget?`: the session widget a subsection is about, on whose own page a phone shows it), `title`, `description?`, `warning?`, `sorted?`: for a list shown by name (`projects.folders`, `projects.favorites`), each shown item's place in `value`, which keeps the file's order), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
+| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.clone.skipped_paths`, `models.profiles`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it; a profile's is its model choice), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `command_line` (a command as one line, as typed in a terminal; the daemon splits it, quotes and backslashes only, into the file's list of arguments), `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `integer_or_word` with an `integer`'s fields, `start` (the number a change from the word starts with), `number_title`, and `word` (a choice), `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `models` (its value is `{kind: "profile", name, choice}`, `{kind: "own", choice}`, or null), `model_profiles`, `text_pairs` with `placeholders` (an example of each half), `session_widgets` with `widgets` (each `name`, `description`, and `extends`), `token` with `token_type`; a choice or a value is `{name, title?, description?}`), `applies` (`live`, or `restart` with `pending`), `place` (`section`, `subsection`, `advanced`, and `widget?`: the session widget a subsection is about, on whose own page a phone shows it), `title`, `description?`, `warning?`, `sorted?`: for a list shown by name (`projects.folders`, `projects.favorites`), each shown item's place in `value`, which keeps the file's order), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error`, `backup_problem` (why there's no whole backup of today, as the apps show it, or null) |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section. A customization's key (`appearance.tokens."<token>"`, `appearance.overrides.<theme>.tokens."<token>"`, `appearance.overrides.<theme>.palettes.<palette>."<token>"`) is a client setting too, checked against the token catalog (the token exists, fits there: colors only in a palette, and the value parses for its type) |
 | `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, a profile's model choice, a flag's `{name, color}`, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "add", value}` (a new flag, `entry` being its name: the daemon makes its key, one neither file has), `{kind: "rename", to}` (a map key, a profile, or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). Renaming or removing a profile is refused while a global file's defaults name it and no other global file has it. `settings.set` refuses a value for such a setting; `null` clears both files |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
@@ -4082,7 +4082,7 @@ Three families of files, each read by its own consumer:
   and workflows. The global pair is the chain's farthest level, appended from its fixed location. `.local` means "not
   committed": this machine's values, secrets, or anything you don't want in a diff (`/.piton/*.local.*` keeps it out
   of Git, see "Private files" above).
-- **`config.host.toml` / `config.host.local.toml`, global only:** read by the daemon. Tables: `[projects]`, `[daemon]`,
+- **`config.host.toml` / `config.host.local.toml`, global only:** read by the daemon. Tables: `[projects]`, `[daemon]`, `[backups]`,
   `[logging]`, `[approvals]`, `[pi]`, `[tools]` (the bash tool's memory limit), `[sessions]` (the user's flags), `[workspace]` (what the daemon decides about a session's view), `[integrations]`
   (above, with Tailscale's tailnet settings), `[mcp_server]`, and `[development]` (switches for a development install in
   [development.md](development.md), which the pi package reads through `piton config resolve --global` on whichever
@@ -4399,7 +4399,8 @@ on them, their pictures beside the pages), and `project_apps` and `project_app_h
 project folder's number, and the ones the user always allows on the host; "Project apps"), `clone_deletions` (the worker
 deletions that aren't over, each by its clone's folder; "Workers"), and `items`, `comments`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
-`pull_requests` (the work done on it; "Attempts" below), and `blockers` (what it waits for; "What blocks an
+`pull_requests` (the work done on it; "Attempts" below), and `review_rounds`, `review_reports`, and `subagents` (its reviews, and
+the agents that work for a session; "Reviews" below), and `blockers` (what it waits for; "What blocks an
 item" below), `app_changes` (the apps' own IDs of the changes that were applied; "Lost replies"), and `trackers` and `remote_items` (a project's connections, and the issues known through them; "Issues on a
 tracker" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
@@ -4520,8 +4521,9 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   it was agreed to for. Host answers for project apps and relations still
   refer to a project by its path.
 
-**Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Nothing calls it yet:
-agents, workflows, and the apps still use the tracker and the relations.
+**Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. An
+agent's request reads its own project's ("Which items an agent reaches"), and the apps' connection reads and changes them ("Boards and items").
+The apps' screens, the agents' tools, and the workflows still use the tracker and the relations.
 
 - An item is a Task (with what it is, such as a feature, once that's said), an Epic, or a review of someone else's pull
   request. Its number is permanent in its project, written `P-12`, and found as `p12` too. A refused creation uses none.
@@ -4544,7 +4546,7 @@ agents, workflows, and the apps still use the tracker and the relations.
   can't edit the user's comment, whosever words it brings, and nobody edits a tracker person's here.
 
 **Attempts** (`work/attempt.rs`, `work/delivery.rs`, `state/attempts.rs`): the lines of work on an item, and what of them landed.
-Nothing calls them yet either. They replace the relations' entities, stages, and pull requests once the workflows have moved.
+Nothing changes them yet. They replace the relations' entities, stages, and pull requests once the workflows have moved.
 
 - **One way in:** `State::start_attempt`, `change_attempt`, and `read_pull_request`, each one transaction with the item's own state.
   Who makes a change is given with it, and that's the user also when an agent passes on their word.
@@ -4571,8 +4573,29 @@ Nothing calls them yet either. They replace the relations' entities, stages, and
   gets no subtasks, and a dropped one can't be reopened once it has some.
 - **History:** `stage_changes` has each stage of each attempt too, read apart from the item's states.
 
+**Reviews** (`work/review.rs`, `state/reviews.rs`): the reviews of an attempt. Nothing calls them yet either: reviews are
+still folders beside the work ("review" in the pi package's workflows) until #1135.
+
+- **A round** lists its reviewers from its start, each with its model. A reviewer is running, has a report, failed, or was stopped,
+  which means that its session's pi ended first. One whose model can't be used failed without ever running. A round starts with one
+  reviewer until #39. With several it would be done once all reported, and blocked when one blocks.
+- **The pass follows from the rounds before:** a review, then one verification when it blocked. A finished plan or final cycle needs a
+  reason for another review. The others start over freely. What has no report is no pass. Two failed rounds in a row are a reason to ask the
+  user (`ReviewRounds::pause`), and nothing refuses the next one. `pi/tests/fixtures/review-cycles.json` has the cases that both the workflow tools
+  and the daemon are checked against.
+- **Which rounds count together:** a plan's are the attempt's. In an attempt that ships in parts, every other one is the part's that's
+  under way, and those from before it shipped in parts become its first part's, when it gets one. Between parts only an interim review runs, and it's no part's.
+  A next part starts without reviews.
+- **Responses** are the findings the agent rejected or left to the user. They belong to one reviewer's report.
+- **Ended work** isn't reviewed until it's reopened. A review that was running can still report.
+- **Logs stay files,** with what a round was given: `scratch/reviews/` in the attempt's work folder (`ReviewRound::log_folder`), which isn't
+  saved as documents.
+- **A subagent** (`session/subagent.rs`, `state/subagents.rs`) works for one session and ends with its answer. A reviewer is the only kind. When a
+  session's pi ends, and once when the daemon starts, those still running are recorded as stopped. Its row outlives a deleted session, as the
+  review does.
+
 **What blocks an item** (`work/blocker.rs`, `state/item_blockers.rs`): what it waits for, also while it's queued, so what can start is
-known without a tracker. Nothing calls it yet either. It replaces the entities' blockers ("Blockers" under the agent's channel).
+known without a tracker. An agent's request reads it, and the apps' connection reads and changes it. It replaces the entities' blockers ("Blockers" under the agent's channel).
 
 - **A blocker** is another item, of any project, or an issue on a tracker that Piton only knows about. The relation stays when
   the blocker finishes, and whether it holds the item up is worked out each time: it waits, the user waived it, or it's finished.
@@ -4591,7 +4614,21 @@ known without a tracker. Nothing calls it yet either. It replaces the entities' 
 - **Telling:** `State::waits_over` lists what's owed, and `State::tell_wait_over` stores the message and clears it in one transaction,
   so an agent is told once. It stores nothing for old news: what's owed goes when the item waits again and when the attempt is Ready or
   ends. No session names its attempt yet, so nothing sends it.
-- **Another project's blocker** counts like any other, but no agent is told of its end.
+- **Another project's blocker** counts like any other, and the end of the wait is owed like any other. What an agent sees of it is
+  decided in one place (`Blocking::seen_in`): that it's in another project, and how it stands. `attempts.wait_over` keeps only that
+  too (`SeenBlocker::Elsewhere`), so a notice can't name it.
+
+**Which items an agent reaches** (`daemon/own_work.rs`): those of the one project it works for, as `Daemon::agents_project` has it
+for messages too. `Daemon::own_work` reads that from the session's record each time and answers an `OwnWork`, the only way from a
+session to items, comments, attempts, and documents.
+
+- **An agent names work as people do:** `P-12`, an attempt's number, a document's path, a comment together with its item. Each is
+  looked up in that project. Their numbers on the host are never taken from an agent: a test fails when a file under `agent/`
+  names one of those types.
+- **What the project doesn't have** is refused in the same words, whether another one has it or nobody does.
+- **An agent without a project,** the Assistant's, reaches none. Access between projects is #1089's.
+- **The request** is `item`, from pi's process only: `{kind: "list"}`, `{kind: "read", item}`, or
+  `{kind: "document", item, attempt, path}`. It changes nothing and reads what was saved last. No tool sends it yet (#1130).
 
 **Issues on a tracker** (`state/trackers.rs`): each is under the connection of a project, so two projects that know one have a row
 each, read with each one's own login. Nothing reads them yet.
@@ -4618,6 +4655,24 @@ each, read with each one's own login. Nothing reads them yet.
 - `piton state export <file>` and `piton state import <file>` move it to a replacement Mac (Migration Assistant
   copying `~/.local/state/piton/` does the same), keeping `host_id` so clients see the same host. Import refuses over a
   database that already has sessions unless forced. Sessions reopen where pi's own session files were copied too.
+
+**Backups** (`cli/src/backups/`, `daemon/backups.rs`). One copy a day, in `<folder>/piton-backups/<host_id>/<date>/`; the folder is
+the state folder unless `[backups] folder` names another.
+
+- **The database** is copied as an export is: `VACUUM INTO` over a read-only connection of its own. It's one read transaction, so
+  the copy is one moment and the daemon goes on writing. SQLite's online backup starts over at each write of another connection.
+  `quick_check` reads the copy before it counts.
+- **The files beside it** (`work-files/`, `chats/`, `previews/`, `attachments/`) come after the database. An item's file or a draft's image that the copied database
+  names and that isn't there was replaced in between, so both are copied once more. One missing again is lost in the state folder: the
+  copy is kept, and the apps say what it lacks.
+- **Whole or not there:** it's made in `unfinished`, flushed, and renamed to its date. Contents never change, so the next copy
+  hard-links them where the disk can.
+- **Which stay:** the newest seven, and the newest of each of the newest five weeks, counted in copies, and only after a new
+  one is whole. Nothing that isn't named by a date is touched.
+- **When:** a minute after the start, each hour while today's is missing, and at once in a newly chosen folder. On a thread of its own,
+  which the daemon never waits for when it ends: macOS can hold an access until the user answers.
+- **Closed by name,** in every sandbox and for a Simulator's apps, so neither an earlier folder nor a session's age matters. A
+  `piton-backups` that's a link is refused, since what it leads to has another name.
 
 #### Client storage
 
@@ -4850,7 +4905,8 @@ denies:
    Without it, a socket entry covering the folder (yolo's `/`) would let a sandboxed agent connect to it and act as
    a client: approve its own protected writes, start host sessions. The other instance's state folder, the installed
    daemon's or the dev one's ("The dev instance"), is closed whole for the same reason, whichever daemon starts the
-   sandbox.
+   sandbox. Every folder called `piton-backups` is closed too, by its name (`Target::Backups`): the user chooses where
+   backups are and may change it while sessions run.
 8. **Mach services and apps** (`Policy::services`, `Policy::apps`, emitted after the path rules). nono allows every
    lookup but the keychain's, and any app's Mach service is a way to drive that app outside the sandbox (Hammerspoon's
    `hs`, Keyboard Maestro, Shortcuts). `Services::Listed` emits a tagged `(deny mach-lookup)` and then each entry,
@@ -5154,6 +5210,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
 | `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
+| `item` | pi | no (only its own project's, "Which items an agent reaches") | — |
 | `merge_turn` | pi | no (a turn approves no merge) | — |
 | `workflow_entity_blockers` | pi | no | — |
 | `process_stop` | pi | no | — |
@@ -5294,7 +5351,8 @@ widgets, worker bases, and the session list's groups read the relations; the liv
 
 **Sandbox limits** (`agent/sandbox_limits.rs`, the model in `launch/sandbox/limits.rs`). For what pi's process has run outside the
 session's sandbox ("App control"), `sandbox_limits` answers what the policy the session started with closes:
-`{"type": "sandboxed", "network", "listening", "closed_to_reading"}`, `not_sandboxed`, or `ended`. It errs on the closed side: what a
+`{"type": "sandboxed", "network", "listening", "closed_to_reading"}` (each `kind` `subpath`, `literal`, or `prefix` with
+`path`, or `regex` with `pattern`), `not_sandboxed`, or `ended`. It errs on the closed side: what a
 later rule, a lift, or an entry saved during the session opens stays closed in it. It never holds the network gate's credential.
 
 **Facts** (`agent/facts.rs`). `facts` answers the session's view in one line, `{"type": "facts", …}`, decided once at
@@ -5470,6 +5528,7 @@ and by block reports; the daemon checks it again before granting anything.
 | --- | --- | --- |
 | The control socket | A sandbox that reached it could approve its own requests and start host sessions | None; the daemon's operations go through the channel |
 | The state folder, for writing | It holds trust decisions and the agent socket | None; reads go through fact requests |
+| Backups: every folder called `piton-backups`, anywhere | They hold what the state folder does | A host run the user approves |
 | Configuration levels, pi's agent directory, protected files, fnox's files, the project's folders, and the folders on their way | They decide what later sessions may do | An approved write (diff), delete, or rename through the channel |
 | A socket an entry allows, and the folders on its way | Moved aside, another socket could take its place | None |
 | The user's own `"deny"`, `"read"`, and `false` switches | The user's explicit choice | None; the user edits the entry |
@@ -5496,7 +5555,8 @@ widened with Seatbelt extension tokens, so a block in pi's own process needs no 
   of pi's connection, so only pi's process can consume it; a resolved path (Seatbelt matches resolved paths; a missing
   file's folder must exist). Before issuing it checks the target again (`grant::check_live`): refused when any deny that
   covers the path is floor or the user's own, not only the deciding one, and for a folder when such a deny covers
-  anything below it (fnox's daemon socket is denied by name, so while its proxy runs no folder is lifted, only files); for a write token, connect and bind denies count too (its class reopens them).
+  anything below it (fnox's daemon socket is denied by name, so while its proxy runs no folder is lifted, only files; backups are too, and
+  don't count here, or no folder could ever be lifted: the companions leave them out); for a write token, connect and bind denies count too (its class reopens them).
 - **The addon.** `cli/native/lift.c`, a Node-API module (`consume(token)`, `release(handle)`), is compiled by
   `cli/build.rs` with clang (the Node-API functions it calls are resolved by Node at load, so no Node headers) and
   embedded in `piton`. The daemon writes it to `<state>/native/lift.node` at start, a folder every sandbox may read

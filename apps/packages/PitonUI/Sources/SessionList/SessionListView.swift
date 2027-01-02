@@ -38,6 +38,11 @@ struct SessionListView: View {
         filtered(
             ScrollViewReader { proxy in
                 container {
+                    if let problem = store.daemon?.backupProblem {
+                        PitonBanner(problem, style: .row)
+                            .listRowStyle()
+                            .selectionDisabled()
+                    }
                     if store.sessions.isEmpty && store.drafts.isEmpty && store.projects.isEmpty {
                         PitonEmptyState(emptyTitle, systemImage: "terminal", hint: emptyDescription)
                             .listRowBackground(Color.clear)

@@ -310,6 +310,34 @@ CREATE TABLE pull_requests (
 ) STRICT;
 CREATE INDEX pull_requests_delivery ON pull_requests (delivery);
 
+-- The reviews of an attempt (`reviews.rs`, `work::ReviewRound`). Each reviewer is listed from its round's start.
+CREATE TABLE review_rounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attempt INTEGER NOT NULL REFERENCES attempts (id),
+    delivery INTEGER,                                        -- the part it's about; NULL: the whole attempt
+    phase TEXT NOT NULL CHECK (phase IN ('plan', 'interim', 'final', 'conflict-plan', 'conflict-merge')),
+    number INTEGER NOT NULL,                                 -- in its phase, from 1; each part counts anew
+    verifies INTEGER,                                        -- the round whose fixes it checks; NULL: a full review
+    new_review TEXT,                                         -- what changed since a finished review, which this one follows
+    at INTEGER NOT NULL,
+    UNIQUE (id, attempt),
+    FOREIGN KEY (delivery, attempt) REFERENCES deliveries (id, attempt),
+    FOREIGN KEY (verifies, attempt) REFERENCES review_rounds (id, attempt),
+    CHECK (phase <> 'plan' OR delivery IS NULL),
+    CHECK (new_review IS NULL OR (verifies IS NULL AND phase IN ('plan', 'final')))
+) STRICT;
+CREATE UNIQUE INDEX review_round_numbers ON review_rounds (attempt, ifnull(delivery, 0), phase, number);
+CREATE TABLE review_reports (
+    round INTEGER NOT NULL REFERENCES review_rounds (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,                               -- the reviewer's place in the user's list, from 1
+    reviewer TEXT NOT NULL,                                  -- its model, as shown
+    subagent INTEGER UNIQUE REFERENCES subagents (id),       -- NULL: it never ran, or it's from before Piton kept them
+    report TEXT,                                             -- JSON `review_report::ReviewReport`; NULL while it runs, or when it has none
+    responses TEXT,                                          -- what the agent rejected or left to the user: JSON list of `work::ReviewResponse`
+    PRIMARY KEY (round, position),
+    CHECK ((report IS NULL) = (responses IS NULL))
+) STRICT;
+
 -- Every state an item had, and every stage its attempts had, only ever added to.
 CREATE TABLE stage_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -502,6 +530,21 @@ CREATE INDEX sessions_folder ON sessions (folder);
 CREATE TRIGGER session_with_no_project BEFORE INSERT ON sessions
 WHEN NEW.project IS NULL AND (SELECT project FROM project_folders WHERE id = NEW.folder) IS NOT NULL
 BEGIN SELECT RAISE (ABORT, 'a session with no project in a project''s folder'); END;
+
+-- Agents that work for one session and report back to it, such as reviewers (`subagents.rs`, `session::subagent`).
+CREATE TABLE subagents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session INTEGER NOT NULL,                                -- a number only: what it did outlives a deleted session
+    kind TEXT NOT NULL CHECK (kind IN ('review')),
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    thinking TEXT,                                           -- NULL: the model's default
+    state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'stopped')), -- stopped: its session's pi ended first
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    CHECK ((state = 'running') = (ended_at IS NULL))
+) STRICT;
+CREATE INDEX subagents_running ON subagents (session) WHERE state = 'running';
 
 -- The pi files sessions and chats work on or left, each once: it's the session's that has or last had it
 -- (`conversations.rs`), and, in a chat's chain, the chat's (`chats.rs`). Of a chat's, the chain says when it was the

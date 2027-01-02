@@ -72,6 +72,24 @@ impl Blocking {
             Blocking::Issue { issue, .. } => BlockedBy::Issue(issue.clone()),
         }
     }
+
+    /// What the agents of `project` see of it. The one place that decides it.
+    pub fn seen_in(&self, project: ProjectId) -> SeenBlocker {
+        match self {
+            Blocking::Item { project: its, .. } if *its != project => SeenBlocker::Elsewhere,
+            Blocking::Item { .. } | Blocking::Issue { .. } => SeenBlocker::Named(self.named()),
+        }
+    }
+}
+
+/// A blocker as the agents of the blocked item's project see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeenBlocker {
+    /// Their own project's, or an issue on a tracker.
+    Named(BlockedBy),
+    /// An item of another project. How it stands is all they learn.
+    Elsewhere,
 }
 
 /// What a blocker does to the item.
@@ -155,14 +173,14 @@ pub fn issue_finished(standing: Standing) -> bool {
     }
 }
 
-/// How an item's wait ended. Kept as JSON until the agent was told.
+/// How an item's wait ended, as its agent may hear it. Kept as JSON until the agent was told.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitEnd {
     /// The last blocker finished.
-    Finished(BlockedBy),
+    Finished(SeenBlocker),
     /// The last relation was removed.
-    Removed(BlockedBy),
+    Removed(SeenBlocker),
 }
 
 /// A wait that's over, and the agent of this attempt hasn't been told.
@@ -171,15 +189,6 @@ pub struct WaitOver {
     pub attempt: AttemptId,
     pub item: ItemId,
     pub end: WaitEnd,
-}
-
-/// Whether the agents of an item in `own` are told that `blocker` ended its wait. Not of another project's: what an agent
-/// may learn of one is #1129's to decide.
-pub fn told_of(own: ProjectId, blocker: &Blocking) -> bool {
-    match blocker {
-        Blocking::Item { project, .. } => *project == own,
-        Blocking::Issue { .. } => true,
-    }
 }
 
 /// Whether an attempt at this stage still has work to do that a blocker holds up.
@@ -201,6 +210,24 @@ mod tests {
         for by in [Mover::Agent, Mover::Tracker, Mover::Piton] {
             assert_eq!(check_waive(by), Err(ItemRefusal::OnlyUserWaives), "{by:?}");
         }
+    }
+
+    #[test]
+    fn another_projects_item_has_no_name() {
+        let (own, other) = (ProjectId(1), ProjectId(2));
+        let item = |project| Blocking::Item {
+            item: ItemId(7),
+            project,
+        };
+        assert_eq!(item(own).seen_in(own), SeenBlocker::Named(BlockedBy::Item(ItemId(7))));
+        let end = WaitEnd::Finished(item(other).seen_in(own));
+        assert_eq!(serde_json::to_string(&end).unwrap(), r#"{"finished":"elsewhere"}"#);
+        let issue = TrackerItemId::parse("github:acme/app#3").unwrap();
+        let followed = Blocking::Issue {
+            issue: issue.clone(),
+            followed: Followed::Gone,
+        };
+        assert_eq!(followed.seen_in(own), SeenBlocker::Named(BlockedBy::Issue(issue)));
     }
 
     #[test]

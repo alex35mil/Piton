@@ -30,6 +30,8 @@ pub enum PitonArea {
     GitControl,
     /// The daemon's state folder.
     StateFolder,
+    /// Piton's backups, wherever they are (`crate::backups`).
+    Backups,
     /// Piton's logs, readable (an allow).
     Logs,
     /// The ssh wrapper the network gate tunnels SSH through, readable (an allow).
@@ -72,6 +74,7 @@ impl PitonArea {
                  opens them (global config.toml or a config.local.toml)"
             }
             PitonArea::StateFolder => "the daemon's state folder",
+            PitonArea::Backups => "Piton's backups, which hold every project's plans",
             PitonArea::Logs => "Piton's logs",
             PitonArea::SshWrapper => "the ssh wrapper that tunnels SSH through the network gate",
             PitonArea::Native => "the addon pi widens its sandbox with, after the user approves",

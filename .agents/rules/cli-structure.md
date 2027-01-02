@@ -20,10 +20,11 @@ every new file.
   it's checked; it reads and sends nothing, and `state/trackers/copies.rs` keeps what it needs), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
-  them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for, `shown.rs` and `page.rs` what the
+  them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for, `review.rs` an attempt's reviews and the rules of their rounds, which `state/reviews.rs` keeps, `shown.rs` and `page.rs` what the
   apps show of an item, on a board and its page, read by `state/shown_items.rs`; `state/items.rs`,
   `state/attempts.rs`, and `state/item_blockers.rs` the tables and their
-  only writers, in one transaction, since an item, its attempts, and what waits for it change together), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: what each is about, chain of pi
+  only writers, in one transaction, since an item, its attempts, and what waits for it change together; `daemon/own_work.rs` which
+  of it an agent reaches, the only way from a session to it, and `agent/items.rs` the request), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: what each is about, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and
@@ -43,11 +44,14 @@ every new file.
   looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s), `work_files` (the files of an item's work folder, which agents
   write: `read.rs` is the only way the daemon reads them; whether the user closed anything there is `launch/sandbox/closed.rs`;
   `document.rs` what's kept of them, documents with revisions and conflicts, and whose folder is whose, `contents.rs` the contents of other files;
-  `state/documents.rs` and `state/item_files.rs` the tables; `daemon/work_files/` the operations, with `saving.rs` one pass over a folder and `watching.rs` when one runs).
+  `state/documents.rs` and `state/item_files.rs` the tables; `daemon/work_files/` the operations, with `saving.rs` one pass over a folder and `watching.rs` when one runs), `backups` (the daily copies
+  of the state: what's in one, which stay, and the folder's name, which every sandbox closes; `daemon/backups.rs` when one is made and what the apps hear).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the
   user's flags, whose keys are made from their names, in `flags.rs`.
+- **A reviewer's report** is `review_report.rs`: the apps' card of any review and an item's reviews share it. An agent that works for a
+  session, such as a reviewer, is `session/subagent.rs`, with `state/subagents.rs` (the table) and `daemon/subagents.rs` (the ones whose pi is gone).
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust. A lookup with pi's SDK before a session runs shares
   `pi/lookup.rs` (running its script, and answers kept until their files change) and `daemon/lookup.rs` (the launch it runs in);

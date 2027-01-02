@@ -12,17 +12,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::previews::{PreviewId, RevisionNumber};
+use crate::{
+    previews::{PreviewId, RevisionNumber},
+    review_report::{Finding, Signoff},
+};
 
 /// A view the apps know, matched exhaustively.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolView {
     /// A review's validated report (the `review` tool's): its findings and signoff.
-    Review {
-        findings: Vec<ReviewFinding>,
-        signoff: Signoff,
-    },
+    Review { findings: Vec<Finding>, signoff: Signoff },
     /// A revision of a preview the agent showed (the `show_mockup` tool's): the apps open it in the Review Panel.
     Preview {
         preview: PreviewId,
@@ -77,37 +77,6 @@ impl CallWords {
     }
 }
 
-/// One review finding. pi's fields are camelCase; the wire's are snake_case.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewFinding {
-    pub id: String,
-    pub title: String,
-    pub severity: Severity,
-    pub problem: String,
-    #[serde(alias = "useCase")]
-    pub use_case: String,
-    pub impact: String,
-    pub resolution: String,
-    /// The decision only the user can make, when there is one.
-    #[serde(alias = "userDecision", default, skip_serializing_if = "Option::is_none")]
-    pub user_decision: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Severity {
-    Blocking,
-    Note,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Signoff {
-    Approved,
-    Blocked,
-}
-
 impl ToolView {
     /// The view a result's `details` declares, when it's one the core knows and it matches.
     pub fn of(details: Option<&Value>) -> Option<ToolView> {
@@ -126,6 +95,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::review_report::Severity;
 
     fn finding() -> Value {
         json!({"id": "F1", "title": "T", "severity": "blocking", "problem": "P", "useCase": "U", "impact": "I",

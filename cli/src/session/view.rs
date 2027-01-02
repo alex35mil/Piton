@@ -5136,7 +5136,7 @@ mod tests {
                             sorted: None,
                         };
                         // Settings > Workspace and Workflows as the daemon lists them, from files that set some, and General's
-                        // Login Shell.
+                        // Login Shell and backups.
                         let workspace = {
                             use crate::integrations::{IntegrationState, Integrations, OffReason};
                             let dir = tempfile::tempdir().unwrap();
@@ -5160,7 +5160,7 @@ mod tests {
                                 .into_iter()
                                 .filter(|setting| {
                                     matches!(setting.place.section, SettingsSection::Workspace | SettingsSection::Workflows)
-                                        || setting.key == "daemon.login_shell"
+                                        || matches!(setting.key.as_str(), "daemon.login_shell" | "backups.folder")
                                 })
                                 .collect::<Vec<_>>()
                         };
@@ -5440,6 +5440,7 @@ mod tests {
                         }
                     },
                     settings_error: None,
+                    backup_problem: Some("Today's backup in /Volumes/Backup failed: the folder isn't there".into()),
                     credential_refresh: crate::daemon::CredentialRefresh::Waiting {
                         secrets: crate::daemon::CredentialSecrets::Named {
                             names: vec!["GITHUB_TOKEN".into()],

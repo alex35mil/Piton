@@ -39,8 +39,9 @@ function sweepAway() {
 /// A scratch folder: a workspace (`ws/`, a Git checkout), pi's agent directory with Piton's pi package, the daemon's
 /// state folder, and the global configuration (`[tools.permissions] default_mode = "allow"` so the permissions extension
 /// doesn't ask before each call). `settings` adds to the agent directory's `settings.json`;
-/// `files` writes workspace files (relative path to contents), such as `.piton/config.local.toml`.
-export function setup(prefix, { settings = {}, files = {}, integrations = {}, env: extraEnv = {} } = {}) {
+/// `files` writes workspace files (relative path to contents), such as `.piton/config.local.toml`. `apps`: the scratch
+/// folder is a project folder, so that an app's client can open the projects in it.
+export function setup(prefix, { settings = {}, files = {}, integrations = {}, env: extraEnv = {}, apps = false } = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), `piton-${prefix}-`)));
     const ws = join(dir, "ws");
     const agent = join(dir, "agent");
@@ -55,6 +56,7 @@ export function setup(prefix, { settings = {}, files = {}, integrations = {}, en
     mkdirSync(join(dir, "state"));
     const config = writeConfig(dir, {
         host: {
+            ...(apps ? { projects: { folders: [dir] } } : {}),
             development: { socket: join(dir, "state/piton.sock") },
             logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },

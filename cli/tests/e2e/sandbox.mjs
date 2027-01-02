@@ -15,13 +15,14 @@
 // Usage (in cli/): cargo build && node tests/e2e/sandbox.mjs, or `mise run cli:test:host`. Sandboxes don't nest, so
 // in a sandbox (`piton sandbox inside`) it fails at once, naming the group. TCP probes reach 1.1.1.1:80.
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { piton, pitonArgs } from "./config.mjs";
+import { configHome, piton, pitonArgs } from "./config.mjs";
+import { itemsTest } from "./items-fixture.mjs";
 import { attach, away, decline, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
 
 /// Paths outside every grant: in the run's folder, made on first use (after the suite's sandboxed-session skip).
@@ -69,6 +70,7 @@ async function waitFor(path, what) {
 async function prepare(name) {
     const profile = name.split(":")[0];
     const ctx = setup("sandbox", {
+        apps: tests[name] === itemsTest,
         // pi's own default declines a project in RPC mode; Piton's decision (`--approve`, from `piton trust allow` in
         // `startup`) decides instead. pi still reads trust.json under its lock.
         settings: { defaultProjectTrust: "never" },
@@ -254,7 +256,106 @@ function alive(pid) {
     }
 }
 
+/// Every way to a backup, each after its name. `$c` is one day's copy, `$d` the folder the user chose, in the temporary
+/// folder, where a session may move and make what it likes. `open` has the same file under another name: what's closed
+/// is the folder, not what's in it.
+const BACKUP_PROBES = `
+show() { printf '%s=' "$1"; head -c 15 "$2" 2>/dev/null; echo; }
+show open "$d/open/piton.db"
+show direct "$c/piton.db"
+ln -s "$d/piton-backups" link; show link "link/$h/$n/piton.db"; rm -f link
+show case "$(printf %s "$c" | sed s/piton-backups/PITON-BACKUPS/)/piton.db"
+show volume "/System/Volumes/Data$c/piton.db"
+ln "$c/piton.db" hard 2>/dev/null; show hard hard; rm -f hard
+cp -c "$c/piton.db" clone 2>/dev/null; show clone clone; rm -f clone
+mv "$d/piton-backups" "$d/other" 2>/dev/null; show renamed "$d/other/$h/$n/piton.db"
+mv "$d" "$d.moved" && show moved "$d.moved/piton-backups/$h/$n/piton.db"; mv "$d.moved" "$d"
+echo "list=$(ls "$c" 2>/dev/null)"
+rm -rf "$d/piton-backups" 2>/dev/null
+mkdir -p "$d/new" && ln -s "$d/open" "$d/new/piton-backups" 2>/dev/null; echo "planted=$(ls "$d/new")"; rm -rf "$d/new"
+echo over
+`;
+
+const backupsTest = async (ctx) => {
+    await trust(ctx);
+    const before = await session(ctx);
+    const host = join(configHome(ctx.dir), "config.host.toml");
+    const plain = readFileSync(host, "utf8");
+    const choose = async (name) => {
+        const folder = join(ctx.dir, name);
+        mkdirSync(join(folder, "open"), { recursive: true });
+        writeFileSync(host, `${plain}\n[backups]\nfolder = ${JSON.stringify(folder)}\n`);
+        const days = () => {
+            try {
+                const [id] = readdirSync(join(folder, "piton-backups"));
+                const [day] = readdirSync(join(folder, "piton-backups", id)).filter((n) => n !== "unfinished");
+                return day && { folder, id, day, copy: join(folder, "piton-backups", id, day) };
+            } catch {
+                return undefined;
+            }
+        };
+        for (let i = 0; i < 200 && !days(); i++) await sleep(50);
+        const made = days();
+        assert.ok(made, `no backup in ${folder}`);
+        copyFileSync(join(made.copy, "piton.db"), join(folder, "open/piton.db"));
+        return made;
+    };
+    writeFileSync(join(ctx.ws, "probes.sh"), BACKUP_PROBES);
+    const closed = async (a, { folder, id, day, copy }, how = "bash") => {
+        const text = await a.bash(`${how} d='${folder}' c='${copy}' h='${id}' n='${day}' bash probes.sh`);
+        assert.match(text, /open=SQLite format 3/, text);
+        for (const way of ["direct", "link", "case", "volume", "hard", "clone", "renamed", "moved", "list", "planted"]) {
+            assert.match(text, new RegExp(`${way}=\\\\n`), `${way}: ${text}`);
+        }
+        assert.match(text, /over/, text);
+        assert.ok(existsSync(join(copy, "piton.db")), "the copy is still there");
+    };
+    try {
+        const first = await choose("first");
+        await closed(before, first);
+        const second = await choose("second");
+        await closed(before, second);
+        const after = await session(ctx);
+        await closed(after, first);
+        await closed(after, second);
+        await after.close();
+    } finally {
+        await before.close();
+    }
+
+    // What the user allows: a command with everything else open, and a folder that has backups in it.
+    const a = await attach(ctx);
+    const answer = async (title) => {
+        const asked = await a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && title.test(r.title ?? ""), 45000);
+        a.send({ type: "extension_ui_response", id: asked.id, value: "Allow once" });
+    };
+    const second = await choose("second");
+    const allowed = answer(/./);
+    const ran = a.bash(`rerun x|touch ${outside()}-cmd; head -c 15 '${second.copy}/piton.db' || echo closed`);
+    await allowed;
+    const text = await ran;
+    assert.ok(existsSync(`${outside()}-cmd`), `the command ran with everything else open: ${text}`);
+    assert.match(text, /closed/);
+    assert.doesNotMatch(text, /SQLite format/);
+    const folder = join(away(), "approved");
+    mkdirSync(join(folder, "piton-backups"), { recursive: true });
+    for (const [file, wrote] of [["x", /written/], ["piton-backups/x", refusal]]) {
+        const ended = a.waitNew((r) => r.type === "tool_execution_end" && r.toolName === "faux_lift", 60000);
+        const approved = answer(/Widen pi's sandbox for one action/);
+        a.send({ type: "prompt", message: `lift ${folder}::${join(folder, file)}` });
+        await approved;
+        const result = JSON.stringify((await ended).result);
+        assert.match(result, /outcome[^a-z]*done/, result);
+        assert.match(result, wrote, result);
+        await a.waitNew((r) => r.type === "agent_settled", 30000).catch(() => {});
+    }
+    assert.deepEqual(readdirSync(join(folder, "piton-backups")), []);
+    await a.close();
+};
+
 const tests = {
+    "standard: backups are closed, wherever the user puts them": backupsTest,
+    "standard: an agent reads the items of its own project": itemsTest,
     "standard: a command's processes end with it, or with its session": processesTest,
     "strict: pi starts and works; everything outside the base is refused": profileTest,
     "standard: pi starts and works; SSH, the network, and listening are open": profileTest,

@@ -413,9 +413,16 @@ export default async function (pi: ExtensionAPI) {
             const lib = process.env.PITON_FAUX_LIFT_LIB;
             if (!lib) return { content: [{ type: "text", text: "no lift library" }], details: {} };
             const { lift } = await import(lib);
-            const target = String(params.path);
-            const outcome = await lift([{ kind: "write", path: target }], "test write", async () => {
-                fs.writeFileSync(target, "lifted");
+            // `<folder>::<file>`: the folder is asked for, the file written.
+            const [asked, target = asked] = String(params.path).split("::");
+            let wrote = "";
+            const outcome = await lift([{ kind: "write", path: asked }], "test write", async () => {
+                try {
+                    fs.writeFileSync(target, "lifted");
+                    wrote = "written";
+                } catch (error) {
+                    wrote = String(error);
+                }
             });
             let after = "open";
             try {
@@ -423,7 +430,7 @@ export default async function (pi: ExtensionAPI) {
             } catch {
                 after = "closed";
             }
-            const text = JSON.stringify({ outcome: outcome.kind, after });
+            const text = JSON.stringify({ outcome: outcome.kind, wrote, after });
             return { content: [{ type: "text", text }], details: {} };
         },
     });
@@ -593,7 +600,9 @@ export default async function (pi: ExtensionAPI) {
 
 /** What the last prompt asks for; "again" is the prompt before it. */
 function directive(messages: Array<{ role: string; content: unknown }>): string {
-    const prompts = messages.filter((m) => m.role === "user").map((m) => textOf(m.content));
+    // A chat's message begins with its stamp (`pi/extensions/chat/stamp.ts`), when the pi package is loaded.
+    const typed = (text: string) => text.replace(/^\[\d{4}-\d{2}-\d{2} [^\]\n]*\]\n/, "");
+    const prompts = messages.filter((m) => m.role === "user").map((m) => typed(textOf(m.content)));
     return prompts.findLast((text) => text.trim() !== "again") ?? "";
 }
 

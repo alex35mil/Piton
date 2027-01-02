@@ -42,6 +42,8 @@ public struct DaemonState: Codable, Sendable, Hashable {
     public let theme: ThemeState
     /// Why the host's configuration files can't be used right now (the settings are the last good values).
     public let settingsError: String?
+    /// Why there's no whole backup of the host's data today, or what the last one lacks.
+    public let backupProblem: String?
     /// The credential refresh: none, waiting for its sessions, restarting them, or how the last one ended.
     public let credentialRefresh: CredentialRefresh
 
@@ -55,6 +57,7 @@ public struct DaemonState: Codable, Sendable, Hashable {
         case statusLabels = "status_labels"
         case settingsSections = "settings_sections"
         case settingsError = "settings_error"
+        case backupProblem = "backup_problem"
         case credentialRefresh = "credential_refresh"
     }
 

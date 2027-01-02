@@ -1,0 +1,193 @@
+{
+    "about": "The rules of review rounds. Run through the workflow tools' own code (workflow-review.test.ts) and through the daemon's (cli/src/state/reviews/tests.rs), so both keep the same ones. `rounds` are the phase's saved ones from 1 on: `of` is the round a verification checks, and `ended` is approved, blocked, failed, or cut_off. `next` is what one more review does, asked with `newReview` when it's there: review, verification (`of` a round), or refused.",
+    "cases": [
+        { "name": "the first review", "phase": "final", "rounds": [], "cycle": "none", "next": "review" },
+        {
+            "name": "a first review with a reason has nothing it would be new after",
+            "phase": "plan",
+            "rounds": [],
+            "newReview": "The scope grew.",
+            "cycle": "none",
+            "next": "review"
+        },
+        {
+            "name": "an approved review finishes",
+            "phase": "plan",
+            "rounds": [{ "ended": "approved" }],
+            "cycle": "finished",
+            "next": "refused"
+        },
+        {
+            "name": "a finished one is repeated with a reason",
+            "phase": "final",
+            "rounds": [{ "ended": "approved" }],
+            "newReview": "The scope grew.",
+            "cycle": "finished",
+            "next": "review",
+            "keepsReason": true
+        },
+        {
+            "name": "a blocked review waits for its verification",
+            "phase": "final",
+            "rounds": [{ "ended": "blocked" }],
+            "cycle": "awaitingVerification",
+            "next": "verification",
+            "of": 1
+        },
+        {
+            "name": "no new review before the fixes are verified",
+            "phase": "final",
+            "rounds": [{ "ended": "blocked" }],
+            "newReview": "The scope grew.",
+            "cycle": "awaitingVerification",
+            "next": "refused"
+        },
+        {
+            "name": "a blocked verification finishes too",
+            "phase": "plan",
+            "rounds": [{ "ended": "blocked" }, { "of": 1, "ended": "blocked" }],
+            "cycle": "finished",
+            "next": "refused"
+        },
+        {
+            "name": "an approved verification finishes",
+            "phase": "final",
+            "rounds": [{ "ended": "blocked" }, { "of": 1, "ended": "approved" }],
+            "cycle": "finished",
+            "next": "refused"
+        },
+        {
+            "name": "a new review after a verification can block again",
+            "phase": "final",
+            "rounds": [
+                { "ended": "blocked" },
+                { "of": 1, "ended": "approved" },
+                { "newReview": "The scope grew.", "ended": "blocked" }
+            ],
+            "cycle": "awaitingVerification",
+            "next": "verification",
+            "of": 3
+        },
+        {
+            "name": "an interim review starts over freely",
+            "phase": "interim",
+            "rounds": [{ "ended": "approved" }],
+            "cycle": "finished",
+            "next": "review"
+        },
+        {
+            "name": "an interim review verifies its fixes too",
+            "phase": "interim",
+            "rounds": [{ "ended": "blocked" }],
+            "cycle": "awaitingVerification",
+            "next": "verification",
+            "of": 1
+        },
+        {
+            "name": "a conflict plan starts over freely",
+            "phase": "conflict-plan",
+            "rounds": [{ "ended": "blocked" }, { "of": 1, "ended": "blocked" }],
+            "cycle": "finished",
+            "next": "review"
+        },
+        {
+            "name": "a conflict merge starts over freely",
+            "phase": "conflict-merge",
+            "rounds": [{ "ended": "approved" }],
+            "cycle": "finished",
+            "next": "review"
+        },
+        {
+            "name": "an interim review takes no reason",
+            "phase": "interim",
+            "rounds": [],
+            "newReview": "The scope grew.",
+            "cycle": "none",
+            "next": "refused"
+        },
+        {
+            "name": "a conflict plan takes no reason",
+            "phase": "conflict-plan",
+            "rounds": [{ "ended": "approved" }],
+            "newReview": "The scope grew.",
+            "cycle": "finished",
+            "next": "refused"
+        },
+        {
+            "name": "a conflict merge takes no reason",
+            "phase": "conflict-merge",
+            "rounds": [],
+            "newReview": "The scope grew.",
+            "cycle": "none",
+            "next": "refused"
+        },
+        {
+            "name": "an empty reason is none",
+            "phase": "final",
+            "rounds": [{ "ended": "approved" }],
+            "newReview": "",
+            "cycle": "finished",
+            "next": "refused"
+        },
+        {
+            "name": "a failed round is no pass",
+            "phase": "plan",
+            "rounds": [{ "ended": "failed" }],
+            "cycle": "none",
+            "next": "review"
+        },
+        {
+            "name": "two failed in a row are a reason to ask",
+            "phase": "final",
+            "rounds": [{ "ended": "failed" }, { "ended": "failed" }],
+            "cycle": "none",
+            "next": "review",
+            "pause": [1, 2]
+        },
+        {
+            "name": "a third is added to them",
+            "phase": "final",
+            "rounds": [
+                { "ended": "blocked" },
+                { "of": 1, "ended": "failed" },
+                { "of": 1, "ended": "failed" },
+                { "of": 1, "ended": "failed" }
+            ],
+            "cycle": "awaitingVerification",
+            "next": "verification",
+            "of": 1,
+            "pause": [2, 3, 4]
+        },
+        {
+            "name": "a report in between starts the count over",
+            "phase": "interim",
+            "rounds": [{ "ended": "failed" }, { "ended": "blocked" }, { "of": 2, "ended": "failed" }],
+            "cycle": "awaitingVerification",
+            "next": "verification",
+            "of": 2
+        },
+        {
+            "name": "a round that was cut off is no pass",
+            "phase": "plan",
+            "rounds": [{ "ended": "cut_off" }],
+            "cycle": "none",
+            "next": "review"
+        },
+        {
+            "name": "one that was cut off is no failure, and doesn't end a row of them",
+            "phase": "final",
+            "rounds": [{ "ended": "failed" }, { "ended": "cut_off" }, { "ended": "failed" }],
+            "cycle": "none",
+            "next": "review",
+            "pause": [1, 3]
+        },
+        {
+            "name": "a verification that was cut off runs again",
+            "phase": "final",
+            "rounds": [{ "ended": "blocked" }, { "of": 1, "ended": "cut_off" }],
+            "cycle": "awaitingVerification",
+            "next": "verification",
+            "of": 1
+        }
+    ]
+}

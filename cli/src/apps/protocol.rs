@@ -783,6 +783,8 @@ pub struct DaemonState {
     pub theme: crate::apps::ThemeState,
     /// Why the global files' latest version can't be used (the settings are the last good values).
     pub settings_error: Option<String>,
+    /// Why there's no whole backup of today, or what the last one lacks (`daemon/backups.rs`).
+    pub backup_problem: Option<String>,
     /// The credential refresh: none, waiting for its sessions to be idle, restarting them, or how the last one ended.
     pub credential_refresh: crate::daemon::CredentialRefresh,
 }
