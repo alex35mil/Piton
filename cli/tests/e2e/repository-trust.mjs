@@ -763,7 +763,7 @@ await runCases({
         /// The session that message `sent` is for.
         const got = async (sent) => {
             assert.equal(sent.type, "message_sent", JSON.stringify(sent));
-            const query = `SELECT json_extract(recipient, '$.session') FROM messages WHERE id = ${sent.id}`;
+            const query = `SELECT to_session FROM messages WHERE id = ${sent.id}`;
             return Number(execFileSync("sqlite3", ["-cmd", ".timeout 5000", join(ctx.dir, "state/piton.db"), query]));
         };
         assert.equal(await got(await send(parent, { kind: "child", child: { kind: "item", item: "#11" } })), mine.key);

@@ -155,7 +155,7 @@ async function told(ctx) {
         () => sql("SELECT COUNT(*) FROM messages WHERE json_extract(delivery, '$.state') != 'delivered'") === "0",
         "the notices arrive",
     );
-    return sql("SELECT json_extract(recipient, '$.session') FROM messages WHERE json_extract(kind, '$.kind') = 'unblocked' ORDER BY id")
+    return sql("SELECT to_session FROM messages WHERE json_extract(kind, '$.kind') = 'unblocked' ORDER BY id")
         .split("\n")
         .filter(Boolean)
         .map(Number);

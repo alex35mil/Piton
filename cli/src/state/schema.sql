@@ -546,16 +546,18 @@ CREATE VIRTUAL TABLE chat_archive USING fts5 (text, conversation UNINDEXED, turn
 -- Messages between agents (`messages.rs`, `crate::messages`).
 CREATE TABLE messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    recipient_key TEXT NOT NULL,                             -- the recipient as its key, for lookups
-    recipient TEXT NOT NULL,                                 -- JSON `Recipient`
+    to_chat INTEGER REFERENCES chats (id),                   -- who it's for: a chat, whichever session runs it,
+    to_session INTEGER REFERENCES sessions (id),             -- or a session with no chat
     sender TEXT NOT NULL,                                    -- JSON `Sender`
     sender_name TEXT NOT NULL,
     kind TEXT NOT NULL,                                      -- JSON `MessageKind`
     text TEXT NOT NULL,
     sent_at INTEGER NOT NULL,
-    delivery TEXT NOT NULL                                   -- where its delivery is: JSON `Delivery`
-);
-CREATE INDEX messages_recipient ON messages (recipient_key);
+    delivery TEXT NOT NULL,                                  -- where its delivery is: JSON `Delivery`
+    CHECK ((to_chat IS NULL) <> (to_session IS NULL))
+) STRICT;
+CREATE INDEX messages_to_chat ON messages (to_chat) WHERE to_chat IS NOT NULL;
+CREATE INDEX messages_to_session ON messages (to_session) WHERE to_session IS NOT NULL;
 
 -- The user's devices that take notifications (`devices.rs`), each by its app's own id.
 CREATE TABLE devices (

@@ -669,8 +669,10 @@ CREATE TABLE messages (
   to_session INTEGER REFERENCES sessions (id),
   sender TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
   sent_at INTEGER NOT NULL, delivery TEXT NOT NULL,
-  CHECK ((to_chat IS NULL) <> (to_session IS NULL))
+  CHECK ((to_chat IS NULL) <> (to_session IS NULL))      -- deleting either deletes the messages to it
 ) STRICT;
+CREATE INDEX messages_to_chat ON messages (to_chat) WHERE to_chat IS NOT NULL;
+CREATE INDEX messages_to_session ON messages (to_session) WHERE to_session IS NOT NULL;
 
 CREATE TABLE merge_queue (         -- who ships into a branch next; one line for a repository, also when it has several projects here
   place TEXT NOT NULL,                                   -- github:github.com/owner/name, or project:<id> with no forge

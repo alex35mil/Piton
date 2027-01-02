@@ -17,6 +17,7 @@ use super::{
 use crate::{
     chat::ChatId,
     launch::SessionRuntime,
+    messages::Recipient,
     pi::models::ModelChoice,
     project::identity::FolderId,
     session::{
@@ -267,7 +268,7 @@ impl State {
         self.sql(rows)?.into_iter().map(|row| self.decode(row)).collect()
     }
 
-    /// Forgets a session, its draft, its flag, its previews, its conversations, the items it took up, and that it's unread:
+    /// Forgets a session, its draft, its flag, its previews, the messages to it, its conversations, the items it took up, and that it's unread:
     /// returns when its newest unread thing happened, if there was one, since devices may still show its notification. pi's
     /// files are the caller's to remove.
     pub fn delete_session(&self, key: SessionKey) -> Result<Option<u64>, StateError> {
@@ -285,6 +286,7 @@ impl State {
             ] {
                 self.sql(self.conn().execute(&format!("DELETE FROM {table}"), [key as i64]))?;
             }
+            self.delete_messages_to(Recipient::Session { session: key })?;
             self.delete_conversations(key)?;
             self.sql(self.conn().execute("DELETE FROM sessions WHERE id = ?1", [key as i64]))?;
             if let Some(folder) = folder {

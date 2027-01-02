@@ -1534,7 +1534,8 @@ threads are no one's parent.
   function: `waiting`, `held` (the loop limit), `handed` (in a batch pi was given), `delivered {at}`. A pi that ends
   with messages handed but not arrived gets them again (they go back to `waiting`); messages pi's file already has
   (`get_entries` at launch) are marked delivered, so none goes twice. At start, every recipient with waiting messages
-  is offered them.
+  is offered them. The row refers to its recipient, a chat or a session, and goes when that's deleted, delivered or not: nobody
+  could take or see it any more. What a deleted agent sent stays, and so do the messages to an archived session or a chat in History.
 - **Delivery and wake:** what waits goes as one batch, Piton's custom message `piton-message` (`sendMessage` with
   `triggerTurn`; never a user message, so no skill or template expands from it). A working agent takes it between
   turns, once its tool calls finish (`deliverAs: "steer"`), as it takes the user's steers: after those, and never past
