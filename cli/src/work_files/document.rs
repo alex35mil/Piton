@@ -2,6 +2,8 @@
 //! newest version of other files. Here is which file is which, where an attempt's folder is, and how a changed text fits
 //! with the one a document shows. `state/documents.rs` keeps documents and is the only writer.
 
+use serde::{Deserialize, Serialize};
+
 use super::{ContentId, WorkPath};
 use crate::{
     sync::merge,
@@ -15,11 +17,13 @@ pub const SCRATCH: &str = "scratch";
 pub const WORK: &str = "work";
 
 /// A document's number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct DocumentId(pub u64);
 
 /// A conflict's number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ConflictId(pub u64);
 
 /// A revision in its document, from 1.
@@ -57,7 +61,7 @@ impl Document {
 }
 
 /// A version that changes the same lines as the one that's shown.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentConflict {
     pub id: ConflictId,
     /// The revision both started from.
@@ -68,7 +72,7 @@ pub struct DocumentConflict {
 }
 
 /// A conflict as the user saw it when they chose: both sides can go on meanwhile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeenConflict {
     pub id: ConflictId,
     pub shown: RevisionNumber,
@@ -76,7 +80,8 @@ pub struct SeenConflict {
 }
 
 /// Where the version that isn't shown came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FoundIn {
     /// The file, which still has it.
     Folder,
@@ -85,7 +90,8 @@ pub enum FoundIn {
 }
 
 /// Who wrote a revision.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum RevisionBy {
     User,
     Agent(WrittenWith),
@@ -96,7 +102,7 @@ pub enum RevisionBy {
 }
 
 /// A revision without its text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentRevision {
     pub number: RevisionNumber,
     pub by: RevisionBy,

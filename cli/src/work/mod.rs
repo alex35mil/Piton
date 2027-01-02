@@ -14,6 +14,8 @@
 //! - [`comment`]: an item's comments, and who may edit one.
 //! - [`rank`]: an item's place in the user's order.
 //! - [`rules`]: what a project's configuration says about its items (Priorities, label groups), and how items nest.
+//! - [`shown`]: an item as the apps show it: its name, a board's card, and what the user can choose and do.
+//! - [`page`]: an item's page, in parts.
 //! - [`refusal`]: why a change was refused.
 //!
 //! A tracker's own items are `crate::tracker`'s, and what sessions work on today is `crate::relations`'.
@@ -24,11 +26,15 @@ mod blocker;
 mod comment;
 mod delivery;
 mod item;
+mod page;
 mod rank;
 mod refusal;
 mod review;
 mod rules;
+mod shown;
 
+#[cfg(test)]
+pub(crate) use self::rules::LabelChoice;
 #[cfg(test)]
 pub(crate) use self::rules::tests::{
     github as github_rules, linear as linear_rules, plain as plain_rules, spaced as spaced_rules,
@@ -52,6 +58,10 @@ pub use self::{
         Beside, Edit, Item, ItemChange, ItemId, ItemKind, ItemNumber, ItemState, Mover, NewItem, StateChange, TaskKind,
         title,
     },
+    page::{
+        Became, Can, PageAttempt, PageBlocker, PageChange, PageComment, PageDelivery, PageDocument, PageFile, PageItem,
+        PagePart, PageProblem, PagePullRequest, ShownDelivery,
+    },
     rank::Rank,
     refusal::{ItemError, ItemRefusal},
     review::{
@@ -59,6 +69,10 @@ pub use self::{
         Reviewed, ReviewerEnd, ReviewerOutcome, RoundReviewer, StartingReviewer, check_responses,
     },
     rules::{ItemRules, Nested, Priority, nests, same_label},
+    shown::{
+        BoardHead, BoardPart, Card, Choices, FoundItem, ItemLink, ShownPriority, Subtasks, item_name, moves,
+        shown_labels,
+    },
 };
 // What only callers name: new rows, and values they match on.
 #[cfg_attr(

@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// What blocks an item, by its number or ID.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockedBy {
     Item(ItemId),
@@ -45,7 +45,8 @@ pub enum Blocking {
 
 /// Whether Piton still hears of an issue it waits for. One it doesn't stays as far as it was when last read: guessing that
 /// it's finished could start work too early. So an open one holds the item up until the user says to go on, or it's removed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Followed {
     /// On the tracker its project is connected to.
     Read,
@@ -92,7 +93,8 @@ pub enum SeenBlocker {
 }
 
 /// What a blocker does to the item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Hold {
     /// The item waits for it.
     Waits,

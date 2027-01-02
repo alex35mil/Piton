@@ -139,6 +139,19 @@ private final class Daemon: @unchecked Sendable {
         try launch()
     }
 
+    /// Runs `sql` on the state database while the daemon is stopped, after `prepare`.
+    func restart(after sql: String, _ prepare: () throws -> Void) throws {
+        process.terminate()
+        process.waitUntilExit()
+        try prepare()
+        let edit = Process()
+        edit.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        edit.arguments = [dir.appendingPathComponent("piton.db").path, sql]
+        try edit.run()
+        edit.waitUntilExit()
+        try launch()
+    }
+
     func connect(_ client: String) async throws -> Connection {
         let deadline = Date().addingTimeInterval(10)
         while true {
@@ -658,6 +671,65 @@ struct IntegrationTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(next.unsentWork.isEmpty)
         await local.close()
+    }
+
+    /// The user's work over the WebSocket, as a phone has it: a board that shows each change once it's done, and an item's page
+    /// with the largest file Piton keeps, which comes in pieces. The connection is fine after it.
+    @Test @MainActor func aBoardAndALargeFileOverTheWebSocket() async throws {
+        let daemon = try Daemon()
+        defer { daemon.stop() }
+        try FileManager.default.removeItem(at: daemon.workspace.appending(path: ".git"))
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["init", "-q", daemon.workspace.path]
+        try git.run()
+        git.waitUntilExit()
+
+        let opening = Store(
+            endpoint: .remote(url: try await daemon.webSocketURL()), client: "phone", device: .iphone,
+            unsent: daemon.unsent)
+        opening.start()
+        try await eventually { opening.daemon != nil }
+        guard case .ready(let opened) = try await opening.openProject(daemon.workspace.path) else {
+            throw CancellationError()
+        }
+        let project = opened.project.id
+        opening.watch(.board(project))
+        try await eventually(state: { "\(opening.workFailures)" }, { opening.board(project) != nil })
+        #expect(opening.board(project)?.head.locked == nil)
+        opening.change(.add(.init(project: project, kind: .task(nil), title: "Fix login", state: .todo)))
+        try await eventually(state: { "\(opening.unsentChanges)" }, { opening.unsentChanges.isEmpty })
+        let card = try #require(opening.board(project)?.cards.first)
+        #expect(card.name == "P-1" && card.column == .todo)
+        opening.stop()
+
+        // Nothing starts work on an item yet, so its attempt is put in by hand.
+        let design = Data((0..<20 * 1024 * 1024).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try daemon.restart(
+            after: """
+                INSERT INTO attempts (item, project, number, stage, started_at) VALUES (\(card.id), \(project), 1, 'planning', 1);
+                UPDATE items SET state = 'in_progress' WHERE id = \(card.id);
+                """
+        ) {
+            let folder = daemon.workspace.appending(path: ".piton/.local/work/P-1")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try design.write(to: folder.appending(path: "design.bin"))
+            try FileManager.default.removeItem(at: daemon.log)
+        }
+        let store = Store(
+            endpoint: .remote(url: try await daemon.webSocketURL()), client: "phone", device: .iphone,
+            unsent: daemon.unsent)
+        store.start()
+        defer { store.stop() }
+        store.watch(.page(card.id))
+        try await eventually { store.page(card.id)?.files.count == 1 }
+        let file = try #require(store.page(card.id)?.files.first)
+        #expect(file.size == design.count)
+        #expect(try await store.itemFile(file.content) == design)
+        store.change(.comment(card.id, "Looks good"))
+        try await eventually { store.unsentChanges.isEmpty }
+        #expect(store.page(card.id)?.comments.map(\.text) == ["Looks good"])
+        #expect(store.page(card.id)?.item.can.moves == [.done, .canceled])
     }
 
     /// The chats in the store's list: the app's is there from the start, with no pi; opening a project's chat (a project

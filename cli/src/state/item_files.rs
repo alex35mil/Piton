@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use super::{StateError, db::State};
 use crate::{
     project::identity::{FolderId, ProjectId},
-    work::{AttemptId, ItemNumber},
+    work::{AttemptId, ItemId, ItemNumber},
     work_files::{AttemptFolder, ContentId, ItemFile, WorkPath},
 };
 
@@ -30,6 +30,16 @@ impl State {
             },
         );
         self.sql(found.optional())
+    }
+
+    /// The item it's an attempt at.
+    pub fn attempt_item(&self, attempt: AttemptId) -> Result<Option<ItemId>> {
+        let found = self.conn().query_row(
+            "SELECT item FROM attempts WHERE id = ?1",
+            params![attempt.0 as i64],
+            |row| row.get::<_, i64>(0),
+        );
+        Ok(self.sql(found.optional())?.map(|item| ItemId(item as u64)))
     }
 
     /// The source the attempt's folder is in, or was in last, whether or not it can be reached now.
@@ -75,6 +85,21 @@ impl State {
                             ProjectId(row.get::<_, i64>(0)? as u64),
                             AttemptId(row.get::<_, i64>(1)? as u64),
                         ))
+                    })
+                    .and_then(Iterator::collect)
+            });
+        self.sql(rows)
+    }
+
+    /// The ones at `item`.
+    pub fn live_attempts_at(&self, item: ItemId) -> Result<Vec<AttemptId>> {
+        let rows = self
+            .conn()
+            .prepare("SELECT id FROM attempts WHERE item = ?1 AND ended_at IS NULL ORDER BY id")
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![item.0 as i64], |row| {
+                        Ok(AttemptId(row.get::<_, i64>(0)? as u64))
                     })
                     .and_then(Iterator::collect)
             });

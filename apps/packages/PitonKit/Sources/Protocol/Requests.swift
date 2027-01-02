@@ -33,6 +33,18 @@ public enum Request: Sendable, Hashable {
     case projectWorkers(project: ProjectID)
     /// A page of a project's stopped sessions.
     case projectSessions(project: ProjectID, before: UInt64?, limit: Int?)
+    /// Opens a board or an item's page: all of it comes, then what changes.
+    case workWatch(WorkSubject)
+    case workUnwatch(WorkSubject)
+    /// Items by number, reference, or words, in one project or all.
+    case itemsSearch(query: String, project: ProjectID?)
+    /// A change of the user's work. The same `key` again is applied once.
+    case workChange(key: String, WorkChange)
+    case documentRevisions(DocumentID)
+    /// A piece of a revision's text, from the byte `from` on.
+    case documentText(DocumentID, revision: Int, from: Int)
+    /// A piece of a file of an item's work folder.
+    case itemFile(content: String, from: Int)
     /// A project chosen for a new session, by its folder: its trust question first, else what the flow does next.
     case projectOpen(project: String)
     /// Saves a prompt box's text under its draft id: creates, saves, or (empty) deletes the draft. `at` is when it was
@@ -188,12 +200,15 @@ public enum Request: Sendable, Hashable {
     /// arrives (`Liveness.largeReply`).
     var hasLargeReply: Bool {
         switch self {
-        case .sessionImage, .draftImage, .previewPage, .filesList, .sessionFile, .sessionChangeDiff: true
+        case .sessionImage, .draftImage, .previewPage, .filesList, .sessionFile, .sessionChangeDiff,
+            .documentText, .itemFile:
+            true
         case .agentsList, .agentFind, .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry,
             .keyboardEdit,
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
-            .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
+            .projectSessions, .workWatch, .workUnwatch, .itemsSearch, .workChange, .documentRevisions, .projectOpen,
+            .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
             .sessionFlag, .sessionClearFlag, .sessionReplaceFlag,
             .modelsList, .commandsList,
@@ -478,6 +493,38 @@ public enum Request: Sendable, Hashable {
             session(key)
             fields["before"] = .integer(Int64(before))
             if let limit { fields["limit"] = .integer(Int64(limit)) }
+        case .workWatch(.board(let project)):
+            fields["type"] = .string("board.watch")
+            fields["project"] = .integer(Int64(project))
+        case .workWatch(.page(let item)):
+            fields["type"] = .string("item.watch")
+            fields["item"] = .integer(Int64(item))
+        case .workUnwatch(.board(let project)):
+            fields["type"] = .string("board.unwatch")
+            fields["project"] = .integer(Int64(project))
+        case .workUnwatch(.page(let item)):
+            fields["type"] = .string("item.unwatch")
+            fields["item"] = .integer(Int64(item))
+        case .itemsSearch(let query, let project):
+            fields["type"] = .string("items.search")
+            fields["query"] = .string(query)
+            if let project { fields["project"] = .integer(Int64(project)) }
+        case .workChange(let key, let change):
+            fields["type"] = .string("work.change")
+            fields["key"] = .string(key)
+            fields["change"] = change.json
+        case .documentRevisions(let document):
+            fields["type"] = .string("document.revisions")
+            fields["document"] = .integer(Int64(document))
+        case .documentText(let document, let revision, let from):
+            fields["type"] = .string("document.text")
+            fields["document"] = .integer(Int64(document))
+            fields["revision"] = .integer(Int64(revision))
+            fields["from"] = .integer(Int64(from))
+        case .itemFile(let content, let from):
+            fields["type"] = .string("item.file")
+            fields["content"] = .string(content)
+            fields["from"] = .integer(Int64(from))
         case .sessionsSearch(let query):
             fields["type"] = .string("sessions.search")
             fields["query"] = .string(query)

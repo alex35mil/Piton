@@ -178,7 +178,7 @@ actor UnsentWriter {
             work.entries.compactMap { entry -> String? in
                 switch entry {
                 case .attach(let image): image.id
-                case .message, .detach, .text: nil
+                case .message, .detach, .text, .change: nil
                 }
             })
         fresh.subtract(listed)

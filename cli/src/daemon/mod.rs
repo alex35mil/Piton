@@ -27,6 +27,7 @@ mod project_moves;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
+mod feed;
 mod files;
 mod flags;
 mod limits;
@@ -61,10 +62,9 @@ mod tracker;
 mod tracker_connections;
 mod usage;
 mod watch;
-#[expect(
-    dead_code,
-    reason = "sessions of items (#1133) and the apps' items (#1140) are the first callers"
-)]
+mod work_changes;
+mod work_feeds;
+#[expect(dead_code, reason = "sessions of items (#1133) open the folders and wait for a save")]
 mod work_files;
 mod worker_deletions;
 mod workers;
@@ -92,6 +92,7 @@ pub use self::{
     depots::folder as depot_folder,
     drafts::{Answer as DraftAnswer, Changes, SentDraft, ShownDrafts, TargetRequest as DraftTargetRequest},
     failed_starts::RetryRefusal,
+    feed::Following,
     merge_queue::MergeTurn,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
@@ -110,6 +111,8 @@ pub use self::{
     source_updates::{SourceUpdateError, SourceUpdated},
     subagents::SubagentError,
     tracker_connections::{Named, Said, Stands, TrackerStatus},
+    work_changes::WorkChange,
+    work_feeds::WatchedWork,
     worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, Deleted, NotCleared},
 };
 #[cfg(test)]
@@ -204,6 +207,8 @@ pub struct Daemon {
     preview_files: crate::previews::Files,
     /// Items' work folders: saving what agents write there.
     work_files: work_files::WorkFiles,
+    /// The boards and items' pages the apps have open.
+    work_feeds: work_feeds::WorkFeeds,
     /// Held while a preview's drafts go to an agent (`preview_comments`).
     comment_sends: tokio::sync::Mutex<()>,
     /// The tracker's and forge's tokens, in memory only (`tracker/tokens.rs`).
@@ -442,6 +447,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         commands: crate::pi::commands::Cache::default(),
         attachments,
         preview_files,
+        work_feeds: Default::default(),
         comment_sends: tokio::sync::Mutex::default(),
         tokens: crate::tracker::Tokens::default(),
         refresh: Mutex::new(credentials::Refresh::default()),
@@ -484,6 +490,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();
     daemon.start_indexing();
+    daemon.follow_work();
     daemon.follow_work_files();
     daemon.back_up_daily();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
@@ -1790,10 +1797,12 @@ impl Daemon {
     }
 
     /// What goes with the earlier answer once `row` has another one, or none (no `decision`): apps that run on the host by
-    /// it, and the tokens read under it. Neither can fail and keep the other from happening.
+    /// it, the tokens read under it, and what open boards show of the settings. Neither can fail and keep the others from
+    /// happening.
     fn trust_answered(&self, row: TrustRow, decision: Option<crate::state::Decision>) {
         self.end_always_allowed(row, decision);
         self.tokens.forget();
+        self.reread_rules();
     }
 
     /// The live session that has `file` open, other than `except`.

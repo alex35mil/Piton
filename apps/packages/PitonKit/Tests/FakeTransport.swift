@@ -10,6 +10,8 @@ actor FakeTransport: Transport {
     enum Answer: Sendable {
         /// Replies with this data.
         case ok(JSON)
+        /// Pushes these lines, then replies.
+        case after([JSON], JSON)
         /// Refuses it.
         case refused(String)
         /// Never replies.
@@ -89,7 +91,11 @@ actor FakeTransport: Transport {
         received.append((type, json))
         guard !silent, let id = json["id"] else { return }
         let reply: JSON
+        var before: [Data] = []
         switch answer(type, json) {
+        case .after(let lines, let data):
+            before = try lines.map { try JSONEncoder().encode($0) }
+            reply = .object(["type": .string("reply"), "id": id, "ok": .bool(true), "data": data])
         case .ok(let data):
             reply = .object(["type": .string("reply"), "id": id, "ok": .bool(true), "data": data])
         case .refused(let message):
@@ -99,7 +105,10 @@ actor FakeTransport: Transport {
         }
         // After the request's own write returns, as a real reply arrives.
         let encoded = try JSONEncoder().encode(reply)
-        Task { self.deliver(encoded) }
+        Task { [before] in
+            for line in before { self.deliver(line) }
+            self.deliver(encoded)
+        }
     }
 
     private func deliver(_ line: Data) {

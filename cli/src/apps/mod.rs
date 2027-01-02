@@ -17,6 +17,7 @@ mod search;
 mod settings;
 mod tailnet;
 mod websocket;
+mod work;
 mod workspaces;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -48,7 +49,7 @@ pub use self::{
     workspaces::{by_name as folder_by_name, check_start as check_workspace, roots as workspace_roots},
 };
 use crate::{
-    daemon::{Conversation, Daemon},
+    daemon::{Conversation, Daemon, WatchedWork},
     project::{changes, files},
     session::{
         ClientId, DEFAULT_VIEW_WINDOW, GivenAnswer, QueueCommand, QueueOutcome, SendMode, SessionCmd, SessionHandle,
@@ -67,6 +68,7 @@ pub async fn serve(
 ) {
     let watcher: ClientId = daemon.next_client_id();
     let mut watching: BTreeMap<u64, Conversation> = BTreeMap::new();
+    let mut watching_work = work::Watching::new();
     let mut pushed = {
         let daemon = daemon.clone();
         pushed::Pushed::new(move || pushed_lines(&daemon, device))
@@ -97,18 +99,9 @@ pub async fn serve(
                     }
                 };
                 let id = envelope.id.clone();
-                let subscribes = matches!(envelope.request, ViewRequest::SessionsSubscribe);
-                // Saved at each pause in typing, and told by itself: the list is, when it changes its marks.
-                let of_a_draft = matches!(
-                    envelope.request,
-                    ViewRequest::DraftSave { .. }
-                        | ViewRequest::DraftAttach { .. }
-                        | ViewRequest::DraftDetach { .. }
-                        | ViewRequest::DraftImage { .. }
-                        | ViewRequest::DraftRetarget { .. }
-                );
+                let after = After::of(&envelope.request);
                 dealt_with(&daemon, notified.as_deref(), &envelope.request);
-                match handle(&daemon, device, name.as_deref(), watcher, &mut watching, &mut notified, &out, envelope.request) {
+                match handle(&daemon, device, name.as_deref(), watcher, &mut watching, &mut watching_work, &mut notified, &out, envelope.request) {
                     Handled::Now(result) => {
                         let _ = out.send(reply(&id, result));
                     }
@@ -119,13 +112,13 @@ pub async fn serve(
                         });
                     }
                 }
-                match (subscribes, of_a_draft) {
-                    (true, _) => {
+                match after {
+                    After::Subscribe => {
                         let _ = out.send(drafts.subscribe());
                         pushed.subscribe();
                     }
-                    (false, true) => {}
-                    (false, false) => pushed.changed(),
+                    After::Nothing => {}
+                    After::List => pushed.changed(),
                 }
             }
             line = drafts.next() => {
@@ -153,6 +146,130 @@ pub async fn serve(
     daemon.app_gone(watcher);
     for conversation in watching.values() {
         unwatch(conversation, watcher);
+    }
+}
+
+/// What a request means for the session list of its own connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum After {
+    Subscribe,
+    /// It may have changed.
+    List,
+    /// It hasn't. What a draft or the user's work changes is told by itself: a draft is saved at each pause in typing, and the
+    /// list is told when it changes its marks.
+    Nothing,
+}
+
+impl After {
+    fn of(request: &ViewRequest) -> Self {
+        match request {
+            ViewRequest::SessionsSubscribe => After::Subscribe,
+            ViewRequest::DraftSave { .. }
+            | ViewRequest::DraftAttach { .. }
+            | ViewRequest::DraftDetach { .. }
+            | ViewRequest::DraftImage { .. }
+            | ViewRequest::DraftRetarget { .. }
+            | ViewRequest::BoardWatch { .. }
+            | ViewRequest::BoardUnwatch { .. }
+            | ViewRequest::ItemWatch { .. }
+            | ViewRequest::ItemUnwatch { .. }
+            | ViewRequest::ItemsSearch { .. }
+            | ViewRequest::WorkChange { .. }
+            | ViewRequest::DocumentRevisions { .. }
+            | ViewRequest::DocumentText { .. }
+            | ViewRequest::ItemFile { .. } => After::Nothing,
+            ViewRequest::SessionsList
+            | ViewRequest::DraftsList
+            | ViewRequest::DaemonState
+            | ViewRequest::SettingsSet { .. }
+            | ViewRequest::SettingsEntry(_)
+            | ViewRequest::KeyboardEdit { .. }
+            | ViewRequest::DaemonLogging { .. }
+            | ViewRequest::WorkspacesTree
+            | ViewRequest::ProjectsList
+            | ViewRequest::ProjectFavorite { .. }
+            | ViewRequest::ProjectWorkers { .. }
+            | ViewRequest::ProjectSessions { .. }
+            | ViewRequest::SessionCreate(_)
+            | ViewRequest::ProjectOpen { .. }
+            | ViewRequest::SessionRetry { .. }
+            | ViewRequest::SessionResume(_)
+            | ViewRequest::SessionDiscard { .. }
+            | ViewRequest::ModelsList(_)
+            | ViewRequest::CommandsList(_)
+            | ViewRequest::SessionChoose { .. }
+            | ViewRequest::SessionSetReviewers { .. }
+            | ViewRequest::SessionSetGates { .. }
+            | ViewRequest::SessionMcpServer { .. }
+            | ViewRequest::SessionProjectApp { .. }
+            | ViewRequest::SessionSetModel { .. }
+            | ViewRequest::SessionSetThinking { .. }
+            | ViewRequest::SessionRename { .. }
+            | ViewRequest::SessionMarkUnread { .. }
+            | ViewRequest::SessionFlag { .. }
+            | ViewRequest::SessionClearFlag { .. }
+            | ViewRequest::SessionReplaceFlag { .. }
+            | ViewRequest::SessionDelete(_)
+            | ViewRequest::WorkerDeleteCheck { .. }
+            | ViewRequest::WorkerDelete { .. }
+            | ViewRequest::WorkerKeep { .. }
+            | ViewRequest::WorkerClear { .. }
+            | ViewRequest::TrackerIssues { .. }
+            | ViewRequest::TrackerSearch { .. }
+            | ViewRequest::TrustDecide { .. }
+            | ViewRequest::SessionStop { .. }
+            | ViewRequest::SessionRestart { .. }
+            | ViewRequest::SessionCompact { .. }
+            | ViewRequest::SessionsSearch { .. }
+            | ViewRequest::ConversationFind { .. }
+            | ViewRequest::ConversationLocate { .. }
+            | ViewRequest::SessionWatch { .. }
+            | ViewRequest::SessionUnwatch { .. }
+            | ViewRequest::ConversationHistory { .. }
+            | ViewRequest::SessionToolOutput { .. }
+            | ViewRequest::SessionImage { .. }
+            | ViewRequest::PreviewsList { .. }
+            | ViewRequest::PreviewPage { .. }
+            | ViewRequest::CommentAdd { .. }
+            | ViewRequest::CommentEdit { .. }
+            | ViewRequest::CommentDelete { .. }
+            | ViewRequest::CommentsSend { .. }
+            | ViewRequest::SessionFileReview { .. }
+            | ViewRequest::SessionToolDiff { .. }
+            | ViewRequest::FilesList(_)
+            | ViewRequest::AgentsList(_)
+            | ViewRequest::AgentFind { .. }
+            | ViewRequest::SessionFile { .. }
+            | ViewRequest::SessionChanges { .. }
+            | ViewRequest::SessionChangeDiff { .. }
+            | ViewRequest::CodeHighlight { .. }
+            | ViewRequest::SessionSend { .. }
+            | ViewRequest::SessionAbort { .. }
+            | ViewRequest::QueueRemove { .. }
+            | ViewRequest::QueueSwitch { .. }
+            | ViewRequest::QueueEdit { .. }
+            | ViewRequest::QueueCancelEdit { .. }
+            | ViewRequest::QueueSend { .. }
+            | ViewRequest::SessionAnswer { .. }
+            | ViewRequest::SessionApprove { .. }
+            | ViewRequest::CredentialsList
+            | ViewRequest::CredentialsRefresh { .. }
+            | ViewRequest::CredentialsCancel
+            | ViewRequest::ChatOpen { .. }
+            | ViewRequest::ChatSend { .. }
+            | ViewRequest::ChatStop { .. }
+            | ViewRequest::ChatClear { .. }
+            | ViewRequest::ChatSetGates { .. }
+            | ViewRequest::ChatChoose { .. }
+            | ViewRequest::ChatMemory { .. }
+            | ViewRequest::ChatMemoryChange { .. }
+            | ViewRequest::ChatMemorySource { .. }
+            | ViewRequest::Presence { .. }
+            | ViewRequest::DevicesRegister { .. }
+            | ViewRequest::DevicesUnregister { .. }
+            | ViewRequest::ChatRestore { .. }
+            | ViewRequest::ChatDelete { .. } => After::List,
+        }
     }
 }
 
@@ -216,6 +333,7 @@ fn handle(
     name: Option<&str>,
     watcher: ClientId,
     watching: &mut BTreeMap<u64, Conversation>,
+    watching_work: &mut work::Watching,
     notified: &mut Option<String>,
     out: &mpsc::UnboundedSender<Arc<str>>,
     request: ViewRequest,
@@ -508,6 +626,19 @@ fn handle(
             .map(|answer| json!(answer))
             .map_err(|e| e.to_string())
             .into(),
+        ViewRequest::BoardWatch { project } => work::watch(daemon, watching_work, out, WatchedWork::Board(project)),
+        ViewRequest::BoardUnwatch { project } => work::unwatch(watching_work, WatchedWork::Board(project)),
+        ViewRequest::ItemWatch { item } => work::watch(daemon, watching_work, out, WatchedWork::Page(item)),
+        ViewRequest::ItemUnwatch { item } => work::unwatch(watching_work, WatchedWork::Page(item)),
+        ViewRequest::ItemsSearch { query, project } => work::search(daemon, query, project),
+        ViewRequest::WorkChange { key, change } => work::change(daemon, key, change),
+        ViewRequest::DocumentRevisions { document } => work::revisions(daemon, document),
+        ViewRequest::DocumentText {
+            document,
+            revision,
+            from,
+        } => work::text(daemon, document, revision, from),
+        ViewRequest::ItemFile { content, from } => work::file(daemon, content, from),
         ViewRequest::ProjectOpen { project } => {
             let daemon = daemon.clone();
             Handled::Later(
@@ -1212,6 +1343,18 @@ fn handle(
     }
 }
 
+/// Work that reads files or the state database, off the connection's loop.
+fn blocking<E: std::fmt::Display>(work: impl FnOnce() -> Result<Value, E> + Send + 'static) -> Handled {
+    Handled::Later(
+        async move {
+            tokio::task::spawn_blocking(move || work().map_err(|e| e.to_string()))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        .boxed(),
+    )
+}
+
 /// A worker the apps may delete: under the roots, as every path they send.
 fn checked_worker(daemon: &Daemon, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let roots = crate::apps::workspace_roots(&daemon.config().roots);
@@ -1383,4 +1526,52 @@ fn reply(id: &Value, result: Result<Value, String>) -> Arc<str> {
     }
     .to_string()
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Requests about the user's work build no session list, whether or not it's the same as the last: a search runs at
+    /// each key.
+    #[tokio::test]
+    async fn requests_about_work_build_no_session_list() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let builds = Arc::new(AtomicUsize::new(0));
+        let count = builds.clone();
+        let mut pushed = pushed::Pushed::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            pushed::Built {
+                list: "list".into(),
+                state: "state".into(),
+            }
+        });
+        pushed.subscribe();
+        pushed.next().await;
+        let mut built = async |request: Value| {
+            let before = builds.load(Ordering::SeqCst);
+            let request: ViewEnvelope = serde_json::from_value(request).unwrap();
+            match After::of(&request.request) {
+                After::Subscribe => pushed.subscribe(),
+                After::List => pushed.changed(),
+                After::Nothing => {}
+            }
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(50), pushed.next()).await;
+            builds.load(Ordering::SeqCst) - before
+        };
+        for request in [
+            json!({"id": 1, "type": "items.search", "query": "login"}),
+            json!({"id": 1, "type": "board.watch", "project": 1}),
+            json!({"id": 1, "type": "item.unwatch", "item": 1}),
+            json!({"id": 1, "type": "document.text", "document": 1, "revision": 1}),
+            json!({"id": 1, "type": "item.file", "content": "a"}),
+            json!({"id": 1, "type": "work.change", "key": "abcd-1234", "change": {"type": "waive", "item": 1}}),
+        ] {
+            assert_eq!(built(request.clone()).await, 0, "{request}");
+        }
+        assert_eq!(
+            built(json!({"id": 1, "type": "session.mark_unread", "session": 1})).await,
+            1
+        );
+    }
 }

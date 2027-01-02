@@ -1,0 +1,18 @@
+{"type":"add","project":7,"kind":{"type":"task","work":"bugfix"},"title":"Fix login","text":"It fails.","state":"todo","priority":1,"parent":3,"labels":["Small"]}
+{"type":"add","project":7,"kind":{"type":"epic"},"title":"Local first","text":"","state":"backlog","priority":null,"parent":null,"labels":[]}
+{"type":"title","item":12,"from":"Fix","to":"Fix login","anew":false}
+{"type":"text","item":12,"from":"a","to":"b","anew":true}
+{"type":"kind","item":12,"work":"chore"}
+{"type":"state","item":12,"to":"in_progress"}
+{"type":"priority","item":12,"place":null}
+{"type":"parent","item":12,"parent":3}
+{"type":"add_label","item":12,"label":"Small"}
+{"type":"remove_label","item":12,"label":"Small"}
+{"type":"place","item":12,"side":"above","other":13}
+{"type":"comment","item":12,"text":"Hi"}
+{"type":"edit_comment","comment":5,"from":"Hi","to":"Ho","anew":false}
+{"type":"block","item":12,"by":13}
+{"type":"unblock","item":12,"by":{"issue":"github:acme/app#40"}}
+{"type":"waive","item":12}
+{"type":"edit_document","attempt":2,"path":"plan.md","base":null,"text":"# Plan"}
+{"type":"settle_document","attempt":2,"seen":{"id":4,"shown":3,"theirs":5},"text":"mine"}

@@ -1,16 +1,20 @@
 //! An item's comments: whose words one is, and who may edit it.
 
+use serde::{Deserialize, Serialize};
+
 use super::{
     authorship::{Revision, WrittenWith},
     item::ItemId,
     refusal::ItemRefusal,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct CommentId(pub u64);
 
 /// Whose words a comment is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum CommentAuthor {
     User,
     Agent(WrittenWith),

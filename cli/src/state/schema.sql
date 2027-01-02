@@ -367,6 +367,15 @@ CREATE TABLE blockers (
 CREATE INDEX blockers_by_item ON blockers (by_item);
 CREATE INDEX blockers_by_remote ON blockers (by_remote);
 
+-- The changes of the user's work that an app asked for and that were applied (`app_changes.rs`), by the app's own key: one
+-- that's sent again, since its answer got lost, isn't applied twice. Dropped after 90 days.
+CREATE TABLE app_changes (
+    key TEXT PRIMARY KEY,
+    item INTEGER NOT NULL REFERENCES items (id),             -- the item it was about, which the app is told again
+    at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX app_changes_at ON app_changes (at);
+
 -- A project's connection to one tracker (`trackers.rs`, `tracker::connection`). A project that switches keeps the old row, and
 -- connecting the same place again uses it. Preferences are in the user's files, never here: `yes` is only what was shown
 -- when they connected, compared with what the files say now.

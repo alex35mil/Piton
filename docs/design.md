@@ -1991,6 +1991,29 @@ is tried again after 30 seconds. A trust answer sends the list. Nothing that sta
 held every line back for 18 s. A notification goes after a list built since it happened. A build over 250 ms is logged,
 and the apps log each list they receive and apply, with how many sessions are deleting.
 
+**Boards and items** (`daemon/work_feeds.rs`, `apps/work.rs`): a project's board and an item's page are lists in parts
+(`daemon/feed.rs`), each worked out once for all the apps that have it open. `board {project, revision, parts}` or `item {item, revision,
+parts}` has everything; `board_change` or `item_change {…, revision, set, gone}` has the parts that are new or different and the keys
+of those that are gone. A part has its `key`, and `part` says what it is: a board's `board` (the choices, and why nothing can be changed) and
+`card`s, a page's `item`, `comment`, `attempt`, `document`, `file`, `blocker`, `subtasks`, and `history` (`work/shown.rs`, `work/page.rs`).
+
+- **The host decides what's shown:** names, columns, the order (`place`, compared as text), where an item can be moved, and the
+  choices. What a card offers is what `State::change_item` takes, which a test compares for every kind and state.
+- **A change applies to exactly the revision before it.** An app that has another one missed something and watches again. The lines go
+  straight into each connection's queue, in order, so that takes a fault.
+- **What changed is told by the database** (`State::follow_work`): SQLite says which tables a commit wrote, and one that `state/shown_items.rs` reads
+  counts up. So no writer has to remember it. One task works out everything that's open after that, once for many changes.
+  SQLite doesn't report tables without row IDs: those never change without a row in one that has them, which a test with random
+  changes checks. What a pass over a work folder couldn't save isn't in the database, and counts up by itself.
+- **The reply to a change goes out after the lines that show it,** and PitonKit takes the change for done only once it applied them
+  (`Connection.Event.reached`), so a screen never goes back to the old state for a moment.
+- **Closing an item saves its attempts' work folders first** (`Daemon::save_before_move`), since it ends them. When that fails, such as with a full disk, the
+  item stays as it is and the refusal says why. What Piton doesn't keep at all holds nothing up, or the item
+  could never be closed: a file over 20 MB, a Markdown file that isn't UTF-8, or a whole folder it can't or mustn't read, such as one the user's settings close. The page names it.
+- **A project's rules** (the names of Priorities, label groups) are read when something of it is opened or changed in an app, when it moves, and
+  after an answer about trust, since that asks Git. A change itself always reads them anew. When they can't be read, everything still shows, `locked` says why, and nothing can be changed.
+- **None of these requests builds the session list.**
+
 Requests are taken in the order they arrive: what one does to a session (a message queued for pi, a watch) happens
 before the next is read, so a client's messages reach pi in the order it sent them. Replies come when each request's
 outcome is known, so a slow one (a stop waiting for pi to exit) doesn't hold up the others; replies can therefore
@@ -2014,6 +2037,11 @@ arrive out of request order.
 | `draft.detach {draft, image}` | As `draft.save`: `gone` when nothing is left (no text, no images) |
 | `draft.image {draft, image}` | `{mime_type, data}`: one image's base64 data |
 | `draft.retarget {draft, target}` | As `draft.save`; a new session's draft only |
+| `board.watch {project}`, `board.unwatch {project}`, `item.watch {item}`, `item.unwatch {item}` | `{}`; a watch sends everything first. See "Boards and items" below |
+| `items.search {query, project?}` | `{items: [{id, project, name, title, kind, state}]}`, 50 at most: the one a number or reference names (`P-12`, `p12`, `#12`, `12`), then those with every word in the title, then in title and text; open ones first |
+| `work.change {key, change}` | `{item}` once every open board and page was sent the change, or `{refused: {code: "changed", now, yours} \| {code: "other"}, message}`. `change` is one of `WorkChange` (`daemon/work_changes.rs`); the same `key` again is applied once |
+| `document.revisions {document}` | `{revisions: [{number, by, at}]}` |
+| `document.text {document, revision, from?}`, `item.file {content, from?}` | `{data, size}`: at most 4 MiB from the byte `from` on, in base64, and how long all of it is: a WebSocket message the apps take has 16 MiB |
 | `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {about, source, repository, asked, grants, added, resources: {pi, mcp_servers}}}` when the repository, a folder above it, or its fnox files (`about`: `repository`, `folder`, or `fnox`) need the user's trust first (nothing created). `repository` is the number the answer names, and `asked` why it's asked (`first_time`, `new_grants`, `another_repository`). `expected` is the displayed target for a saved draft; its creation also answers what became of the draft, as `draft.save`. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
 | `session.retry {session, approve?}` | `{}`; runs a failed session again from its failed step; `approve` is the commit a new worker's protected-files refusal named |
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
@@ -2941,6 +2969,14 @@ and a message before the text typed after it in its box (sending ends the draft,
 with it). An image added to a box shows at once, waiting, and is uploaded under its own id, so a repeat after a lost
 reply adds nothing; removing one that never left the device just drops it, and one whose upload went out is removed
 from the host too. The queue is kept on the device ("Client storage"), so it outlives the app.
+
+A change of the user's work (`Work/WorkChange.swift`) is an entry too, under an ID that the host keeps with the change, in the same
+transaction (`state/app_changes.rs`): sent again, also after a restart of either side, it's answered and not applied twice. It goes only to the
+host whose items it's about, and is done once the app shows it: when the connection drops before, it goes again. An edit of a text is put
+together with what changed meanwhile, line by line (`sync::merge`). One the host refused stays, with what's there now when both changed the same
+lines or ones that touch, until the user
+sends it again, changed or not, or drops it; the entries after it go on. A new item made offline has no number until the host has it. The host
+keeps the IDs for 90 days.
 
 A connection can also drop after the daemon passed a message to pi but before the reply arrived (a phone losing signal),
 so the client can't tell whether it was delivered. The apps keep every message in an outbox until it's confirmed and,
@@ -4365,7 +4401,7 @@ deletions that aren't over, each by its clone's folder; "Workers"), and `items`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
 `pull_requests` (the work done on it; "Attempts" below), and `runs` (what each run used; "Usage" below), and `review_rounds`, `review_reports`, and `subagents` (its reviews, and
 the agents that work for a session; "Reviews" below), and `blockers` (what it waits for; "What blocks an
-item" below), and `trackers` and `remote_items` (a project's connections, and the issues known through them; "Issues on a
+item" below), `app_changes` (the apps' own IDs of the changes that were applied; "Lost replies"), and `trackers` and `remote_items` (a project's connections, and the issues known through them; "Issues on a
 tracker" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
@@ -4485,8 +4521,9 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   it was agreed to for. Host answers for project apps and relations still
   refer to a project by its path.
 
-**Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Only an
-agent's read request calls it ("Which items an agent reaches"): agents, workflows, and the apps still use the tracker and the relations.
+**Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. An
+agent's request reads its own project's ("Which items an agent reaches"), and the apps' connection reads and changes them ("Boards and items").
+The apps' screens, the agents' tools, and the workflows still use the tracker and the relations.
 
 - An item is a Task (with what it is, such as a feature, once that's said), an Epic, or a review of someone else's pull
   request. Its number is permanent in its project, written `P-12`, and found as `p12` too. A refused creation uses none.
@@ -4571,7 +4608,7 @@ shows it yet.
 - **No text,** and rows outlive a deleted session. Its item, attempt, stage, and account are empty until sessions know them.
 
 **What blocks an item** (`work/blocker.rs`, `state/item_blockers.rs`): what it waits for, also while it's queued, so what can start is
-known without a tracker. Only an agent's read request reads it, and nothing changes it yet. It replaces the entities' blockers ("Blockers" under the agent's channel).
+known without a tracker. An agent's request reads it, and the apps' connection reads and changes it. It replaces the entities' blockers ("Blockers" under the agent's channel).
 
 - **A blocker** is another item, of any project, or an issue on a tracker that Piton only knows about. The relation stays when
   the blocker finishes, and whether it holds the item up is worked out each time: it waits, the user waived it, or it's finished.
@@ -5109,7 +5146,7 @@ change: the last version, and every one it sees in between.
 - **What can't be saved** is a problem with its reason, kept in memory for each attempt and logged once.
 - **Lock order:** a pass's lock, then the state's. Nothing is read and no Git runs while the state is held.
 
-Nothing starts an attempt yet, so nothing is watched: sessions of items (#1133) open the folders, and the apps (#1140) show what's kept.
+Nothing starts an attempt yet, so nothing is watched: sessions of items (#1133) open the folders. The apps get what's kept with an item's page ("Boards and items" under "The `view` protocol").
 
 **Sandbox backend.** The `nono` Rust crate (Apache-2.0), linked into `piton`: the daemon starts a sandboxed pi as
 `<piton> sandbox-exec -- pi ...`, which applies the policy with `Sandbox::apply_auto` and execs pi. There's no nono

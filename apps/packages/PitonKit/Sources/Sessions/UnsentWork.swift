@@ -35,13 +35,15 @@ public enum UnsentEntry: Codable, Sendable, Equatable {
     case detach(draft: String, image: String)
     /// A box's text save: the last one of its key.
     case text(UnsavedDraft)
+    /// A change of the user's work.
+    case change(UnsentChange)
 
     /// Whether it's kept on the device as soon as it's made. Messages and images are rare and costly to lose; a text
     /// save happens after every pause in typing, and the host has the text a moment later, so it's kept only when the
     /// connection isn't known to be live (`UnsentWork.Persisted`).
     var keptAtOnce: Bool {
         switch self {
-        case .message, .attach, .detach: true
+        case .message, .attach, .detach, .change: true
         case .text: false
         }
     }
@@ -70,7 +72,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         entries.compactMap { entry in
             switch entry {
             case .message(let message): message
-            case .attach, .detach, .text: nil
+            case .attach, .detach, .text, .change: nil
             }
         }
     }
@@ -80,7 +82,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         entries.reduce(0) { count, entry in
             switch entry {
             case .attach: count + 1
-            case .message, .detach, .text: count
+            case .message, .detach, .text, .change: count
             }
         }
     }
@@ -90,7 +92,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         entries.compactMap { entry in
             switch entry {
             case .attach(let image) where image.draft == draft: image
-            case .attach, .message, .detach, .text: nil
+            case .attach, .message, .detach, .text, .change: nil
             }
         }
     }
@@ -100,7 +102,17 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         entries.compactMap { entry in
             switch entry {
             case .text(let draft): draft
-            case .message, .attach, .detach: nil
+            case .message, .attach, .detach, .change: nil
+            }
+        }
+    }
+
+    /// The changes of the user's work waiting, oldest first.
+    public var changes: [UnsentChange] {
+        entries.compactMap { entry in
+            switch entry {
+            case .change(let change): change
+            case .message, .attach, .detach, .text: nil
             }
         }
     }
@@ -112,7 +124,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         entries.removeAll { entry in
             switch entry {
             case .text(let draft): draft.target == .session(message.session) && draft.at <= at
-            case .message, .attach, .detach: false
+            case .message, .attach, .detach, .change: false
             }
         }
         entries.append(.message(message))
@@ -125,7 +137,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         entries.removeAll { entry in
             switch entry {
             case .text(let kept): kept.key == draft.key
-            case .message, .attach, .detach: false
+            case .message, .attach, .detach, .change: false
             }
         }
         entries.append(.text(draft))
@@ -133,6 +145,40 @@ public struct UnsentWork: Codable, Sendable, Equatable {
 
     mutating func attach(_ image: UnsentImage) {
         entries.append(.attach(image))
+    }
+
+    mutating func add(_ change: UnsentChange) {
+        entries.append(.change(change))
+    }
+
+    /// The host refused it: it waits for the user. What comes after it goes on.
+    mutating func refused(change id: String, _ refusal: WorkRefusal) {
+        update(change: id) { $0.state = .refused(refusal) }
+    }
+
+    /// A refused change goes again, as `change` when the user made another one of it. The host kept nothing of it, so it keeps
+    /// its ID.
+    mutating func retry(change id: String, as change: WorkChange?) {
+        update(change: id) { kept in
+            kept = UnsentChange(id: id, host: kept.host, change: change ?? kept.change)
+        }
+    }
+
+    private mutating func update(change id: String, _ change: (inout UnsentChange) -> Void) {
+        for index in entries.indices {
+            if case .change(var kept) = entries[index], kept.id == id {
+                change(&kept)
+                entries[index] = .change(kept)
+            }
+        }
+    }
+
+    /// The user gave a refused change up. One on its way may be applied already, so it stays.
+    mutating func drop(change id: String) {
+        entries.removeAll { entry in
+            guard case .change(let kept) = entry, kept.id == id, case .refused = kept.state else { return false }
+            return true
+        }
     }
 
     /// What removing an image from a box needs from the host.
@@ -149,7 +195,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         if let index = entries.firstIndex(where: { entry in
             switch entry {
             case .attach(let kept): kept.draft == draft && kept.id == image
-            case .message, .detach, .text: false
+            case .message, .detach, .text, .change: false
             }
         }) {
             guard case .attach(let kept) = entries[index] else { return .local }
@@ -179,7 +225,8 @@ public struct UnsentWork: Codable, Sendable, Equatable {
             case (.attach(let a), .attach(let b)): a.draft == b.draft && a.id == b.id
             case (.detach(let a, let ai), .detach(let b, let bi)): a == b && ai == bi
             case (.text(let a), .text(let b)): a.key == b.key && a.at <= b.at
-            case (.message, _), (.attach, _), (.detach, _), (.text, _): false
+            case (.change(let a), .change(let b)): a.id == b.id
+            case (.message, _), (.attach, _), (.detach, _), (.text, _), (.change, _): false
             }
         }
     }
@@ -191,7 +238,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
             let index = entries.firstIndex(where: { entry in
                 switch entry {
                 case .message(let message): message.id == id
-                case .attach, .detach, .text: false
+                case .attach, .detach, .text, .change: false
                 }
             }), case .message(let message) = entries[index], message.withdrawable
         else { return nil }
@@ -222,7 +269,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
                 case .sending: return true
                 case .failed: continue
                 }
-            case .message, .attach, .detach, .text: continue
+            case .message, .attach, .detach, .text, .change: continue
             }
         }
         return false
@@ -241,6 +288,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
             case .attach(let image): Self.takes(image.target, host) && !waits(entry)
             case .detach: true
             case .text(let draft): Self.takes(draft.target, host) && !waits(entry)
+            case .change(let change): change.host == host && change.state == .sending
             }
         }
     }
@@ -266,7 +314,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         switch entry {
         case .text(let text): target = text.target
         case .attach(let image): target = image.target
-        case .message, .detach:
+        case .message, .detach, .change:
             answered(entry)
             return false
         }
@@ -283,7 +331,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
             switch (waiting, entry) {
             case (.attach(let a), .attach(let b)): a.draft == b.draft && a.id == b.id
             case (.text(let a), .text(let b)): a == b
-            case (.message, _), (.attach, _), (.detach, _), (.text, _): false
+            case (.message, _), (.attach, _), (.detach, _), (.text, _), (.change, _): false
             }
         }
     }
@@ -298,7 +346,7 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         let kept = loaded.entries.filter { entry in
             switch entry {
             case .text(let draft): !savedSince.contains(draft.key)
-            case .message, .attach, .detach: true
+            case .message, .attach, .detach, .change: true
             }
         }
         entries = kept + entries

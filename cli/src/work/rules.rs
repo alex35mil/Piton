@@ -4,10 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{
-    item::{Item, ItemKind},
-    refusal::ItemRefusal,
-};
+use serde::Serialize;
+
+use super::{item::ItemKind, refusal::ItemRefusal};
 use crate::config::{
     ConfigError, Resolved, Role,
     tables::tracker::{
@@ -61,6 +60,17 @@ impl LabelGroup {
 /// case, and a configured name can have a space nobody sees. The only rule for that: a configured name is kept as written.
 pub fn same_label(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// A label group as the user chooses from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LabelChoice {
+    pub key: String,
+    /// An item takes only one of them.
+    pub one: bool,
+    /// An item should have one.
+    pub required: bool,
+    pub names: Vec<String>,
 }
 
 /// What giving an item a label does.
@@ -168,11 +178,37 @@ impl ItemRules {
         })
     }
 
-    /// `item`'s labels as the configuration spells them for its type, any other as the project had it first.
-    pub fn shown_labels<'a>(&'a self, item: &'a Item) -> Vec<&'a str> {
-        let groups = self.groups(item.kind);
+    /// The `labels` of an item of `kind` as the configuration spells them for its type, any other as the project had it first.
+    pub fn shown_labels<'a>(&'a self, kind: ItemKind, labels: &'a [String]) -> Vec<&'a str> {
+        let groups = self.groups(kind);
         let shown = |name: &'a String| groups.iter().find_map(|group| group.spelled(name)).unwrap_or(name);
-        item.labels.iter().map(shown).collect()
+        labels.iter().map(shown).collect()
+    }
+
+    /// The names of the Priorities, the most urgent first.
+    pub fn priorities(&self) -> &[String] {
+        &self.priorities
+    }
+
+    /// The label groups the user can choose from for an item of `kind`. Not `kind`'s own, which the item says itself.
+    pub fn label_choices(&self, kind: ItemKind) -> Vec<LabelChoice> {
+        let groups = self.groups(kind).iter().filter(|group| group.key != KIND);
+        groups
+            .map(|group| {
+                let (one, required) = match group.takes {
+                    Cardinality::ExactlyOne => (true, true),
+                    Cardinality::ZeroOrOne => (true, false),
+                    Cardinality::OneOrMore => (false, true),
+                    Cardinality::ZeroOrMore => (false, false),
+                };
+                LabelChoice {
+                    key: group.key.clone(),
+                    one,
+                    required,
+                    names: group.names.clone(),
+                }
+            })
+            .collect()
     }
 
     /// The labels a new item of `kind` gets for `names`, each once. Two of a group that allows one are refused, since

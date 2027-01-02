@@ -7,8 +7,11 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
+use tokio::sync::watch;
 
-use super::{StateError, before_conversion, file::DatabaseFile, io, not_a_state, remains, set_owner_only, sqlite};
+use super::{
+    StateError, before_conversion, file::DatabaseFile, io, not_a_state, remains, set_owner_only, shown_items, sqlite,
+};
 
 /// The database file in the daemon's state folder.
 pub const FILE: &str = "piton.db";
@@ -24,6 +27,8 @@ pub struct State {
     conn: Connection,
     /// [`State::trust_changes`].
     trust_changes: std::cell::Cell<u64>,
+    /// [`State::follow_work`].
+    work_changes: watch::Sender<u64>,
 }
 
 impl std::fmt::Debug for State {
@@ -53,6 +58,7 @@ impl State {
             path: path.to_path_buf(),
             conn,
             trust_changes: Default::default(),
+            work_changes: watch::channel(0).0,
         };
         // Before WAL, so a new database's main file says what it is from its first commit on.
         state.migrate(MIGRATIONS)?;
@@ -61,7 +67,45 @@ impl State {
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(|source| sqlite(path, source))?;
         state.ensure_host()?;
+        state.count_work().map_err(|source| sqlite(path, source))?;
         Ok(state)
+    }
+
+    /// Counts up with each commit that changed what the apps show of the user's work ([`shown_items::SHOWN`]), whoever wrote
+    /// it: the database says which tables a transaction changed.
+    fn count_work(&mut self) -> rusqlite::Result<()> {
+        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (row, undone, work) = (changed.clone(), changed.clone(), self.work_changes.clone());
+        self.conn.update_hook(Some(move |_, _: &str, table: &str, _| {
+            if shown_items::SHOWN.contains(&table) {
+                row.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }))?;
+        self.conn.rollback_hook(Some(move || {
+            undone.store(false, std::sync::atomic::Ordering::Relaxed);
+        }))?;
+        self.conn.commit_hook(Some(move || {
+            if changed.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                count_up(&work);
+            }
+            false
+        }))
+    }
+
+    /// How often what the apps show of the user's work changed. Whoever reads the database after hearing of a change finds it
+    /// there: it's told while the writer still has the state's lock.
+    pub fn follow_work(&self) -> watch::Receiver<u64> {
+        self.work_changes.subscribe()
+    }
+
+    /// The count now.
+    pub fn work_changes(&self) -> u64 {
+        *self.work_changes.borrow()
+    }
+
+    /// Something that's shown with the work changed, and isn't in the database.
+    pub fn work_changed(&self) {
+        count_up(&self.work_changes);
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -180,6 +224,10 @@ impl State {
         }
         Ok(with_rows)
     }
+}
+
+fn count_up(work: &watch::Sender<u64>) {
+    work.send_modify(|count| *count += 1);
 }
 
 /// The copy of schema version `version` kept before migrating past it.

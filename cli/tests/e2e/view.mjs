@@ -328,7 +328,209 @@ async function approving(ctx, c) {
     };
 }
 
+/// What `c` shows of the board or page `about` (`{project}` or `{item}`), as an app puts it together from its lines: its parts by
+/// key, and how many lines there were. A change that doesn't follow the one before fails.
+function shownWork(c, type, about) {
+    const [[name, id]] = Object.entries(about);
+    let [parts, revision, lines] = [{}, 0, 0];
+    for (const line of c.lines) {
+        if (line[name] !== id || ![type, `${type}_change`].includes(line.type)) continue;
+        lines += 1;
+        if (line.type === type) parts = {};
+        else {
+            assert.equal(line.revision, revision + 1, "a change is missing");
+            for (const key of line.gone) delete parts[key];
+        }
+        for (const part of line.parts ?? line.set) parts[part.key] = part;
+        revision = line.revision;
+    }
+    return { parts, lines };
+}
+
+/// Every piece of what `type` answers, put together.
+async function inPieces(c, type, args) {
+    let [data, size, pieces] = [Buffer.alloc(0), Infinity, 0];
+    while (data.length < size) {
+        const piece = await c.req(type, { ...args, from: data.length });
+        data = Buffer.concat([data, Buffer.from(piece.data, "base64")]);
+        size = piece.size;
+        pieces += 1;
+    }
+    return { data, pieces };
+}
+
 const tests = {
+    async "boards and pages: everything once, then what changed, in every app"(ctx) {
+        const [c, d] = [viewClient(ctx, "mac"), viewClient(ctx, "phone", "iphone")];
+        const project = await projectID(c, ctx.ws);
+        const change = (by, key, change) => by.req("work.change", { key, change });
+        const board = (of) => shownWork(of, "board", { project });
+        for (const app of [c, d]) {
+            await app.req("board.watch", { project });
+            assert.deepEqual(Object.keys(board(app).parts), ["board"], "all of it came before the reply");
+        }
+        const { choices, locked } = board(c).parts.board;
+        assert.deepEqual(choices.priorities, ["Urgent", "High", "Medium", "Low"]);
+        assert.equal(locked, undefined);
+
+        const add = { type: "add", project, kind: { type: "task" }, title: "Fix login", state: "todo", priority: 2 };
+        const { item } = await change(c, "app-change-1", add);
+        // By the time of the reply, the app that asked has it. The other one gets the same.
+        const key = `card/${item}`;
+        assert.deepEqual([board(c).parts[key].name, board(c).parts[key].priority], ["P-1", { place: 2, name: "High" }]);
+        await d.wait(() => board(d).parts[key]);
+        assert.deepEqual(board(d).parts, board(c).parts);
+
+        // Sent again, as after a reply that got lost, also once the daemon was started again.
+        assert.deepEqual(await change(d, "app-change-1", add), { item });
+        const second = await change(c, "app-change-2", { ...add, title: "Second" });
+        const lines = board(c).lines;
+        await change(c, "app-change-3", { type: "state", item, to: "in_progress" });
+        const last = c.lines.filter((line) => line.type === "board_change").at(-1);
+        assert.deepEqual(last.set.map((part) => part.key), [key], "only what changed");
+        assert.equal(board(c).lines, lines + 1);
+
+        // A page, with a comment and a refused edit.
+        await d.req("item.watch", { item });
+        const page = () => shownWork(d, "item", { item }).parts;
+        assert.equal(page().item.title, "Fix login");
+        await change(c, "app-change-4", { type: "text", item, from: "", to: "one" });
+        await change(c, "app-change-5", { type: "comment", item, text: "Hi" });
+        await d.wait(() => Object.values(page()).some((part) => part.part === "comment" && part.text === "Hi"));
+        assert.equal(page().item.text, "one");
+        const clash = await change(d, "app-change-6", { type: "text", item, from: "", to: "two" });
+        assert.deepEqual(clash.refused, { code: "changed", now: "one", yours: "two" });
+        assert.match(clash.message, /changed/);
+
+        // Closed, it gets nothing more; what's still open does.
+        await d.req("board.unwatch", { project });
+        const before = board(d).lines;
+        await change(d, "app-change-7", { type: "place", item: second.item, side: "above", other: item });
+        assert.equal(board(d).lines, before);
+        const places = board(c).parts;
+        assert.ok(places[`card/${second.item}`].place < places[key].place);
+
+        for (const query of ["p1", "P-1", "login fix"]) {
+            assert.deepEqual((await c.req("items.search", { query })).items.map((found) => found.id), [item], query);
+        }
+        assert.match((await c.reqRaw("board.watch", { project: 999 })).error, /no project|no such project/);
+        assert.match((await c.reqRaw("item.watch", { item: 999 })).error, /no such item/);
+        assert.match((await c.reqRaw("work.change", { key: "x", change: add })).error, /key/);
+
+        // The project moves, with no work changed: what's open says where it is now, as a new app gets it.
+        const there = join(ctx.root, "moved");
+        execFileSync(piton, pitonArgs(ctx.dir, ["project", "move", ctx.ws, there]), { env: ctx.env, stdio: "pipe" });
+        await c.wait(() => board(c).parts.board.project.path === there && board(c).parts.board.locked === undefined);
+        await d.wait(() => page().item.project.path === there && page().item.locked === undefined);
+        await d.req("board.watch", { project });
+        assert.deepEqual(board(d).parts, board(c).parts);
+
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        ctx.daemon = await startDaemon(ctx);
+        const again = viewClient(ctx, "again");
+        assert.deepEqual(await change(again, "app-change-1", add), { item });
+        await again.req("board.watch", { project });
+        assert.deepEqual(board(again).parts, board(c).parts, "a new app gets what the other one has");
+        again.close();
+    },
+
+    async "an item's page follows its work folder, and its documents and files are read from it"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const project = await projectID(c, ctx.ws);
+        const add = { type: "add", project, kind: { type: "task" }, title: "Fix login", state: "todo" };
+        const { item } = await c.req("work.change", { key: "app-change-1", change: add });
+        c.close();
+        // Nothing starts work on an item yet, so its attempt is put in by hand.
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        writeFileSync(join(ctx.ws, ".git/info/exclude"), "/.piton/.local\n");
+        const folder = join(ctx.ws, ".piton/.local/work/P-1");
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, "plan.md"), "one");
+        const design = Buffer.alloc(9 * 1024 * 1024, "design");
+        writeFileSync(join(folder, "design.bin"), design);
+        execFileSync("sqlite3", [join(ctx.state, "piton.db"), `INSERT INTO attempts (item, project, number, stage, started_at) VALUES (${item}, ${project}, 1, 'planning', 1);
+            UPDATE items SET state = 'in_progress' WHERE id = ${item};
+            INSERT INTO items (id, project, number, kind, title, state, rank, created_at, updated_at) VALUES (900, ${project}, 2, 'task', 'Closed off', 'in_progress', '5000000009', 1, 1);
+            INSERT INTO attempts (item, project, number, stage, started_at) VALUES (900, ${project}, 1, 'planning', 1);
+            INSERT INTO trackers (id, project, provider, place, yes, connected_at) VALUES (1, ${project}, 'github', 'github:github.com/acme/app', '{}', 1);
+            INSERT INTO tracker_items (id, reference, title) VALUES ('github:acme/app#12', '#12', 'Fix login');
+            INSERT INTO remote_items (tracker, project, item, remote_id, finished, read_at) VALUES (1, ${project}, ${item}, 'github:acme/app#12', 0, 1)`]);
+        symlinkSync(ctx.root, join(folder, "../P-2"));
+        ctx.daemon = await startDaemon(ctx);
+
+        const a = viewClient(ctx, "mac");
+        await a.req("item.watch", { item });
+        const parts = (kind) => Object.values(shownWork(a, "item", { item }).parts).filter((part) => part.part === kind);
+        const plan = () => parts("document")[0];
+        await a.wait(() => plan()?.shown === 1 && parts("file").length === 1);
+        writeFileSync(join(folder, "plan.md"), "two");
+        await a.wait(() => plan().shown === 2);
+        const text = async (revision) => (await inPieces(a, "document.text", { document: plan().id, revision })).data.toString();
+        assert.deepEqual([await text(1), await text(2)], ["one", "two"]);
+        const read = await inPieces(a, "item.file", { content: parts("file")[0].content });
+        assert.ok(read.data.equals(design));
+        assert.equal(read.pieces, 3);
+
+        // The tracker is disconnected, which changes nothing of the item: what's open goes by its number again, as a new app gets it.
+        await a.req("board.watch", { project });
+        const open = (app) => [shownWork(app, "board", { project }).parts, shownWork(app, "item", { item }).parts];
+        assert.deepEqual([open(a)[0][`card/${item}`].name, parts("item")[0].name], ["#12", "#12"]);
+        execFileSync(piton, pitonArgs(ctx.dir, ["tracker", "disconnect"]), { env: ctx.env, cwd: ctx.ws, stdio: "pipe" });
+        await a.wait(() => open(a)[0][`card/${item}`].name === "P-1" && parts("item")[0].name === "P-1");
+        const fresh = viewClient(ctx, "fresh");
+        await fresh.req("board.watch", { project });
+        await fresh.req("item.watch", { item });
+        assert.deepEqual(open(a), open(fresh));
+        fresh.close();
+
+        // An edit that clashes, twice as after a lost reply: one version, one question.
+        const attempt = plan().attempt;
+        const edit = { type: "edit_document", attempt, path: "plan.md", base: 1, text: "mine" };
+        for (let i = 0; i < 2; i++) assert.deepEqual(await a.req("work.change", { key: "app-change-2", change: edit }), { item });
+        const [conflict, ...more] = plan().conflicts;
+        assert.deepEqual([more, await text(conflict.theirs)], [[], "mine"]);
+        const revisions = async () => (await a.req("document.revisions", { document: plan().id })).revisions;
+        assert.deepEqual((await revisions()).map((revision) => revision.by.type), ["folder", "folder", "user"]);
+        const seen = { id: conflict.id, shown: plan().shown, theirs: conflict.theirs };
+        const settle = (key, seen) => a.req("work.change", { key, change: { type: "settle_document", attempt, seen, text: "mine" } });
+        assert.equal((await settle("app-change-3", { ...seen, shown: 1 })).refused.code, "other");
+        assert.equal(plan().conflicts.length, 1, "it was chosen from an older version");
+        assert.deepEqual(await settle("app-change-3", seen), { item });
+        assert.equal(plan().conflicts, undefined);
+        const written = () => readFileSync(join(folder, "plan.md"), "utf8") === "mine";
+        for (let i = 0; i < 200 && !written(); i++) await sleep(50);
+        assert.ok(written(), "the file didn't get the choice");
+
+        // Closing the item ends its attempt, so what's in the folder is saved first. When that fails, nothing is closed.
+        const close = (key, to) => a.req("work.change", { key, change: { type: "state", item, to } });
+        const kept = join(ctx.state, "work-files");
+        rmSync(kept, { recursive: true });
+        writeFileSync(kept, "no folder");
+        writeFileSync(join(folder, "last.bin"), "last");
+        const refused = await close("app-change-4", "done");
+        assert.equal(refused.refused?.code, "other", JSON.stringify(refused));
+        assert.match(refused.message, /files can't be saved/);
+        assert.deepEqual([parts("item")[0].state, parts("attempt")[0].stage], ["in_progress", "planning"]);
+        rmSync(kept);
+        writeFileSync(join(folder, "plan.md"), "the last words");
+        // What could never be kept holds nothing up, and the page says so.
+        writeFileSync(join(folder, "odd.md"), Buffer.from([0xff, 0xfe]));
+        assert.deepEqual(await close("app-change-4", "done"), { item });
+        assert.deepEqual([parts("item")[0].state, parts("attempt")[0].stage], ["done", "kept"]);
+        assert.equal(await text(plan().shown), "the last words");
+        assert.ok(parts("file").some((file) => file.path === "last.bin"));
+        assert.deepEqual(parts("attempt")[0].problems.map((problem) => problem.path), ["odd.md"]);
+
+        // A folder Piton doesn't read at all, here a link elsewhere, holds nothing up either: it could never be closed.
+        await a.req("item.watch", { item: 900 });
+        assert.deepEqual(await a.req("work.change", { key: "app-change-5", change: { type: "state", item: 900, to: "canceled" } }), { item: 900 });
+        const closed = Object.values(shownWork(a, "item", { item: 900 }).parts).find((part) => part.part === "attempt");
+        assert.deepEqual([closed.stage, closed.problems.length, closed.problems[0].path], ["dropped", 1, undefined]);
+        a.close();
+    },
+
     async "protected writes: asked of the user in every client, written by the daemon"(ctx) {
         const c = viewClient(ctx, "mac");
         // The pi gets its token and the socket from the daemon.
@@ -2491,6 +2693,7 @@ const tests = {
         assert.ok(general?.subsections.some((s) => s.title === "Daemon"), JSON.stringify(settings_sections));
         assert.deepEqual(rest, {
             settings_error: null,
+            backup_problem: null,
             credential_refresh: { state: "none" },
             host_id: "e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0",
             keep_awake: true,

@@ -9,6 +9,8 @@
 //!         Kept           Dropped        ended, until it's reopened
 //! ```
 
+use serde::{Deserialize, Serialize};
+
 use super::{
     delivery::{
         Delivery, DeliveryId, DeliveryOutcome, DeliveryState, DropDelivery, Landed, NewDelivery, NewPullRequest,
@@ -22,7 +24,8 @@ use crate::project::{
 };
 
 /// An attempt's row, unique on the host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct AttemptId(pub u64);
 
 /// Where an attempt stands.
@@ -41,7 +44,8 @@ pub enum AttemptStage {
 }
 
 /// A stage without its facts, as the history has it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StageName {
     Planning,
     Implementing,
@@ -409,17 +413,23 @@ pub fn check_done_without_attempt(item: WorkedItem, started: bool, by: Mover) ->
     }
 }
 
+impl StageName {
+    /// How far live work at this stage is, from 0; none of work that ended.
+    pub fn far(self) -> Option<u8> {
+        match self {
+            StageName::Planning => Some(0),
+            StageName::Implementing => Some(1),
+            StageName::Ready => Some(2),
+            StageName::Kept | StageName::Dropped => None,
+        }
+    }
+}
+
 /// The attempt an item shows, of all it had: the live one that's furthest, and the newest of equals.
 pub fn shown(attempts: &[Attempt]) -> Option<&Attempt> {
-    let far = |attempt: &Attempt| match attempt.stage.name() {
-        StageName::Planning => Some(0),
-        StageName::Implementing => Some(1),
-        StageName::Ready => Some(2),
-        StageName::Kept | StageName::Dropped => None,
-    };
     attempts
         .iter()
-        .filter_map(|attempt| Some(((far(attempt)?, attempt.number), attempt)))
+        .filter_map(|attempt| Some(((attempt.stage.name().far()?, attempt.number), attempt)))
         .max_by_key(|(place, _)| *place)
         .map(|(_, attempt)| attempt)
 }
