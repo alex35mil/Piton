@@ -38,8 +38,8 @@ pub use self::{
     },
     authorship::{AuthoredText, Revision, WrittenWith},
     blocker::{
-        BlockedBy, Blocker, BlockerChange, Blocking, Followed, Hold, NewBlocker, RemoteReading, WaitEnd, WaitOver,
-        check_waive, held_up, issue_finished, told_of, waits,
+        BlockedBy, Blocker, BlockerChange, Blocking, Followed, Hold, NewBlocker, RemoteReading, SeenBlocker, WaitEnd,
+        WaitOver, check_waive, held_up, issue_finished, waits,
     },
     comment::{Comment, CommentAuthor, CommentId},
     delivery::{

@@ -657,6 +657,8 @@ pub enum Request {
     AgentConversation {
         op: super::agent_conversations::AgentConversationOp,
     },
+    /// The agent reads its project's items (`items.rs`).
+    Item { op: super::items::ItemOp },
     /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
     #[allow(clippy::enum_variant_names)]
     UserRequest { op: super::user_request::UserRequestOp },
@@ -715,6 +717,7 @@ impl Request {
             Request::SessionRetry(_) => "session_retry",
             Request::MessageSend(_) => "message_send",
             Request::AgentConversation { .. } => "agent_conversation",
+            Request::Item { .. } => "item",
             Request::UserRequest { .. } => "user_request",
             Request::UserNews { .. } => "user_news",
             Request::MergeTurn { .. } => "merge_turn",
@@ -786,6 +789,8 @@ impl Request {
             Request::MessageSend(_) => Asks::Never,
             // An agent may read any conversation of its project.
             Request::AgentConversation { .. } => Asks::Never,
+            // An agent may read any item of its project, and no other.
+            Request::Item { .. } => Asks::Never,
             // The user hears it; it approves nothing.
             Request::UserRequest { .. } | Request::UserNews { .. } => Asks::Never,
             // It says when to merge; it approves no merge.
@@ -895,6 +900,10 @@ pub enum Authorized {
     AgentConversation {
         session: SessionKey,
         op: super::agent_conversations::AgentConversationOp,
+    },
+    Item {
+        session: SessionKey,
+        op: super::items::ItemOp,
     },
     UserRequest {
         session: SessionKey,
@@ -1011,6 +1020,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::AgentConversation { op }, Caller::Pi { session }) => {
             Ok(Authorized::AgentConversation { session, op })
         }
+        (Request::Item { op }, Caller::Pi { session }) => Ok(Authorized::Item { session, op }),
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
         (Request::UserNews { news }, Caller::Pi { session }) => Ok(Authorized::UserNews { session, news }),
         (Request::MergeTurn { op }, Caller::Pi { session }) => Ok(Authorized::MergeTurn { session, op }),
@@ -1180,6 +1190,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::SessionRetry(_)
             | Request::MessageSend(_)
             | Request::AgentConversation { .. }
+            | Request::Item { .. }
             | Request::UserRequest { .. }
             | Request::UserNews { .. }
             | Request::MergeTurn { .. }
@@ -1531,6 +1542,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"preview_pick","title":"T","question":"Which?"}}"#,
             r#"{"token":"t","request":{"type":"sandbox_limits"}}"#,
             r#"{"token":"t","request":{"type":"merge_turn","op":{"kind":"leave","directory":"/d"}}}"#,
+            r#"{"token":"t","request":{"type":"item","op":{"kind":"read","item":"P-7"}}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1599,6 +1611,8 @@ mod tests {
                 // Only pi's process has apps run outside the sandbox.
                 [true, false, false, false],
                 // Only pi's process, where the workflow tools run, takes a turn to merge.
+                [true, false, false, false],
+                // Only pi's process reads the project's items.
                 [true, false, false, false],
             ]
         );

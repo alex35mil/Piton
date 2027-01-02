@@ -1609,6 +1609,11 @@ Agents talk in three ways, each only through Piton's daemon:
   addresses (`project`, `chat:4`, `session:87`). A thread and the project's chat talk this way.
 - **Across projects:** not yet; the addresses are already global, so it can come later with its own safeguards.
 
+The same goes for the items Piton keeps, with their comments and documents: an agent gets its own project's from Piton, and no
+other's. When work waits for an item of another project, its agent learns only whether that's finished, not what it is. Keep
+each project in a folder of its own, and run agents in the sandbox. This is about what an agent asks Piton for: which files it
+may read, also in your other projects' folders, is the sandbox's to say ("Sandbox").
+
 An agent can also read what was said in another agent's conversation, and search it (`read_conversation`,
 `search_conversation`): any agent of its project, running, stopped, or archived. It sees your messages and that agent's,
 with their times, but no tool calls or their output. The other agent isn't started or told.

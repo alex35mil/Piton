@@ -34,6 +34,7 @@ mod merge_queue;
 mod messages;
 mod models;
 mod notifications;
+mod own_work;
 mod pi_files;
 mod places;
 mod preview_comments;
@@ -90,6 +91,7 @@ pub use self::{
     merge_queue::MergeTurn,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
+    own_work::{OwnBlockedBy, OwnWork, OwnWorkRefusal},
     places::deleted_workers_source,
     project_apps::{AlwaysOffer, Asks, ProjectAppAction, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
     project_moves::ProjectMoved,

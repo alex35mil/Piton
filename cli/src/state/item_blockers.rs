@@ -22,7 +22,7 @@ use crate::{
     relations::TrackerItemId,
     work::{
         AttemptId, BlockedBy, Blocker, BlockerChange, Blocking, Followed, Hold, ItemId, ItemRefusal, Mover, NewBlocker,
-        StageName, WaitEnd, WaitOver, check_waive, held_up, told_of, waits,
+        SeenBlocker, StageName, WaitEnd, WaitOver, check_waive, held_up, waits,
     },
 };
 
@@ -363,18 +363,18 @@ impl Items<'_> {
     }
 
     /// `item` waited until `by` was gone by `end`. When it doesn't wait any more, that's owed to the attempts it held up,
-    /// but `knows`.
+    /// but `knows`. What's kept is what their agents may hear: it doesn't name another project's item.
     pub(super) fn wait_may_be_over(
         &self,
         item: ItemId,
         by: &Blocking,
-        end: fn(BlockedBy) -> WaitEnd,
+        end: fn(SeenBlocker) -> WaitEnd,
         knows: Option<AttemptId>,
     ) -> Result<()> {
-        if waits(&self.item_blockers(item)?) || !told_of(self.known(item)?.project, by) {
+        if waits(&self.item_blockers(item)?) {
             return Ok(());
         }
-        let end = self.end_json(&end(by.named()))?;
+        let end = self.end_json(&end(by.seen_in(self.known(item)?.project)))?;
         for attempt in self.attempts("item = ?1", item.0)? {
             if held_up(attempt.stage.name()) && Some(attempt.id) != knows {
                 self.write(
