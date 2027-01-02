@@ -290,7 +290,9 @@ await runCases({
         symlinkSync(other, app);
         const tried = async () => {
             assert.equal((await c.reqRaw("session.resume", { session: key })).ok, false);
-            assert.match((await liveSession(c, app)).error, /is a checkout of/);
+            // A session asked for by the folder alone is the known project's, which isn't there.
+            const made = await c.reqRaw("session.create", { target: newSession(app), text: "x", title: "Linked" });
+            assert.match(made.error, /is a checkout of/);
             // Opened by its path, it's what is there now.
             const { needed } = await c.req("project.open", { project: app });
             assert.equal(needed?.source, other);
