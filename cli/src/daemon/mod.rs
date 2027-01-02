@@ -5,10 +5,12 @@
 //! - [`rpc`]: `piton attach` connections.
 //! - [`protocol`]: the local socket's messages, shared with the CLI.
 //! - [`awake`], [`watch`]: keep-awake, and reloading on file changes.
+//! - [`backups`]: the daily backup of the state, and what the apps hear when there's none.
 
 mod agent_conversations;
 mod agreements;
 mod awake;
+mod backups;
 mod blockers;
 mod browser;
 mod chats;
@@ -245,6 +247,7 @@ pub struct Daemon {
     shown_defaults: chats::ShownDefaults,
     /// The favorite projects the chats' list marks (`chats/list.rs`).
     favorites: Mutex<chats::Favorites>,
+    backups: backups::Daily,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -460,6 +463,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         earlier_messages: chats::EarlierMessages::default(),
         shown_defaults: chats::ShownDefaults::default(),
         favorites: Mutex::default(),
+        backups: backups::Daily::default(),
     });
     daemon.follow_processes();
     daemon.subagents_at_start();
@@ -479,6 +483,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.continue_deletions();
     daemon.start_indexing();
     daemon.follow_work_files();
+    daemon.back_up_daily();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(credentials::forget_unused_tokens(daemon.clone()));
@@ -633,6 +638,7 @@ impl Daemon {
             status_labels: self.config().status_labels.clone(),
             theme: app_settings.theme(device),
             settings_error: app_settings.error.clone(),
+            backup_problem: self.backup_problem(),
             credential_refresh: self.credential_refresh(),
         }
     }
@@ -696,6 +702,7 @@ impl Daemon {
                 let mode = new.logging.mode;
                 let keep_awake = new.keep_awake;
                 let zones = new.zones;
+                let backup_folder = new.backup_folder();
                 let verbs = (new.verbs != current.verbs).then(|| new.verbs.clone());
                 *self.config.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(new);
                 if mode != current.logging.mode {
@@ -707,6 +714,9 @@ impl Daemon {
                 if keep_awake != current.keep_awake {
                     crate::log!("keep-awake turned {}", if keep_awake { "on" } else { "off" });
                     self.status_changed.notify_one();
+                }
+                if backup_folder != current.backup_folder() {
+                    self.backup_folder_changed();
                 }
                 if zones != current.zones {
                     self.zones_changed(zones);

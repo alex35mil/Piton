@@ -945,6 +945,7 @@ fn build(
         subpath(facts.state_dir),
         piton(PitonArea::StateFolder),
     );
+    rules.push(Effect::Deny, &all, Target::Backups, piton(PitonArea::Backups));
     rules.push(
         Effect::Allow,
         &[Access::Read],
@@ -1703,7 +1704,7 @@ fn real_form(rule: &Rule, replaceable: &[Target]) -> RealForm {
             }
             (None, _) | (_, None) => (rule.target.clone(), None),
         },
-        Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket => {
+        Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket | Target::Backups => {
             return RealForm {
                 target: None,
                 unfollowed: None,
@@ -2075,6 +2076,59 @@ mod tests {
             assert!(allowed(&p, &own.join("agent.sock"), Access::Connect));
             assert!(!allowed(&p, &other.join("agent.sock"), Access::Connect));
             assert!(allowed(&p, &own.join("logs/daemon/current.log"), Access::Read));
+        }
+    }
+
+    /// Backups are closed wherever they are, by their name, and no approval opens them. One for an ordinary folder is given as
+    /// before.
+    #[test]
+    fn backups_are_closed_in_every_folder() {
+        use super::super::grant::{self, Credentials, LiveLift, LiveRefusal};
+        let f = fixture("[sandbox.filesystem]\n\"~/\" = \"write\"\n", "");
+        let p = policy(&f);
+        let outside = f.home.join("disk");
+        std::fs::create_dir_all(outside.join(crate::backups::NAME)).unwrap();
+        for folder in [&outside, &f.repo, Path::new("/Volumes/X")] {
+            let copy = folder.join("Piton-Backups/h/2027-01-02/piton.db");
+            for p in [&p, &grant::all(&p, Credentials::Liftable)] {
+                for access in [Access::Read, Access::Write, Access::Connect, Access::Bind] {
+                    let decided = p.decide(&copy, access);
+                    assert!(!decided.allowed, "{} {access:?}", copy.display());
+                    assert_eq!(decided.source, piton(PitonArea::Backups));
+                }
+                assert!(!allowed(p, &folder.join("piton-backups"), Access::Write));
+            }
+        }
+        assert!(allowed(&p, &outside.join("x"), Access::Write));
+        let live = |path: PathBuf| {
+            grant::check_live(
+                &policy(&fixture("", "")),
+                &LiveLift::Write { path },
+                Credentials::Liftable,
+            )
+        };
+        assert_eq!(live(outside.clone()), Ok(()));
+        assert!(matches!(
+            live(outside.join("piton-backups")),
+            Err(LiveRefusal::Floor(_))
+        ));
+        // Each rule an approval opens leaves the name out.
+        let mut pi = p.clone();
+        pi.lifts = crate::launch::sandbox::rules::Lifts::Pi {
+            credentials: Credentials::Liftable,
+        };
+        pi.tag = "t".into();
+        let rules = pi.seatbelt().unwrap();
+        let name = format!("(require-not (regex #\"{}\"))", crate::backups::NAME_REGEX);
+        for class in [
+            crate::launch::sandbox::rules::LIFT_WRITE,
+            crate::launch::sandbox::rules::LIFT_READ,
+        ] {
+            let opened: Vec<_> = rules.iter().filter(|rule| rule.contains(class)).collect();
+            assert!(
+                !opened.is_empty() && opened.iter().all(|rule| rule.contains(&name)),
+                "{opened:?}"
+            );
         }
     }
 

@@ -117,13 +117,13 @@
             #expect(!opened.page)
         }
 
-        /// General draws Keep Mac Awake itself, once, and the rest of its panel after it; nothing is left for a second one.
+        /// General draws Keep Mac Awake itself, once, and the rest of its panel after it; only other subsections are left.
         @Test func generalsDaemonPanelHoldsItsOtherRows() throws {
             let settings = try #require(try store().daemon?.settings)
             let places = SettingsPlaces(settings, section: .general, drawn: [Store.keepAwakeKey])
             let title = try #require(settings.first { $0.key == Store.keepAwakeKey }).place.subsection
             #expect(places.subsection(title)?.basic.map(\.key) == ["daemon.login_shell"])
-            #expect(places.without(title).subsections.isEmpty)
+            #expect(places.without(title).subsections.map(\.title) == ["Backups"])
         }
 
         /// What's typed is an address or says why it can't be; an empty field only waits.

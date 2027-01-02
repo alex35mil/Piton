@@ -135,6 +135,7 @@ private struct FilterSheet: View {
 let sessionScreens: [Screen] = [
     list("list", "Sessions in every state, and the chats"),
     list("empty", "No session yet", data: Fixtures.nothing),
+    list("backup-failed", "The day's backup failed", data: Fixtures.backupFailed),
     list("stages", "Every stage, running and stopped, and what keeps its own word", data: Fixtures.stages),
     list("epics", "Epics' chats with their stage, over their groups", data: Fixtures.epics),
     list("epics-compact", "Epics' chats with compact cards", data: Fixtures.compactEpics),

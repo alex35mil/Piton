@@ -28,9 +28,19 @@ pub enum Passage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClosedPath {
-    Subpath { path: PathBuf },
-    Literal { path: PathBuf },
-    Prefix { path: PathBuf },
+    Subpath {
+        path: PathBuf,
+    },
+    Literal {
+        path: PathBuf,
+    },
+    Prefix {
+        path: PathBuf,
+    },
+    /// Every path the Seatbelt regex matches.
+    Regex {
+        pattern: &'static str,
+    },
 }
 
 impl Limits {
@@ -56,6 +66,9 @@ impl Limits {
                 Target::Subpath { path } => Some(ClosedPath::Subpath { path: path.clone() }),
                 Target::Literal { path } => Some(ClosedPath::Literal { path: path.clone() }),
                 Target::Prefix { path } => Some(ClosedPath::Prefix { path: path.clone() }),
+                Target::Backups => Some(ClosedPath::Regex {
+                    pattern: crate::backups::NAME_REGEX,
+                }),
                 // The first two are write rules only; a socket is connected to, not read.
                 Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket => None,
             })
@@ -162,6 +175,7 @@ mod tests {
                 },
             ),
             rule(Effect::Deny, &both, Target::FnoxDaemonSocket),
+            rule(Effect::Deny, &both, Target::Backups),
         ];
         let limits = Limits::of(&policy(network, Listen::Closed, rules));
         assert_eq!(
@@ -173,6 +187,7 @@ mod tests {
                     { "kind": "subpath", "path": "/secrets" },
                     { "kind": "literal", "path": "/key" },
                     { "kind": "prefix", "path": "/env-" },
+                    { "kind": "regex", "pattern": crate::backups::NAME_REGEX },
                 ],
             })
         );

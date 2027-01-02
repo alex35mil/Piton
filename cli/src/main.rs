@@ -2,6 +2,7 @@ mod address;
 mod agent;
 mod agreements;
 mod apps;
+mod backups;
 mod browser;
 mod chat;
 mod code;
