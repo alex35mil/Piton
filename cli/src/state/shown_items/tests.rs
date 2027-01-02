@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::{
-    project::place::CheckoutPlace,
+    project::{place::CheckoutPlace, shipped::ReadyContent},
     relations::{Lifecycle, TrackerItemId, blocker::Standing},
     session::status_labels::StatusLabelsTable,
     sync::Random,
@@ -126,15 +126,7 @@ impl Db {
     /// An issue as a read of the tracker leaves it.
     fn issue(&self, number: u64, title: &str) -> TrackerItemId {
         let id = format!("github:acme/app#{number}");
-        let sql = "INSERT INTO tracker_items (id, reference, title, url) VALUES (?1, ?2, ?3, ?4) \
-                   ON CONFLICT (id) DO UPDATE SET title = ?3";
-        let values = params![
-            id,
-            format!("#{number}"),
-            title,
-            format!("https://github.com/acme/app/issues/{number}")
-        ];
-        self.state.conn().execute(sql, values).unwrap();
+        self.state.know_issue_for_tests(&id, &format!("#{number}"), title);
         TrackerItemId::parse(&id).unwrap()
     }
 }
@@ -270,7 +262,7 @@ fn a_linked_item_goes_by_its_reference_while_its_tracker_is_connected() {
     );
 }
 
-/// What's offered is what's taken: every kind of item in every state, with and without live work.
+/// What's offered is what's taken: every kind of item in every state, without live work and with work at each stage.
 #[test]
 fn an_item_can_be_moved_where_its_card_says() {
     let states = [
@@ -280,14 +272,28 @@ fn an_item_can_be_moved_where_its_card_says() {
         ItemState::Done,
         ItemState::Canceled,
     ];
+    let ready = AttemptChange::Report(ReadyContent::Unread);
+    let stages = [
+        None,
+        Some(AttemptChange::Plan),
+        Some(AttemptChange::Implement),
+        Some(ready),
+    ];
     for kind in [TASK, ItemKind::Epic, ItemKind::Review] {
-        for (from, started) in states.iter().flat_map(|state| [(*state, false), (*state, true)]) {
+        for (from, started) in states
+            .iter()
+            .flat_map(|state| stages.iter().map(|stage| (*state, stage)))
+        {
             for to in states {
                 let db = db();
                 let item = db.add(kind, "A", |new| new.state = ItemState::Todo);
-                if started {
-                    db.state
+                if let Some(stage) = started {
+                    let attempt = db
+                        .state
                         .start_attempt(item, AttemptBranches::Unnamed, Mover::Agent, 11)
+                        .unwrap();
+                    db.state
+                        .change_attempt(attempt.id, stage.clone(), Mover::Agent, 12)
                         .unwrap();
                 }
                 if db
@@ -310,7 +316,7 @@ fn an_item_can_be_moved_where_its_card_says() {
                     continue;
                 }
                 let moved = db.change(item, ItemChange::State { to, by: Mover::User });
-                let what = format!("{kind:?} from {from:?} to {to:?}, started: {started}");
+                let what = format!("{kind:?} from {from:?} to {to:?}, at {started:?}");
                 assert_eq!(card.moves.contains(&to), moved.is_ok(), "{what}: {moved:?}");
             }
         }

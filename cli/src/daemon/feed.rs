@@ -13,7 +13,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedSender, WeakUnboundedSender};
 
 pub(super) trait Part: PartialEq + Serialize {
     /// Names it in its list, whatever it says.
@@ -23,14 +23,17 @@ pub(super) trait Part: PartialEq + Serialize {
 /// What a connection keeps for as long as it follows a feed: dropping it ends that.
 pub type Following = Arc<()>;
 
+/// Keeps nothing of its connection alive: a closed one ends when it lets go of its queue, also while the list doesn't change.
 struct Follower {
     following: Weak<()>,
-    out: UnboundedSender<Arc<str>>,
+    out: WeakUnboundedSender<Arc<str>>,
 }
 
 impl Follower {
-    fn there(&self) -> bool {
-        self.following.strong_count() > 0 && !self.out.is_closed()
+    /// Its connection's queue, while it follows.
+    fn out(&self) -> Option<UnboundedSender<Arc<str>>> {
+        let _following = self.following.upgrade()?;
+        self.out.upgrade().filter(|out| !out.is_closed())
     }
 }
 
@@ -68,16 +71,16 @@ impl<P: Part> Feed<P> {
 
     /// Whether anyone still follows it.
     pub fn followed(&self) -> bool {
-        self.followers.iter().any(Follower::there)
+        self.followers.iter().any(|follower| follower.out().is_some())
     }
 
     /// Sends everything to `out`, and each change from now on, for as long as `following` is kept.
     pub fn follow(&mut self, following: &Weak<()>, out: &UnboundedSender<Arc<str>>) {
         let follower = Follower {
             following: following.clone(),
-            out: out.clone(),
+            out: out.downgrade(),
         };
-        if !follower.there() {
+        if follower.out().is_none() {
             return;
         }
         let parts: Vec<_> = self.parts.iter().map(|(key, part)| Keyed { key, part }).collect();
@@ -102,7 +105,7 @@ impl<P: Part> Feed<P> {
         let line = self.line("_change", change);
         self.parts = parts;
         self.followers
-            .retain(|follower| follower.there() && follower.out.send(line.clone()).is_ok());
+            .retain(|follower| follower.out().is_some_and(|out| out.send(line.clone()).is_ok()));
     }
 
     fn line(&self, kind: &str, mut content: Value) -> Arc<str> {
@@ -139,6 +142,7 @@ mod tests {
         lines: UnboundedReceiver<Arc<str>>,
         rows: BTreeMap<String, Value>,
         revision: u64,
+        missed: bool,
     }
 
     impl App {
@@ -150,6 +154,7 @@ mod tests {
                 lines,
                 rows: BTreeMap::new(),
                 revision: 0,
+                missed: false,
             }
         }
 
@@ -167,13 +172,19 @@ mod tests {
                 let line: Value = serde_json::from_str(&line).unwrap();
                 let revision = line["revision"].as_u64().unwrap();
                 assert_eq!(line["about"], json!(7));
+                // As the real app: until everything comes again, it takes nothing.
+                let follows = line["type"] == "rows" || (!self.missed && revision == self.revision + 1);
+                if !follows {
+                    self.missed = true;
+                    continue;
+                }
+                self.missed = false;
                 let set = match line["type"].as_str().unwrap() {
                     "rows" => {
                         self.rows.clear();
                         &line["parts"]
                     }
                     "rows_change" => {
-                        assert_eq!(revision, self.revision + 1, "it missed one");
                         for gone in line["gone"].as_array().unwrap() {
                             assert!(self.rows.remove(gone.as_str().unwrap()).is_some());
                         }
@@ -217,6 +228,28 @@ mod tests {
         assert_eq!(app.read(), 0, "it stopped");
     }
 
+    /// What a closed connection's writer waits for: nobody has its queue any more, though nothing changed since.
+    #[test]
+    fn a_closed_connection_is_let_go_at_once() {
+        let mut feed = Feed::new("rows", ("about", 7), vec![row(1, 1)]);
+        let (mut closing, mut other) = (App::new(), App::new());
+        closing.follow(&mut feed);
+        other.follow(&mut feed);
+        let App {
+            following,
+            out,
+            mut lines,
+            ..
+        } = closing;
+        drop((following, out));
+        assert!(lines.try_recv().is_ok(), "what it was sent before");
+        assert_eq!(
+            lines.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+        );
+        assert!(feed.followed());
+    }
+
     /// One that stopped before its request was dealt with gets nothing.
     #[test]
     fn one_that_left_already_isnt_followed() {
@@ -227,15 +260,24 @@ mod tests {
         assert_eq!(app.read(), 0);
     }
 
-    /// After any changes, and however often an app came and went, it has what a new one gets.
+    /// After any changes, however often an app came and went, and whatever line of its got lost, it has what a new one gets: one
+    /// that missed a line notices with the next, and asks for everything again.
     #[test]
     fn an_app_has_what_a_new_one_gets() {
         let mut random = crate::sync::Random(7);
         let mut feed = Feed::new("rows", ("about", 7), Vec::new());
         let mut apps = [App::new(), App::new()];
         let mut rows: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut lost = 0;
         for _ in 0..3_000 {
-            match random.below(6) {
+            match random.below(7) {
+                // A line gets lost on the way to an app.
+                3 => {
+                    rows.insert(random.below(20) as u64, 10 + random.below(1_000) as u64);
+                    feed.replace(rows.iter().map(|(id, says)| row(*id, *says)).collect());
+                    lost += usize::from(apps[random.below(2)].lines.try_recv().is_ok());
+                    rows.insert(random.below(20) as u64, 2_000 + random.below(1_000) as u64);
+                }
                 0 => drop(rows.remove(&(random.below(20) as u64))),
                 1 => {
                     let app = &mut apps[random.below(2)];
@@ -250,10 +292,15 @@ mod tests {
             new.read();
             for app in &mut apps {
                 app.read();
+                if app.missed && app.following.is_some() {
+                    app.follow(&mut feed);
+                    app.read();
+                }
                 if app.following.is_some() {
                     assert_eq!((&app.rows, app.revision), (&new.rows, new.revision));
                 }
             }
         }
+        assert!(lost > 100, "{lost}");
     }
 }

@@ -243,6 +243,100 @@ fn page() -> Vec<PagePart> {
     ]
 }
 
+/// Disconnecting a tracker goes through none of the items' operations. What's open hears of it all the same, and then has what
+/// a new app gets: names, and a blocker nobody hears of any more.
+#[test]
+fn what_is_open_follows_a_tracker_that_is_disconnected() {
+    use crate::{
+        project::place::CheckoutPlace,
+        relations::{Lifecycle, blocker::Standing},
+        state::State,
+        tracker::connection::{Exchange, Proposal, TrackerPlace, Yes},
+        work::{BlockerChange, NewBlocker, NewItem, Writer, plain_rules},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(&dir.path().join("piton.db")).unwrap();
+    let source = CheckoutPlace::at(dir.path()).unwrap().source().to_path_buf();
+    let project = state.project_at(&source).unwrap().unwrap().id;
+    let rules = plain_rules(&source);
+    let yes = Yes {
+        proposal: Proposal::for_tests(TrackerPlace::github("acme/app")),
+        exchange: Exchange::NARROWEST,
+    };
+    let through = state.connect_tracker(project, &yes, 1).unwrap();
+    let standing = Standing::Status {
+        lifecycle: Lifecycle::Todo,
+    };
+    let add = |title: &str| {
+        let new = NewItem {
+            project,
+            kind: ItemKind::Epic,
+            title: title.into(),
+            text: String::new(),
+            writer: Writer::User,
+            state: ItemState::Todo,
+            by: Mover::User,
+            priority: None,
+            parent: None,
+            labels: vec![],
+        };
+        state.add_item(new, &rules, 2).unwrap().id
+    };
+    let (linked, waiting) = (add("Linked"), add("Waiting"));
+    state.know_issue_for_tests("github:acme/app#12", "#12", "Linked");
+    state.know_issue_for_tests("github:acme/app#40", "#40", "A teammate's");
+    let issue = |id: &str| id.parse().unwrap();
+    state
+        .link_item(linked, &issue("github:acme/app#12"), through, standing, 3)
+        .unwrap();
+    let blocker = NewBlocker::Issue {
+        issue: issue("github:acme/app#40"),
+        through,
+        standing,
+        at: 3,
+    };
+    state
+        .change_item_blockers(waiting, BlockerChange::Add(blocker), Mover::User, 3)
+        .unwrap();
+
+    let words = StatusLabels::new(StatusLabelsTable::default());
+    let showing = Showing {
+        rules: Some(&rules),
+        locked: None,
+        words: &words,
+    };
+    let board = || state.board(project, showing).unwrap().unwrap();
+    let page = || state.item_page(waiting, showing, |_| vec![]).unwrap().unwrap();
+    let (out, mut lines) = unbounded_channel();
+    let following = Following::default();
+    let weak = Arc::downgrade(&following);
+    let mut feeds = (
+        Feed::new("board", ("project", project.0), board()),
+        Feed::new("item", ("item", waiting.0), page()),
+    );
+    feeds.0.follow(&weak, &out);
+    feeds.1.follow(&weak, &out);
+    let first: Vec<String> = [lines.try_recv().unwrap(), lines.try_recv().unwrap()]
+        .map(|line| line.to_string())
+        .into();
+    assert!(first[0].contains("\"#12\"") && first[1].contains("\"read\""));
+
+    let mut changes = state.follow_work();
+    changes.borrow_and_update();
+    assert!(state.disconnect_tracker(project, None, 4).unwrap());
+    assert!(changes.has_changed().unwrap(), "what's open is worked out again");
+    feeds.0.replace(board());
+    feeds.1.replace(page());
+    let change: serde_json::Value = serde_json::from_str(&lines.try_recv().unwrap()).unwrap();
+    assert_eq!(
+        (&change["type"], &change["set"][0]["name"]),
+        (&"board_change".into(), &"P-1".into())
+    );
+    let change: serde_json::Value = serde_json::from_str(&lines.try_recv().unwrap()).unwrap();
+    assert_eq!(change["set"][0]["followed"], "disconnected");
+    assert!(lines.try_recv().is_err());
+}
+
 /// Writes the lines and replies PitonKit decodes (`apps/packages/PitonKit/Tests/Fixtures/work.jsonl`): a board and a page, each
 /// with a change, then a search's items and a document's revisions. Fails when the committed file is stale; regenerate with
 /// `PITON_WRITE_FIXTURES=1 cargo test fixtures` in cli/.

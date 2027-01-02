@@ -143,6 +143,15 @@ mod tests {
         assert_eq!(state.item_comments(item).unwrap().len(), 2);
         assert_eq!(state.applied(&key("change-3")).unwrap(), None);
 
+        // A failure after the key was written undoes both. The key from before the trigger is old enough to go.
+        let fails = "CREATE TRIGGER full BEFORE DELETE ON app_changes BEGIN SELECT RAISE (ABORT, 'full'); END";
+        state.conn().execute_batch(fails).unwrap();
+        let failed = say(&state, "change-5", 5 + KEPT + 1, "Lost too").unwrap_err();
+        assert!(matches!(failed, ItemError::State(_)), "{failed}");
+        assert_eq!(state.item_comments(item).unwrap().len(), 2);
+        assert_eq!(state.applied(&key("change-5")).unwrap(), None);
+        state.conn().execute_batch("DROP TRIGGER full").unwrap();
+
         // Keys go after a while.
         say(&state, "change-4", 5 + KEPT + 1, "Later").unwrap();
         assert_eq!(state.applied(&key("change-1")).unwrap(), None);

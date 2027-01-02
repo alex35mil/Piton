@@ -337,6 +337,40 @@ private func onDisk(_ root: URL) async -> [UnsentChange] {
     #expect(store.page(12)?.comments.last?.text == "late")
 }
 
+/// The host took a change, and the connection drops while the page is still on its way: the change stays until it shows.
+@Test @MainActor func aChangeThatNeverShowedGoesAgain() async throws {
+    let root = scratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (host, item, state, sends) = (Host(), try pageItem(), try stateLine("mine"), Flag())
+    let fake = FakeConnector {
+        FakeTransport { type, json in
+            switch type {
+            case "sessions.subscribe": return .after([emptySessions, state], .object([:]))
+            // The page doesn't come on the first connection.
+            case "item.watch": return .after(sends.isOn ? [host.page(item)] : [], .object([:]))
+            case "work.change":
+                _ = host.apply(json)
+                return .ok(.object(["item": .integer(12)]))
+            default: return .ok(.object([:]))
+            }
+        }
+    }
+    let store = store(fake, root)
+    store.watch(.page(12))
+    store.start()
+    defer { store.stop() }
+    try await until { store.daemon != nil }
+    let id = try #require(store.change(.comment(12, "late")))
+    try await until { host.comments == ["late"] }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(store.unsentChanges.map(\.id) == [id], "nothing shows it yet")
+    sends.turnOn()
+    await fake.last?.reset()
+    try await until { store.unsentChanges.isEmpty }
+    #expect(host.comments == ["late"])
+    #expect(store.page(12)?.comments.map(\.text) == ["late"])
+}
+
 /// A board the host won't send says why, and holds nothing up. The next connection asks for it again.
 @Test @MainActor func aBoardThatDoesntComeSaysWhy() async throws {
     let root = scratch()

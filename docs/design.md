@@ -2007,8 +2007,10 @@ of those that are gone. A part has its `key`, and `part` says what it is: a boar
   changes checks. What a pass over a work folder couldn't save isn't in the database, and counts up by itself.
 - **The reply to a change goes out after the lines that show it,** and PitonKit takes the change for done only once it applied them
   (`Connection.Event.reached`), so a screen never goes back to the old state for a moment.
-- **A project's rules** (the names of Priorities, label groups) are read when something of it is opened or changed in an app, since
-  that asks Git. A change itself always reads them anew. When they can't be read, everything still shows, `locked` says why, and nothing can be changed.
+- **Closing an item saves its attempts' work folders first** (`Daemon::save_before_move`), since it ends them. When that fails, such as with a full disk, the
+  item stays as it is and the refusal says why. Files that can never be kept (over 20 MB, not text) hold nothing up: the page names them.
+- **A project's rules** (the names of Priorities, label groups) are read when something of it is opened or changed in an app, when it moves, and
+  after an answer about trust, since that asks Git. A change itself always reads them anew. When they can't be read, everything still shows, `locked` says why, and nothing can be changed.
 - **None of these requests builds the session list.**
 
 Requests are taken in the order they arrive: what one does to a session (a message queued for pi, a watch) happens
@@ -2969,7 +2971,9 @@ from the host too. The queue is kept on the device ("Client storage"), so it out
 
 A change of the user's work (`Work/WorkChange.swift`) is an entry too, under an ID that the host keeps with the change, in the same
 transaction (`state/app_changes.rs`): sent again, also after a restart of either side, it's answered and not applied twice. It goes only to the
-host whose items it's about. One the host refused stays, with what's there now when both changed the same lines, until the user
+host whose items it's about, and is done once the app shows it: when the connection drops before, it goes again. An edit of a text is put
+together with what changed meanwhile, line by line (`sync::merge`). One the host refused stays, with what's there now when both changed the same
+lines or ones that touch, until the user
 sends it again, changed or not, or drops it; the entries after it go on. A new item made offline has no number until the host has it. The host
 keeps the IDs for 90 days.
 

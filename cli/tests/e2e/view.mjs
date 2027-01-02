@@ -417,7 +417,15 @@ const tests = {
         assert.match((await c.reqRaw("item.watch", { item: 999 })).error, /no such item/);
         assert.match((await c.reqRaw("work.change", { key: "x", change: add })).error, /key/);
 
-        ctx.daemon.kill("SIGKILL");
+        // The project moves, with no work changed: what's open says where it is now, as a new app gets it.
+        const there = join(ctx.root, "moved");
+        execFileSync(piton, pitonArgs(ctx.dir, ["project", "move", ctx.ws, there]), { env: ctx.env, stdio: "pipe" });
+        await c.wait(() => board(c).parts.board.project.path === there && board(c).parts.board.locked === undefined);
+        await d.wait(() => page().item.project.path === there && page().item.locked === undefined);
+        await d.req("board.watch", { project });
+        assert.deepEqual(board(d).parts, board(c).parts);
+
+        ctx.daemon.kill("SIGTERM");
         await ctx.daemon.exited;
         ctx.daemon = await startDaemon(ctx);
         const again = viewClient(ctx, "again");
@@ -489,10 +497,13 @@ const tests = {
         assert.deepEqual([parts("item")[0].state, parts("attempt")[0].stage], ["in_progress", "planning"]);
         rmSync(kept);
         writeFileSync(join(folder, "plan.md"), "the last words");
+        // What could never be kept holds nothing up, and the page says so.
+        writeFileSync(join(folder, "odd.md"), Buffer.from([0xff, 0xfe]));
         assert.deepEqual(await close("app-change-4", "done"), { item });
         assert.deepEqual([parts("item")[0].state, parts("attempt")[0].stage], ["done", "kept"]);
         assert.equal(await text(plan().shown), "the last words");
         assert.ok(parts("file").some((file) => file.path === "last.bin"));
+        assert.deepEqual(parts("attempt")[0].problems.map((problem) => problem.path), ["odd.md"]);
         a.close();
     },
 

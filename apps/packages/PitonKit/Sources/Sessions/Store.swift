@@ -608,13 +608,15 @@ public final class Store {
         /// The newest one that came, and the newest one everything shown is up to.
         var came: UInt64 = 0
         var passed: UInt64 = 0
-        var waiting: [(mark: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+        var waiting: [(mark: UInt64, continuation: CheckedContinuation<Void, any Error>)] = []
     }
 
-    /// Waits until everything before `mark` shows, or the connection ended.
-    private func shown(upTo mark: UInt64, over connection: Connection) async {
-        guard self.connection === connection, marks.passed < mark else { return }
-        await withCheckedContinuation { marks.waiting.append((mark, $0)) }
+    /// Waits until everything before `mark` shows. Throws when the connection ended before: the change may not show yet, so it
+    /// goes again on the next one, which the host answers without applying it twice.
+    private func shown(upTo mark: UInt64, over connection: Connection) async throws {
+        guard self.connection === connection else { throw Connection.RequestError.unconfirmed }
+        guard marks.passed < mark else { return }
+        try await withCheckedThrowingContinuation { marks.waiting.append((mark, $0)) }
     }
 
     /// The marks that came count once no board or page is about to be replaced as a whole: until then, what's shown may miss
@@ -632,7 +634,7 @@ public final class Store {
     private func releaseMarks() {
         let waiting = marks.waiting
         marks = Marks()
-        for waiter in waiting { waiter.continuation.resume() }
+        for waiter in waiting { waiter.continuation.resume(throwing: Connection.RequestError.unconfirmed) }
     }
 
     /// Waits until a screen's watch of `session` was answered and its conversation is here; throws why it won't be.
@@ -1211,7 +1213,7 @@ public final class Store {
             return .done
         case .change(let change):
             let mark = try await connection.changeWork(change.change, key: change.id)
-            await shown(upTo: mark, over: connection)
+            try await shown(upTo: mark, over: connection)
             return .done
         }
     }

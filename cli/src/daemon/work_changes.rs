@@ -143,18 +143,23 @@ pub struct NewWords {
 }
 
 impl NewWords {
-    fn revision(&self) -> Revision {
-        match self.anew {
-            true => Revision::UserRewrite,
-            false => Revision::UserEdit,
-        }
-    }
-
     fn edit(self) -> Edit {
         Edit {
             from: self.from,
             to: self.to,
         }
+    }
+
+    /// These words put together with what's there `now`, and whose they are then. Written anew, they're only the user's when
+    /// nothing else got into them.
+    fn onto(self, now: &str) -> (Edit, Revision) {
+        let (anew, written) = (self.anew, self.to.clone());
+        let edit = self.edit().onto(now);
+        let revision = match anew && edit.to == written {
+            true => Revision::UserRewrite,
+            false => Revision::UserEdit,
+        };
+        (edit, revision)
     }
 }
 
@@ -341,8 +346,7 @@ fn apply(state: &State, change: WorkChange, rules: &ItemRules, at: u64) -> Resul
                 .item);
         }
         WorkChange::EditComment { comment, words } => {
-            let (now, revision) = (state.item_comment(comment)?.text, words.revision());
-            let edit = words.edit().onto(&now);
+            let (edit, revision) = words.onto(&state.item_comment(comment)?.text);
             return Ok(state.edit_item_comment(comment, edit, revision, rules, at)?.item);
         }
         WorkChange::Block { item, by: other } => {
@@ -364,8 +368,7 @@ fn apply(state: &State, change: WorkChange, rules: &ItemRules, at: u64) -> Resul
         WorkChange::Title { item, words } => (item, ItemChange::Title(words.edit())),
         WorkChange::Text { item, words } => {
             let now = state.item(item)?.ok_or(ItemRefusal::UnknownItem)?.text.text;
-            let revision = words.revision();
-            let edit = words.edit().onto(&now);
+            let (edit, revision) = words.onto(&now);
             (item, ItemChange::Text { edit, revision })
         }
         WorkChange::Kind { item, work } => (item, ItemChange::TaskKind(work)),

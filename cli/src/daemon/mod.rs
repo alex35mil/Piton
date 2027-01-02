@@ -1772,10 +1772,12 @@ impl Daemon {
     }
 
     /// What goes with the earlier answer once `row` has another one, or none (no `decision`): apps that run on the host by
-    /// it, and the tokens read under it. Neither can fail and keep the other from happening.
+    /// it, the tokens read under it, and what open boards show of the settings. Neither can fail and keep the others from
+    /// happening.
     fn trust_answered(&self, row: TrustRow, decision: Option<crate::state::Decision>) {
         self.end_always_allowed(row, decision);
         self.tokens.forget();
+        self.reread_rules();
     }
 
     /// The live session that has `file` open, other than `except`.

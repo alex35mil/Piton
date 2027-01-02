@@ -6,7 +6,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use tokio::sync::{mpsc::UnboundedSender, watch};
@@ -41,6 +44,15 @@ impl WorkFeed {
             WorkFeed::Page { feed, .. } => feed.followed(),
         }
     }
+
+    /// The project it's in, as what it's open as says.
+    fn project(&self, what: WatchedWork) -> Option<ProjectId> {
+        match (self, what) {
+            (WorkFeed::Page { project, .. }, _) => Some(*project),
+            (WorkFeed::Board(_), WatchedWork::Board(project)) => Some(project),
+            (WorkFeed::Board(_), WatchedWork::Page(_)) => None,
+        }
+    }
 }
 
 /// A project's rules as they're shown, or why they can't be read, which is why nothing can be changed either.
@@ -55,6 +67,8 @@ struct Open {
 
 pub(super) struct WorkFeeds {
     open: Mutex<Open>,
+    /// The rules are read again before the next pass: where they came from may be another place, or have another answer.
+    reread: AtomicBool,
     /// Up to which count of changes everything was sent.
     sent: watch::Sender<u64>,
 }
@@ -63,6 +77,7 @@ impl Default for WorkFeeds {
     fn default() -> Self {
         Self {
             open: Mutex::default(),
+            reread: AtomicBool::new(false),
             sent: watch::channel(0).0,
         }
     }
@@ -178,9 +193,30 @@ impl Daemon {
         }
     }
 
+    /// A project moved, or the user answered about trust: what's open shows its folder and its settings as they are now. Not with
+    /// the state's lock.
+    pub(super) fn reread_rules(&self) {
+        self.work_feeds.reread.store(true, Ordering::Release);
+        lock(&self.state).work_changed();
+    }
+
     fn send_work_changes(&self) {
+        if self.work_feeds.reread.swap(false, Ordering::AcqRel) {
+            let projects: Vec<ProjectId> = lock(&self.work_feeds.open).rules.keys().copied().collect();
+            // They ask Git: nobody waits for the open ones meanwhile.
+            for project in projects {
+                let rules = self.item_rules(project).map(Arc::new);
+                lock(&self.work_feeds.open).rules.insert(project, rules);
+            }
+        }
         let mut open = lock(&self.work_feeds.open);
         open.feeds.retain(|_, feed| feed.followed());
+        let shown: Vec<ProjectId> = open
+            .feeds
+            .iter()
+            .filter_map(|(what, feed)| feed.project(*what))
+            .collect();
+        open.rules.retain(|project, _| shown.contains(project));
         let Open { feeds, rules } = &mut *open;
         for (what, feed) in feeds.iter_mut() {
             let sent = match (what, feed) {

@@ -162,27 +162,113 @@ enum After {
 
 impl After {
     fn of(request: &ViewRequest) -> Self {
-        let told_by_itself = matches!(
-            request,
+        match request {
+            ViewRequest::SessionsSubscribe => After::Subscribe,
             ViewRequest::DraftSave { .. }
-                | ViewRequest::DraftAttach { .. }
-                | ViewRequest::DraftDetach { .. }
-                | ViewRequest::DraftImage { .. }
-                | ViewRequest::DraftRetarget { .. }
-                | ViewRequest::BoardWatch { .. }
-                | ViewRequest::BoardUnwatch { .. }
-                | ViewRequest::ItemWatch { .. }
-                | ViewRequest::ItemUnwatch { .. }
-                | ViewRequest::ItemsSearch { .. }
-                | ViewRequest::WorkChange { .. }
-                | ViewRequest::DocumentRevisions { .. }
-                | ViewRequest::DocumentText { .. }
-                | ViewRequest::ItemFile { .. }
-        );
-        match (matches!(request, ViewRequest::SessionsSubscribe), told_by_itself) {
-            (true, _) => After::Subscribe,
-            (false, true) => After::Nothing,
-            (false, false) => After::List,
+            | ViewRequest::DraftAttach { .. }
+            | ViewRequest::DraftDetach { .. }
+            | ViewRequest::DraftImage { .. }
+            | ViewRequest::DraftRetarget { .. }
+            | ViewRequest::BoardWatch { .. }
+            | ViewRequest::BoardUnwatch { .. }
+            | ViewRequest::ItemWatch { .. }
+            | ViewRequest::ItemUnwatch { .. }
+            | ViewRequest::ItemsSearch { .. }
+            | ViewRequest::WorkChange { .. }
+            | ViewRequest::DocumentRevisions { .. }
+            | ViewRequest::DocumentText { .. }
+            | ViewRequest::ItemFile { .. } => After::Nothing,
+            ViewRequest::SessionsList
+            | ViewRequest::DraftsList
+            | ViewRequest::DaemonState
+            | ViewRequest::SettingsSet { .. }
+            | ViewRequest::SettingsEntry(_)
+            | ViewRequest::KeyboardEdit { .. }
+            | ViewRequest::DaemonLogging { .. }
+            | ViewRequest::WorkspacesTree
+            | ViewRequest::ProjectsList
+            | ViewRequest::ProjectFavorite { .. }
+            | ViewRequest::ProjectWorkers { .. }
+            | ViewRequest::ProjectSessions { .. }
+            | ViewRequest::SessionCreate(_)
+            | ViewRequest::ProjectOpen { .. }
+            | ViewRequest::SessionRetry { .. }
+            | ViewRequest::SessionResume(_)
+            | ViewRequest::SessionDiscard { .. }
+            | ViewRequest::ModelsList(_)
+            | ViewRequest::CommandsList(_)
+            | ViewRequest::SessionChoose { .. }
+            | ViewRequest::SessionSetReviewers { .. }
+            | ViewRequest::SessionSetGates { .. }
+            | ViewRequest::SessionMcpServer { .. }
+            | ViewRequest::SessionProjectApp { .. }
+            | ViewRequest::SessionSetModel { .. }
+            | ViewRequest::SessionSetThinking { .. }
+            | ViewRequest::SessionRename { .. }
+            | ViewRequest::SessionMarkUnread { .. }
+            | ViewRequest::SessionFlag { .. }
+            | ViewRequest::SessionClearFlag { .. }
+            | ViewRequest::SessionReplaceFlag { .. }
+            | ViewRequest::SessionDelete(_)
+            | ViewRequest::WorkerDeleteCheck { .. }
+            | ViewRequest::WorkerDelete { .. }
+            | ViewRequest::WorkerKeep { .. }
+            | ViewRequest::WorkerClear { .. }
+            | ViewRequest::TrackerIssues { .. }
+            | ViewRequest::TrackerSearch { .. }
+            | ViewRequest::TrustDecide { .. }
+            | ViewRequest::SessionStop { .. }
+            | ViewRequest::SessionRestart { .. }
+            | ViewRequest::SessionCompact { .. }
+            | ViewRequest::SessionsSearch { .. }
+            | ViewRequest::ConversationFind { .. }
+            | ViewRequest::ConversationLocate { .. }
+            | ViewRequest::SessionWatch { .. }
+            | ViewRequest::SessionUnwatch { .. }
+            | ViewRequest::ConversationHistory { .. }
+            | ViewRequest::SessionToolOutput { .. }
+            | ViewRequest::SessionImage { .. }
+            | ViewRequest::PreviewsList { .. }
+            | ViewRequest::PreviewPage { .. }
+            | ViewRequest::CommentAdd { .. }
+            | ViewRequest::CommentEdit { .. }
+            | ViewRequest::CommentDelete { .. }
+            | ViewRequest::CommentsSend { .. }
+            | ViewRequest::SessionFileReview { .. }
+            | ViewRequest::SessionToolDiff { .. }
+            | ViewRequest::FilesList(_)
+            | ViewRequest::AgentsList(_)
+            | ViewRequest::AgentFind { .. }
+            | ViewRequest::SessionFile { .. }
+            | ViewRequest::SessionChanges { .. }
+            | ViewRequest::SessionChangeDiff { .. }
+            | ViewRequest::CodeHighlight { .. }
+            | ViewRequest::SessionSend { .. }
+            | ViewRequest::SessionAbort { .. }
+            | ViewRequest::QueueRemove { .. }
+            | ViewRequest::QueueSwitch { .. }
+            | ViewRequest::QueueEdit { .. }
+            | ViewRequest::QueueCancelEdit { .. }
+            | ViewRequest::QueueSend { .. }
+            | ViewRequest::SessionAnswer { .. }
+            | ViewRequest::SessionApprove { .. }
+            | ViewRequest::CredentialsList
+            | ViewRequest::CredentialsRefresh { .. }
+            | ViewRequest::CredentialsCancel
+            | ViewRequest::ChatOpen { .. }
+            | ViewRequest::ChatSend { .. }
+            | ViewRequest::ChatStop { .. }
+            | ViewRequest::ChatClear { .. }
+            | ViewRequest::ChatSetGates { .. }
+            | ViewRequest::ChatChoose { .. }
+            | ViewRequest::ChatMemory { .. }
+            | ViewRequest::ChatMemoryChange { .. }
+            | ViewRequest::ChatMemorySource { .. }
+            | ViewRequest::Presence { .. }
+            | ViewRequest::DevicesRegister { .. }
+            | ViewRequest::DevicesUnregister { .. }
+            | ViewRequest::ChatRestore { .. }
+            | ViewRequest::ChatDelete { .. } => After::List,
         }
     }
 }

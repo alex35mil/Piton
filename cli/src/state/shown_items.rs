@@ -609,4 +609,18 @@ impl Items<'_> {
 }
 
 #[cfg(test)]
+impl State {
+    /// An issue as a read of the tracker leaves it.
+    pub(crate) fn know_issue_for_tests(&self, id: &str, reference: &str, title: &str) {
+        let sql = "INSERT INTO tracker_items (id, reference, title, url) VALUES (?1, ?2, ?3, ?4) \
+                   ON CONFLICT (id) DO UPDATE SET title = ?3";
+        let url = format!(
+            "https://github.com/acme/app/issues/{}",
+            reference.trim_start_matches('#')
+        );
+        self.conn().execute(sql, params![id, reference, title, url]).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests;

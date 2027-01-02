@@ -11,7 +11,7 @@ use crate::{
 };
 
 struct Db {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     state: State,
     project: ProjectId,
     rules: ItemRules,
@@ -27,7 +27,7 @@ fn db() -> Db {
         rules: plain_rules(&source),
         sent: Default::default(),
         state,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -43,13 +43,17 @@ impl Db {
             .once(&key, 50, || apply(&self.state, change, &self.rules, 50))
     }
 
-    /// Sends `change` twice under one key, with what `between` does before the second.
+    /// Sends `change` twice under one key, with what `between` does before the second, which is after a restart: it only knows
+    /// what the database has.
     fn twice(&self, change: Value, between: impl FnOnce()) -> ItemId {
         self.sent.set(self.sent.get() + 1);
         let key = format!("change-{}", self.sent.get());
         let item = self.send(&key, change.clone()).unwrap();
         between();
-        assert_eq!(self.send(&key, change).unwrap(), item);
+        let restarted = State::open(&self.dir.path().join("piton.db")).unwrap();
+        let (change, key) = (read(change), ChangeKey::parse(&key).unwrap());
+        let again = restarted.once(&key, 51, || apply(&restarted, change, &self.rules, 51));
+        assert_eq!(again.unwrap(), item);
         item
     }
 
@@ -235,6 +239,47 @@ fn an_edit_stays_an_agents_text_and_a_rewrite_doesnt() {
         };
         assert_eq!(db.comments(item)[0].author, author);
     }
+}
+
+/// Written anew while an agent added something that fits: its words are in there, so its mark stays.
+#[test]
+fn a_rewrite_that_takes_in_an_agents_words_keeps_its_mark() {
+    let db = db();
+    let with = WrittenWith {
+        harness: "Pi".into(),
+        model: "a/one".into(),
+    };
+    let base = "one\n\ntwo\n\nthree";
+    let agents = "one\n\ntwo\n\nthree\n\nby an agent";
+    let item = db.add("A");
+    let by_agent = |from: &str, to: &str| {
+        let (from, to) = (from.to_string(), to.to_string());
+        (Edit { from, to }, Revision::Agent(with.clone()))
+    };
+    let (edit, revision) = by_agent("", base);
+    db.state
+        .change_item(item, ItemChange::Text { edit, revision }, &db.rules, 40)
+        .unwrap();
+    let author = CommentAuthor::Agent(with.clone());
+    let said = db
+        .state
+        .add_item_comment(item, author.clone(), base, &db.rules, 40)
+        .unwrap()
+        .id;
+    let (edit, revision) = by_agent(base, agents);
+    db.state
+        .change_item(item, ItemChange::Text { edit, revision }, &db.rules, 41)
+        .unwrap();
+    let (edit, revision) = by_agent(base, agents);
+    db.state.edit_item_comment(said, edit, revision, &db.rules, 41).unwrap();
+    let words = |kind: &str, of: &str, id: u64| json!({"type": kind, of: id, "from": base, "to": "ONE\n\ntwo\n\nthree", "anew": true});
+    db.send("change-r1", words("text", "item", item.0)).unwrap();
+    db.send("change-r2", words("edit_comment", "comment", said.0)).unwrap();
+    let both = "ONE\n\ntwo\n\nthree\n\nby an agent";
+    let text = db.item(item).text;
+    assert_eq!((text.text.as_str(), text.written_with), (both, Some(with)));
+    let comment = &db.comments(item)[0];
+    assert_eq!((comment.text.as_str(), &comment.author), (both, &author));
 }
 
 #[test]
