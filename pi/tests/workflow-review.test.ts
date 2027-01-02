@@ -26,7 +26,7 @@ import registerReviewTools, {
     ReviewRequestValidator,
     snapshotCandidate,
 } from "../workflows/extensions/review/index.ts"
-import { readReviewCycle, type ReviewPass } from "../workflows/extensions/__lib/review-rounds.ts"
+import { readReviewCycle, type ReviewPass, type ReviewPhase } from "../workflows/extensions/__lib/review-rounds.ts"
 import { buildEpicReviewPrompt } from "../workflows/extensions/review/epic.ts"
 import { branchDiff } from "../extensions/review/engine/diff.ts"
 import {
@@ -36,7 +36,13 @@ import {
     type StandaloneReviewInput,
     StandaloneReviewValidator,
 } from "../extensions/review/standalone.ts"
-import { chooseReviewPass, reviewPassNotice, reviewPassPrompt } from "../workflows/extensions/review/pass.ts"
+import { parse } from "../extensions/__lib/schema.ts"
+import {
+    chooseReviewPass,
+    reviewPassNotice,
+    reviewPassPrompt,
+    reviewPassRecord,
+} from "../workflows/extensions/review/pass.ts"
 import type { ReviewAgentRunOptions, ReviewAgentRunResult } from "../extensions/review/engine/agent.ts"
 import {
     executeReviewRound,
@@ -153,6 +159,73 @@ function writeReviewRound(
     }
     fs.writeFileSync(path.join(directory, "outcome.json"), JSON.stringify({ exitCode: options.exitCode ?? 0, signoff }))
 }
+
+// The daemon runs the same cases through its own rules (`cli/src/state/reviews/tests.rs`).
+const reviewCycles = JSON.parse(
+    fs.readFileSync(new URL("./fixtures/review-cycles.json", import.meta.url), "utf-8"),
+) as {
+    cases: {
+        name: string
+        phase: ReviewPhase
+        rounds: { of?: number; newReview?: string; ended: "approved" | "blocked" | "failed" | "cut_off" }[]
+        newReview?: string
+        cycle: ReturnType<typeof readReviewCycle>["state"]
+        next: "review" | "verification" | "refused"
+        of?: number
+        keepsReason?: boolean
+        pause?: number[]
+    }[]
+}
+
+describe("review cycles", () => {
+    for (const example of reviewCycles.cases)
+        it(example.name, () => {
+            const { phase, newReview } = example
+            const entity = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-review-cycle-"))
+            try {
+                // What the next call does, from the request's own check on.
+                const next = (reason: string | undefined) => {
+                    const own = {
+                        "conflict-plan": { resolution: "Keep both." },
+                        "conflict-merge": { checks: "Passed." },
+                    }
+                    parse(ReviewRequestValidator, {
+                        entity: "task",
+                        entityDir: entity,
+                        phase,
+                        ...(phase === "conflict-plan" || phase === "conflict-merge" ? own[phase] : {}),
+                        ...(reason === undefined ? {} : { newReview: reason }),
+                    })
+                    return reviewPassRecord(chooseReviewPass(readReviewCycle(entity, phase), phase, reason))
+                }
+                example.rounds.forEach(({ of, newReview, ended }, index) => {
+                    const round = index + 1
+                    const pass = next(newReview)
+                    assert.equal(pass.kind === "verification" ? pass.of : undefined, of)
+                    writeReviewRound(entity, phase, round, ended === "approved" || ended === "blocked" ? ended : null, {
+                        pass,
+                    })
+                    if (ended === "cut_off") fs.rmSync(path.join(reviewRoundDir(entity, phase, round), "outcome.json"))
+                })
+                assert.equal(readReviewCycle(entity, phase).state, example.cycle)
+                assert.deepEqual(failedReviewGate(entity, phase, example.rounds.length), example.pause)
+                switch (example.next) {
+                    case "refused":
+                        assert.throws(() => next(newReview))
+                        break
+                    case "verification":
+                        assert.deepEqual(next(newReview), { kind: "verification", of: example.of })
+                        break
+                    case "review":
+                        assert.equal(next(newReview).kind, "review")
+                        if (example.keepsReason) assert.deepEqual(next(newReview), { kind: "review", newReview })
+                        break
+                }
+            } finally {
+                fs.rmSync(entity, { recursive: true, force: true })
+            }
+        })
+})
 
 describe("workflow reviewer isolation", () => {
     it("registers one review tool per entity and one response recorder; the standalone review isn't a workflow's", () => {

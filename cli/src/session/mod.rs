@@ -34,6 +34,7 @@ pub mod scope;
 pub mod skill_request;
 pub mod started_by;
 pub mod status_labels;
+pub mod subagent;
 mod task;
 mod tool_call;
 mod tool_view;

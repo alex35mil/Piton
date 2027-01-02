@@ -369,19 +369,27 @@ CREATE TABLE review_rounds (       -- one review of an attempt, by one or more r
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   attempt INTEGER NOT NULL REFERENCES attempts (id),
   delivery INTEGER,                                      -- a part's own rounds
-  phase TEXT NOT NULL,
+  phase TEXT NOT NULL CHECK (phase IN ('plan', 'interim', 'final', 'conflict-plan', 'conflict-merge')),
   number INTEGER NOT NULL,
+  verifies INTEGER,                                      -- the round whose fixes it checks; none: a full review
+  new_review TEXT,                                       -- what changed since a finished review, which this one follows
   at INTEGER NOT NULL,
-  FOREIGN KEY (delivery, attempt) REFERENCES deliveries (id, attempt)
+  UNIQUE (id, attempt),
+  FOREIGN KEY (delivery, attempt) REFERENCES deliveries (id, attempt),
+  FOREIGN KEY (verifies, attempt) REFERENCES review_rounds (id, attempt),
+  CHECK (phase <> 'plan' OR delivery IS NULL),
+  CHECK (new_review IS NULL OR (verifies IS NULL AND phase IN ('plan', 'final')))
 ) STRICT;
 CREATE UNIQUE INDEX review_round_numbers ON review_rounds (attempt, ifnull(delivery, 0), phase, number);
 CREATE TABLE review_reports (      -- a reviewer in a round, from the round's start, and what it found
   round INTEGER NOT NULL REFERENCES review_rounds (id) ON DELETE CASCADE,
   position INTEGER NOT NULL,                             -- the reviewer's place in the user's list
   reviewer TEXT NOT NULL,                                -- its model, as shown
-  subagent INTEGER UNIQUE REFERENCES subagents (id),     -- none: a review from before Piton kept them
-  report TEXT,                                           -- its findings and signoff, JSON; none while it runs, or when it failed
-  PRIMARY KEY (round, position)
+  subagent INTEGER UNIQUE REFERENCES subagents (id),     -- none: it never ran, or it's from before Piton kept them
+  report TEXT,                                           -- its findings and signoff, JSON; none while it runs, or when it has none
+  responses TEXT,                                        -- what the agent rejected or left to the user, JSON
+  PRIMARY KEY (round, position),
+  CHECK ((report IS NULL) = (responses IS NULL))
 ) STRICT;
 
 CREATE TABLE comments (
@@ -614,22 +622,22 @@ BEGIN SELECT RAISE (ABORT, 'a session with no project in a project''s folder'); 
 
 CREATE TABLE subagents (           -- an agent that works for one session, where that session runs, and reports back to it
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session INTEGER NOT NULL REFERENCES sessions (id),
-  kind TEXT NOT NULL,                                    -- what it's for: review, and whatever comes later
-  name TEXT,
+  session INTEGER NOT NULL REFERENCES sessions (id),     -- refers to the row with #1169: until then a deleted session's row goes, and its number stays here
+  kind TEXT NOT NULL CHECK (kind IN ('review')),         -- what it's for: review, and whatever comes later
+  name TEXT,                                             -- with the first kind that has one
   provider TEXT NOT NULL, model TEXT NOT NULL, thinking TEXT,
   state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'stopped')),
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
   CHECK ((state = 'running') = (ended_at IS NULL))
 ) STRICT;
-CREATE INDEX subagents_session ON subagents (session);
+CREATE INDEX subagents_running ON subagents (session) WHERE state = 'running';
 
 CREATE TABLE conversations (       -- one pi file; a chat has a chain of them; deleted with its session, chat, or subagent
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session INTEGER REFERENCES sessions (id),
   chat INTEGER REFERENCES chats (id),                    -- whose chain it's in; its session's project can be another one, once the project was moved (#1213)
-  subagent INTEGER REFERENCES subagents (id),            -- a subagent's own, when it's kept; with #1127
+  subagent INTEGER REFERENCES subagents (id),            -- a subagent's own, when it's kept; with the first kind whose is: a reviewer's isn't
   position INTEGER NOT NULL,                             -- in the chat, else in the session; a chat's never changes, since the apps' items are numbered by it
   machine INTEGER NOT NULL REFERENCES machines (id),     -- where pi writes it
   path TEXT NOT NULL,                                    -- there

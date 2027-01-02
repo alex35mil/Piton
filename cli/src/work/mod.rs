@@ -1,6 +1,6 @@
 //! The user's work as Piton keeps it, with or without a tracker: items from Backlog to done, their comments, and their
 //! order, the attempts at them, what of those landed, and what they wait for. The model and its rules live here;
-//! `state/items.rs`, `state/attempts.rs`, and `state/item_blockers.rs` keep it in the state database and are the only
+//! `state/items.rs`, `state/attempts.rs`, `state/reviews.rs`, and `state/item_blockers.rs` keep it in the state database and are the only
 //! writers. Every change of an item goes through `State::change_item` and its siblings, which check it against the project's
 //! [`ItemRules`], every change of an attempt through `State::change_attempt` and its siblings, and every change of what blocks
 //! an item through `State::change_item_blockers`. An item's state and its attempts change together.
@@ -9,6 +9,7 @@
 //! - [`attempt`]: one line of work on an item: its stage, branches, and changes, and who may finish it.
 //! - [`delivery`]: one branch on its way into another, its pull requests, and the merge once it landed.
 //! - [`blocker`]: what an item waits for, and the end of a wait that its agent is to be told of.
+//! - [`review`]: an attempt's reviews: their rounds, their reviewers, and what the agent answered.
 //! - [`authorship`]: whose words a text is, kept so it can be signed when it's published, however much later.
 //! - [`comment`]: an item's comments, and who may edit one.
 //! - [`rank`]: an item's place in the user's order.
@@ -25,6 +26,7 @@ mod delivery;
 mod item;
 mod rank;
 mod refusal;
+mod review;
 mod rules;
 
 #[cfg(test)]
@@ -52,6 +54,10 @@ pub use self::{
     },
     rank::Rank,
     refusal::{ItemError, ItemRefusal},
+    review::{
+        NewReview, ReviewPass, ReviewPhase, ReviewRequest, ReviewResponse, ReviewRound, ReviewRoundId, ReviewRounds,
+        Reviewed, ReviewerEnd, ReviewerOutcome, RoundReviewer, StartingReviewer, check_responses,
+    },
     rules::{ItemRules, Nested, Priority, nests, same_label},
 };
 // What only callers name: new rows, and values they match on.
@@ -63,4 +69,5 @@ pub use self::{
     authorship::Writer,
     delivery::{DeliveryOutcome, FoundPullRequest, NewDelivery},
     item::KeptState,
+    review::{ResponseOutcome, ReviewCycle, RoundOutcome},
 };

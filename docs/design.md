@@ -4363,7 +4363,8 @@ on them, their pictures beside the pages), and `project_apps` and `project_app_h
 project folder's number, and the ones the user always allows on the host; "Project apps"), `clone_deletions` (the worker
 deletions that aren't over, each by its clone's folder; "Workers"), and `items`, `comments`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
-`pull_requests` (the work done on it; "Attempts" below), and `blockers` (what it waits for; "What blocks an
+`pull_requests` (the work done on it; "Attempts" below), and `review_rounds`, `review_reports`, and `subagents` (its reviews, and
+the agents that work for a session; "Reviews" below), and `blockers` (what it waits for; "What blocks an
 item" below), and `trackers` and `remote_items` (a project's connections, and the issues known through them; "Issues on a
 tracker" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
@@ -4534,6 +4535,27 @@ Nothing calls them yet either. They replace the relations' entities, stages, and
   whatever became of the delivery). A delivery given up before that is no part, also when it merges anyway. While such an attempt is live or kept, the item
   gets no subtasks, and a dropped one can't be reopened once it has some.
 - **History:** `stage_changes` has each stage of each attempt too, read apart from the item's states.
+
+**Reviews** (`work/review.rs`, `state/reviews.rs`): the reviews of an attempt. Nothing calls them yet either: reviews are
+still folders beside the work ("review" in the pi package's workflows) until #1135.
+
+- **A round** lists its reviewers from its start, each with its model. A reviewer is running, has a report, failed, or was stopped,
+  which means that its session's pi ended first. One whose model can't be used failed without ever running. A round starts with one
+  reviewer until #39. With several it would be done once all reported, and blocked when one blocks.
+- **The pass follows from the rounds before:** a review, then one verification when it blocked. A finished plan or final cycle needs a
+  reason for another review. The others start over freely. What has no report is no pass. Two failed rounds in a row are a reason to ask the
+  user (`ReviewRounds::pause`), and nothing refuses the next one. `pi/tests/fixtures/review-cycles.json` has the cases that both the workflow tools
+  and the daemon are checked against.
+- **Which rounds count together:** a plan's are the attempt's. In an attempt that ships in parts, every other one is the part's that's
+  under way, and those from before it shipped in parts become its first part's, when it gets one. Between parts only an interim review runs, and it's no part's.
+  A next part starts without reviews.
+- **Responses** are the findings the agent rejected or left to the user. They belong to one reviewer's report.
+- **Ended work** isn't reviewed until it's reopened. A review that was running can still report.
+- **Logs stay files,** with what a round was given: `scratch/reviews/` in the attempt's work folder (`ReviewRound::log_folder`), which isn't
+  saved as documents.
+- **A subagent** (`session/subagent.rs`, `state/subagents.rs`) works for one session and ends with its answer. A reviewer is the only kind. When a
+  session's pi ends, and once when the daemon starts, those still running are recorded as stopped. Its row outlives a deleted session, as the
+  review does.
 
 **What blocks an item** (`work/blocker.rs`, `state/item_blockers.rs`): what it waits for, also while it's queued, so what can start is
 known without a tracker. Nothing calls it yet either. It replaces the entities' blockers ("Blockers" under the agent's channel).

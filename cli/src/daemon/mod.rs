@@ -52,6 +52,7 @@ mod socket;
 mod source_updates;
 mod stages;
 mod status_publishing;
+mod subagents;
 mod titles;
 mod tracker;
 mod tracker_connections;
@@ -459,6 +460,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         favorites: Mutex::default(),
     });
     daemon.follow_processes();
+    daemon.subagents_at_start();
     daemon.load_deletions()?;
     let interrupted = daemon.load_sessions()?;
     daemon.load_deletion_sessions()?;
@@ -1017,6 +1019,7 @@ impl Daemon {
                         daemon.launch_refused(key, refusal);
                     }
                     daemon.pi_ended(key, reason);
+                    daemon.subagents_pi_ended(key);
                     daemon.merge_queue_pi_ended(key, reason);
                     let _ = daemon.list_changed.send(());
                 }
