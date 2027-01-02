@@ -593,7 +593,9 @@ export default async function (pi: ExtensionAPI) {
 
 /** What the last prompt asks for; "again" is the prompt before it. */
 function directive(messages: Array<{ role: string; content: unknown }>): string {
-    const prompts = messages.filter((m) => m.role === "user").map((m) => textOf(m.content));
+    // A chat's message begins with its stamp (`pi/extensions/chat/stamp.ts`), when the pi package is loaded.
+    const typed = (text: string) => text.replace(/^\[\d{4}-\d{2}-\d{2} [^\]\n]*\]\n/, "");
+    const prompts = messages.filter((m) => m.role === "user").map((m) => typed(textOf(m.content)));
     return prompts.findLast((text) => text.trim() !== "again") ?? "";
 }
 

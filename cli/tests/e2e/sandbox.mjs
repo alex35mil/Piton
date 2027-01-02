@@ -22,6 +22,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { piton, pitonArgs } from "./config.mjs";
+import { itemsTest } from "./items-fixture.mjs";
 import { attach, away, decline, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
 
 /// Paths outside every grant: in the run's folder, made on first use (after the suite's sandboxed-session skip).
@@ -69,6 +70,7 @@ async function waitFor(path, what) {
 async function prepare(name) {
     const profile = name.split(":")[0];
     const ctx = setup("sandbox", {
+        apps: tests[name] === itemsTest,
         // pi's own default declines a project in RPC mode; Piton's decision (`--approve`, from `piton trust allow` in
         // `startup`) decides instead. pi still reads trust.json under its lock.
         settings: { defaultProjectTrust: "never" },
@@ -255,6 +257,7 @@ function alive(pid) {
 }
 
 const tests = {
+    "standard: an agent reads the items of its own project": itemsTest,
     "standard: a command's processes end with it, or with its session": processesTest,
     "strict: pi starts and works; everything outside the base is refused": profileTest,
     "standard: pi starts and works; SSH, the network, and listening are open": profileTest,
