@@ -21,6 +21,7 @@ mod credentials;
 mod defaults;
 mod depots;
 mod project_apps;
+mod project_moves;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
@@ -91,6 +92,7 @@ pub use self::{
     notifications::{Attention, UserAt},
     places::deleted_workers_source,
     project_apps::{AlwaysOffer, Asks, ProjectAppAction, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
+    project_moves::ProjectMoved,
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,

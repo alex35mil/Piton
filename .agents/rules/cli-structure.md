@@ -76,7 +76,8 @@ every new file.
   agreed to, and what's done to the clone), `daemon/worker_deletions.rs`, `daemon/clone_members.rs` (who is in a clone, the one answer for everything a
   deletion does, and the order the daemon's locks are taken in), `state/worker_deletions.rs`. What a project and
   its folders are, by number: `project/identity.rs` (the numbers, and a project as the apps get it), `state/projects.rs` (the tables, and the only place
-  that turns a path into a number), `daemon/projects.rs`. What's kept of a session: `state/sessions.rs` (its row, and how a placement is stored),
+  that turns a path into a number), `daemon/projects.rs`. A project the user moved to another folder: `project/relocation.rs` (its folders, and its workers), `pi/relocated.rs` (its conversations, the only change to pi's files
+  besides deleting one), `daemon/project_moves.rs` (whether it may be moved, and the move), `state/project_moves.rs` (the transaction), `commands/project.rs`. What's kept of a session: `state/sessions.rs` (its row, and how a placement is stored),
   `state/conversations.rs` (the pi files it's on or left, and whose each is). Who else has a pi file, and the only removal of one: `daemon/pi_files.rs`. Whose checkout is at a path: `project/place.rs` (`CheckoutPlace`, made only by looking) and
   `daemon/places.rs` (how each caller's path is read), the only places in the daemon that resolve one: anything that launches,
   reads trust or settings, or records a folder takes a `CheckoutPlace`, and no caller compares or canonicalizes a path to

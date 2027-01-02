@@ -133,6 +133,21 @@ impl Daemon {
         }
     }
 
+    /// The project is at another place now, and its work folders with it: what's worked on there is watched from now on.
+    pub(super) fn follow_moved_work(&self, project: ProjectId) {
+        let live = lock(&self.state).live_attempts();
+        let attempt = live.map(|live| live.into_iter().find(|(of, _)| *of == project));
+        let site = match attempt {
+            Ok(None) => return,
+            Ok(Some((_, attempt))) => self.site(attempt),
+            Err(e) => Err(e.into()),
+        };
+        match site {
+            Ok(site) => self.watch_work(&site),
+            Err(e) => crate::log!("work files: project {project}'s aren't watched at its new place: {e}"),
+        }
+    }
+
     /// Watches the project's work folders. Without any, there's nothing yet: opening one comes here again.
     fn watch_work(&self, site: &Site) {
         let root = site.source.source().join(SHARED_PATH).join(WORK);

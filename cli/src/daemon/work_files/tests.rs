@@ -3,7 +3,7 @@
 
 use std::{
     os::unix::fs::symlink,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -873,6 +873,70 @@ fn a_folder_made_again_is_still_watched() {
     assert_eq!(running.fixture.file("plan.md").unwrap(), "one\n");
     running.fixture.write("plan.md", "two\n");
     running.until("a change after that", |f| Running::has(f, "plan.md", "two\n"));
+}
+
+/// The user moves the project, its folder and its rows. The document is the same one at the new place, and watched there.
+#[test]
+fn a_moved_projects_documents_go_on_at_its_new_place() {
+    let f = Fixture::new();
+    f.disk.commit(&f.source, "one");
+    let place = CheckoutPlace::kept_source(&f.source).unwrap();
+    let found = lock(&f.state).source_found(place.repository()).unwrap();
+    assert_eq!(found.folder, f.site.source_id);
+    let (watching, changes) = Watching::new();
+    let f = Arc::new(f);
+    // As the daemon finds a folder: by where its project is now.
+    let site = |f: &Fixture| {
+        let path = lock(&f.state).project(f.site.project).unwrap().unwrap().path;
+        let place = CheckoutPlace::kept_source(&path).ok()?;
+        Some(Fixture::site_of(&f.state, &place, f.site.attempt))
+    };
+    let passes = f.clone();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.spawn(watching::run(
+        changes,
+        |_| Vec::new(),
+        move |_, _| match site(&passes) {
+            Some(site) => passes.saver.save(&site, &passes.paths(), &Env::default()),
+            None => Next::AtAChange,
+        },
+    ));
+    let until = |text: &str| {
+        let started = Instant::now();
+        while f.documents().is_empty() || f.shown("plan.md") != text {
+            assert!(started.elapsed() < Duration::from_secs(20), "never: {text:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let work = Path::new(SHARED_PATH).join(WORK);
+    watching.watch(&f.source.join(&work), f.site.project);
+    f.write("plan.md", "before\n");
+    until("before\n");
+
+    let to = f.disk.root.join("elsewhere");
+    std::fs::rename(&f.source, &to).unwrap();
+    // A pass in between finds no project, and takes nothing for deleted.
+    std::thread::sleep(Duration::from_millis(500));
+    let there = CheckoutPlace::at(&to).unwrap();
+    let relocation = crate::project::relocation::Relocation::new(&f.source, &to).unwrap();
+    {
+        let state = lock(&f.state);
+        let moved = state.project_moved(&f.source, there.repository()).unwrap().unwrap();
+        state
+            .move_project(&moved, &relocation, there.repository(), &[])
+            .unwrap();
+    }
+    watching.watch(&to.join(&work), f.site.project);
+    // No folders are listed here for the first look, so only the watcher can tell of these.
+    for text in ["after\n", "and again\n"] {
+        std::fs::write(to.join(&work).join("P-1/plan.md"), text).unwrap();
+        until(text);
+    }
+    assert_eq!(f.history("plan.md"), ["before\n", "after\n", "and again\n"]);
+    assert!(f.document("plan.md").removed_at.is_none());
 }
 
 #[test]

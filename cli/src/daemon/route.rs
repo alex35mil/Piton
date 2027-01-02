@@ -503,6 +503,11 @@ impl Records {
         question(&lock(&self.records))
     }
 
+    /// Changes what's kept of the sessions as `change` saves it, with every record held.
+    pub(super) fn rewrite<T>(&self, change: impl FnOnce(&mut BTreeMap<SessionKey, Record>) -> T) -> T {
+        change(&mut lock(&self.records))
+    }
+
     /// Every record, whoever's.
     pub fn all(&self) -> Vec<Record> {
         lock(&self.records).values().cloned().collect()
@@ -521,8 +526,9 @@ impl Daemon {
         let saved = lock(&self.state).sessions()?;
         let saved = saved.into_iter().map(|record| {
             // Gone only when nothing is there: what can't be looked at now, or is another project's, keeps its sessions,
-            // which don't launch meanwhile.
-            let there = record.workspace().is_some() && !places::place_gone(&record);
+            // which don't launch meanwhile. So does one whose project isn't at its own place either: the user may have moved
+            // both, and says so next (`project_moves`).
+            let there = record.workspace().is_some() && !(places::place_gone(&record) && self.source_at_home(&record));
             let worker = match (self.place_deletion(&record), there) {
                 // Its folder may be moved aside already: its session goes when the deletion is over.
                 (
@@ -2270,6 +2276,12 @@ impl Daemon {
             // A prompt it hasn't sent stays with it, to be read or copied: removed with it, it would be lost.
             (Some(_), Err(PlaceRefusal::Gone { .. })) if run.file().is_none() && self.has_unsent(record.key) => {
                 return Err(StepError::launch(WORKER_GONE));
+            }
+            // Its project isn't at its place either: the user may have moved both (`project_moves`), so nothing is archived.
+            (Some(_), Err(refusal @ PlaceRefusal::Gone { .. })) if !self.source_at_home(record) => {
+                return Err(StepError::launch(format!(
+                    "{refusal}. If you moved the project, run `piton project move` on this Mac"
+                )));
             }
             (Some(_), Err(PlaceRefusal::Gone { .. })) | (None, _) => return Ok(Done::CheckoutGone),
             (Some(_), Err(refusal)) => return Err(LaunchError::from(refusal).into()),

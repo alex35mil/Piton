@@ -79,6 +79,18 @@ pub(super) struct SourceRow {
     first_commits: Option<FirstCommits>,
 }
 
+impl SourceRow {
+    /// Whether it's `repository`'s: the same folders, and a log that goes on from the kept mark.
+    pub(super) fn is(&self, repository: &Repository) -> bool {
+        self.repository.as_ref() == Some(&repository.id()) && self.mark.as_ref().is_none_or(|mark| repository.has(mark))
+    }
+
+    /// Whether `repository`'s log has the kept mark, whatever its folders are.
+    pub(super) fn has_log_of(&self, repository: &Repository) -> bool {
+        self.mark.as_ref().is_some_and(|mark| repository.has(mark))
+    }
+}
+
 /// Those at `path`, what's there now first, then the latest.
 pub(super) fn source_rows(conn: &Connection, path: &Path) -> rusqlite::Result<Vec<SourceRow>> {
     conn.prepare(&format!(
@@ -106,9 +118,7 @@ pub(super) fn source_rows(conn: &Connection, path: &Path) -> rusqlite::Result<Ve
 /// The one `repository` is: the same folders, and a log that goes on from the kept mark. Without that entry, something
 /// else was copied into them, or nobody can tell any more.
 pub(super) fn matching<'a>(rows: &'a [SourceRow], repository: &Repository) -> Option<&'a SourceRow> {
-    let id = repository.id();
-    rows.iter()
-        .find(|row| row.repository.as_ref() == Some(&id) && row.mark.as_ref().is_none_or(|mark| repository.has(mark)))
+    rows.iter().find(|row| row.is(repository))
 }
 
 /// A clone's row: whose it is, and which one, if Piton made it.
@@ -991,7 +1001,7 @@ fn add_source(
     })
 }
 
-fn folder_name(source: &Path) -> String {
+pub(super) fn folder_name(source: &Path) -> String {
     source
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -999,7 +1009,7 @@ fn folder_name(source: &Path) -> String {
 }
 
 /// Whatever the rows have at `path` isn't there any more.
-fn vacate(conn: &Connection, path: &Path, at: i64) -> rusqlite::Result<usize> {
+pub(super) fn vacate(conn: &Connection, path: &Path, at: i64) -> rusqlite::Result<usize> {
     conn.execute(
         &format!(
             "UPDATE project_folders SET state = 'deleted', deleted_at = ?2 \

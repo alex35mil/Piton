@@ -69,9 +69,19 @@ impl Watching {
         (watching, receiver)
     }
 
-    /// Watches the project's work folders at `root`, which is there, until the daemon ends. Everything in it is looked at
-    /// once, for what changed before.
+    /// Watches the project's work folders at `root`, which is there, until the daemon ends, and no longer where they were before.
+    /// Everything in it is looked at once, for what changed before.
     pub fn watch(&self, root: &Path, project: ProjectId) {
+        let left: Vec<PathBuf> = {
+            let mut roots = lock(&self.roots);
+            let left = roots.extract_if(.., |at, of| *of == project && at != root);
+            left.map(|(at, _)| at).collect()
+        };
+        for left in left {
+            if let Some(watcher) = &self.watcher {
+                let _ = lock(watcher).unwatch(&left);
+            }
+        }
         let known = lock(&self.roots).insert(root.into(), project);
         if known == Some(project) {
             return;

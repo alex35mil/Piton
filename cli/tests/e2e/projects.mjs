@@ -744,7 +744,7 @@ await runCases({
         c.close();
     },
 
-    // Following a folder that moved isn't built: these say what it does meanwhile. The user's approvals of runs on the host
+    // Until the user says where a folder went (project-moves.mjs), this is what a moved one does. The user's approvals of runs on the host
     // are project-apps-host.mjs's.
     async "a moved project is a new one: its sessions stay with the old place, and so do its answers"(ctx) {
         await trust(ctx);
@@ -765,13 +765,10 @@ await runCases({
             renameSync(`${ctx.source}.workers`, `${source}.workers`);
         });
         c = viewClient(socket(ctx));
-        // The daemon found the workers missing: a conversation is archived, a session without one goes with its draft.
-        assert.equal((await entry(c, atSource)).state, "stopped");
-        assert.deepEqual([await entry(c, talked), await entry(c, silent)], [undefined, undefined]);
-        const kept = rows(ctx, "SELECT id, state_detail FROM sessions ORDER BY id").map((row) => row.split("|"));
-        assert.deepEqual(kept.map(([key]) => Number(key)), [atSource, talked].sort((a, b) => a - b));
-        assert.match(kept.find(([key]) => Number(key) === talked)[1], /"archived":true/);
-        assert.deepEqual(rows(ctx, "SELECT key FROM drafts"), []);
+        // The daemon found neither the project nor its workers: the user may say where they went, so every session stays.
+        for (const key of [atSource, talked]) assert.equal((await entry(c, key)).state, "stopped");
+        assert.ok((await entry(c, silent)).draft, "its prompt is kept");
+        assert.equal((await c.reqRaw("session.resume", { session: talked })).ok, false, "its folder is gone");
         assert.equal((await c.reqRaw("session.resume", { session: atSource })).ok, false, "its folder is gone");
         // The new place is asked about anew, and has nothing of the old one's. Its workers still name the old source.
         assert.equal((await c.req("project.open", { project: source })).state, "trust_needed");

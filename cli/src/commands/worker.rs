@@ -105,6 +105,7 @@ fn print(response: ControlResponse, json: bool) -> ExitCode {
         | ControlResponse::Trust { .. }
         | ControlResponse::TrustChanged { .. }
         | ControlResponse::Agreements { .. }
+        | ControlResponse::ProjectMoved { .. }
         | ControlResponse::Tracker { .. }
         | ControlResponse::Error { .. } => ExitCode::from(1),
     };
@@ -175,6 +176,7 @@ fn print(response: ControlResponse, json: bool) -> ExitCode {
         | ControlResponse::Trust { .. }
         | ControlResponse::TrustChanged { .. }
         | ControlResponse::Agreements { .. }
+        | ControlResponse::ProjectMoved { .. }
         | ControlResponse::Tracker { .. }
         | ControlResponse::Error { .. }) => return report(Ok(other)),
     }

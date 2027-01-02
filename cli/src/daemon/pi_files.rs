@@ -83,14 +83,6 @@ impl Daemon {
     }
 }
 
-/// Whether two paths are one file, also through a link, and both are there.
-pub(super) fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
-        (Ok(_) | Err(_), Ok(_) | Err(_)) => false,
-    }
-}
-
 /// Whether two paths are one file, also through a link, or may be: one of them can't be looked at.
 fn may_be_same_file(a: &Path, b: &Path) -> bool {
     if a == b {

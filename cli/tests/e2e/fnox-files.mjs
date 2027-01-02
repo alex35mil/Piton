@@ -118,6 +118,23 @@ const tests = {
         await asks(ctx);
     },
 
+    async "a moved project's fnox files are asked about again"(ctx) {
+        theirs(ctx);
+        answer(ctx, "allow");
+        const before = await attach(ctx);
+        await stop(ctx, before);
+        const to = `${ctx.ws}-moved`;
+        const moved = run(ctx, "project", "move", ctx.ws, to);
+        assert.equal(moved.code, 0, moved.text);
+        ctx.ws = to;
+        assert.equal(run(ctx, "trust", "allow", to).code, 0);
+        await asks(ctx);
+        answer(ctx, "allow");
+        const after = await attach(ctx);
+        assert.deepEqual(await sees(after), { variables: PROJECT, folder: to });
+        await stop(ctx, after);
+    },
+
     async "a sandboxed session can't change what the project's fnox files name, or take the repository away"(ctx) {
         theirs(ctx);
         write(join(ctx.ws, "fnox.toml"), `${THEIRS}[leases.l]\ntype = "command"\ncreate_command = "sh ./tools/later.sh"\n` +

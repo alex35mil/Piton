@@ -4,7 +4,7 @@
 //! first: offered it, or holding it. Every change goes through [`Queue`]'s operations, each of which offers the turn to
 //! the next in line when nobody has it. `daemon/merge_queue.rs` runs them, keeps them, and wakes who's offered the turn.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +93,12 @@ impl Queue {
 
     pub fn agents(&self) -> impl Iterator<Item = Recipient> + '_ {
         self.0.iter().map(|entry| entry.agent)
+    }
+
+    /// The source at `from` is at `to` now: its entities keep their places. Whether there are any.
+    pub fn source_moved(&mut self, from: &Path, to: &Path) -> bool {
+        let its = self.0.iter_mut().filter(|entry| entry.shipping.source == from);
+        its.map(|entry| entry.shipping.source = to.into()).count() > 0
     }
 
     /// Whether `entry` is offered the turn now.
