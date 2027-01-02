@@ -15,7 +15,7 @@ use rusqlite::{OptionalExtension, Params, params};
 use super::{StateError, conversations::ConversationId, db::State, projects::HOST, sqlite};
 use crate::{
     chat::{ChainLink, Chat, ChatId, ChatSubject, Place, Rotation, archive::Turn, models::ChatModels},
-    messages::events::Subscriptions,
+    messages::{Recipient, events::Subscriptions},
     project::identity::{ProjectId, ProjectRef, ScopeId},
     relations::{ParentKind, TrackerItem},
     session::SessionKey,
@@ -444,13 +444,14 @@ impl State {
         self.leave_to_session(conversation)
     }
 
-    /// Removes chat `chat` for good: its row, its chain, and its archive's turns. Its pi files and memory are the
+    /// Removes chat `chat` for good: its row, its chain, its archive's turns, and the messages to it. Its pi files and memory are the
     /// caller's to remove.
     pub fn delete_chat(&self, chat: ChatId) -> Result<(), StateError> {
         self.whole(|| {
             for link in self.chain(chat)? {
                 self.leave_chat(self.link_row(chat, &link.file)?)?;
             }
+            self.delete_messages_to(Recipient::Chat { chat })?;
             self.sql(
                 self.conn()
                     .execute("DELETE FROM chats WHERE id = ?1", params![chat as i64]),

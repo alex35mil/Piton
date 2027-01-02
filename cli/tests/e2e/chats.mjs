@@ -443,7 +443,7 @@ const tests = {
         const recipient = (sent) => {
             assert.equal(sent.type, "message_sent", JSON.stringify(sent));
             // Nothing takes messages in these sessions: one that waits would keep its chat from being idle.
-            return db(`DELETE FROM messages WHERE id = ${sent.id} RETURNING recipient_key`);
+            return db(`DELETE FROM messages WHERE id = ${sent.id} RETURNING coalesce('chat:' || to_chat, 'session:' || to_session)`);
         };
         assert.equal(recipient(toProject), `chat:${opened.chat}`);
         const agents = await agentRequest(threadPi.relay, threadPi.token, { type: "message_send", kind: "list_agents" });

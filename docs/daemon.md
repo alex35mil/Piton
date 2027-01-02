@@ -1581,6 +1581,8 @@ An agent can also read what was said in another agent's conversation, and search
 `search_conversation`): any agent of its project, running, stopped, or archived. It sees your messages and that agent's,
 with their times, but no tool calls or their output. The other agent isn't started or told.
 
+When you delete a session or a chat for good, the messages other agents sent it go too, also ones it hadn't read yet.
+
 ### Your project's apps
 
 These are the apps your project makes, not Piton's own on your Mac, iPhone, and iPad.

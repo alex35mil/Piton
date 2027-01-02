@@ -11,6 +11,7 @@ use crate::{
     messages::{MessageKind, Recipient, Sender},
     project::{place::CheckoutPlace, shipped::ReadyContent},
     relations::{Lifecycle, TrackerItem, blocker::Standing},
+    state::sessions::tests::put_in,
     tracker::connection::{Exchange, Period, Proposal, TrackerPlace, Yes},
     work::{
         AttemptBranches, AttemptChange, ForgeRepository, FoundPullRequest, ItemChange, ItemError, ItemKind, ItemRules,
@@ -46,6 +47,8 @@ fn db() -> Db {
         (state.project_at(&source).unwrap().unwrap().id, plain_rules(&source))
     };
     let (own, other) = (project("app"), project("other"));
+    // The one messages go to.
+    put_in(&state, "/p/app", 1);
     let yes = Yes {
         proposal: Proposal::for_tests(TrackerPlace::github("acme/app")),
         exchange: Exchange::NARROWEST,

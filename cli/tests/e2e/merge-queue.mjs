@@ -128,9 +128,9 @@ async function agent(ctx, c, n, target = "main") {
 }
 
 const sql = (ctx, query) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", join(ctx.dir, "state/piton.db"), query]).toString().trim();
-/// The sessions told it's their turn, in order.
+/// The sessions told it's their turn, in order. A deleted one's notice goes with it.
 const told = (ctx) =>
-    sql(ctx, "SELECT json_extract(recipient, '$.session') FROM messages WHERE json_extract(kind, '$.kind') = 'merge_turn' ORDER BY id")
+    sql(ctx, "SELECT to_session FROM messages WHERE json_extract(kind, '$.kind') = 'merge_turn' ORDER BY id")
         .split("\n")
         .filter(Boolean)
         .map(Number);
@@ -215,7 +215,7 @@ const tests = {
         assert.equal((await f.ask()).ahead, 1);
         await c.req("session.stop", { session: e.key });
         await until(async () => (await c.reqRaw("session.delete", { session: e.key })).ok, "it's deleted");
-        await toldIs(ctx, [e.key, f.key]);
+        await toldIs(ctx, [f.key]);
     },
     async "a restart of the daemon keeps the line and offers the turn again"(ctx, c) {
         const [a, b] = [await agent(ctx, c, 1), await agent(ctx, c, 2)];

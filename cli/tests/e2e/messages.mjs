@@ -1,6 +1,7 @@
 // End-to-end tests of messages between agents (`cli/src/daemon/messages.rs`) against real pi with the faux model and the
 // pi package's queue extension, pi in host mode: addressing a session's parent, waking a stopped recipient, batching
-// what arrives during a run at its next turn's end, a stop during a tool, a question and its reply, the loop limit, and the daemon's own notices.
+// what arrives during a run at its next turn's end, a stop during a tool, a question and its reply, the loop limit, the daemon's own notices, and
+// a restart of the daemon in each delivery state.
 //
 // Usage (in cli/): cargo build && node tests/e2e/messages.mjs [test-name...], or `mise run cli:test:host`. An Epic's
 // chat runs in a worker, made with Git in the sandbox a launch there gets, and sandboxes don't nest: in a sandbox
@@ -217,7 +218,27 @@ async function epicChat(ctx, c) {
     const running = await until(() => c.req("chat.open", { subject }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
     const chatKey = running.session.key;
     await c.req("session.watch", { session: chatKey });
-    return { pi, subject, chat, chatKey };
+    return { pi, task: task.key, subject, chat, chatKey };
+}
+
+const db = (ctx, query) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", join(ctx.dir, "state/piton.db"), query]).toString().trim();
+/// Where the delivery of each of messages `ids` is.
+const deliveries = (ctx, ids) =>
+    db(ctx, `SELECT json_extract(delivery, '$.state') FROM messages WHERE id IN (${ids.join()}) ORDER BY id`).split("\n");
+
+/// The list's entry of session `key`, a chat's too.
+async function entryOf(c, key) {
+    const { sessions, chats } = await c.req("sessions.list");
+    return [...sessions, ...chats.map((chat) => chat.session)].find((session) => session?.key === key);
+}
+const idle = (c, key) => until(() => entryOf(c, key), (e) => e?.state === "live" && e.status === "idle", `session ${key} isn't idle`, 60000);
+
+/// Stops the daemon, runs `between`, and starts it again. Its clients have to connect again.
+async function restart(ctx, between = () => {}) {
+    ctx.daemon.kill("SIGTERM");
+    await ctx.daemon.exited;
+    between();
+    ctx.daemon = await startDaemon(ctx);
 }
 
 /// Has `chat`'s agent run a tool that takes 2 s, and waits until it runs.
@@ -227,6 +248,113 @@ async function runTool(c, chat, chatKey, id) {
 }
 
 const tests = {
+    async "a restart in each delivery state loses no message and sends none twice"(ctx) {
+        let c = viewClient(ctx);
+        const { pi, chat, chatKey } = await epicChat(ctx, c);
+        const thread = (await liveSession(c, ctx.source, { title: "Pricing" })).key;
+        await c.req("session.watch", { session: thread });
+        const agents = [
+            { to: { kind: "parent" }, key: chatKey, say: (said) => c.req("chat.send", { chat, ...said }) },
+            {
+                to: { kind: "agent", agent: { kind: "session", session: thread } },
+                key: thread,
+                say: (said) => c.req("session.send", { session: thread, ...said }),
+            },
+        ];
+        const send = async (to, text) => {
+            const sent = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "send", to, text });
+            assert.equal(sent.type, "message_sent", JSON.stringify(sent));
+            return sent.id;
+        };
+        const got = (key) => agentMessages(c, key).flatMap((i) => i.messages.map((m) => m.id));
+        for (const agent of agents) {
+            agent.ids = [await send(agent.to, "first")];
+            await until(() => deliveries(ctx, agent.ids), ([first]) => first === "delivered", "the first message didn't arrive");
+            await idle(c, agent.key);
+            await agent.say({ message_id: `busy-${agent.key}`, text: "bash sleep 60" });
+            await until(() => items(c, agent.key), (all) => all.some((i) => i.type === "tool" && i.status === "running"), "the tool didn't start");
+        }
+        // Eleven more to each while it's busy: ten wait, and the last is past the loop limit, counted from the user's message.
+        for (const agent of agents) for (let n = 2; n <= 12; n++) agent.ids.push(await send(agent.to, `m${n}`));
+        c.close();
+        await restart(ctx, () => {
+            for (const { ids } of agents) {
+                assert.deepEqual(deliveries(ctx, ids), ["delivered", ...Array(10).fill("waiting"), "held"]);
+                // The daemon ended between handing them over and seeing them arrive: pi's file has the first, not the second.
+                db(ctx, `UPDATE messages SET delivery = '{"state":"handed"}' WHERE id IN (${ids[0]}, ${ids[1]})`);
+            }
+        });
+        c = viewClient(ctx);
+        for (const { key, ids } of agents) {
+            const now = [...Array(11).fill("delivered"), "held"];
+            await until(() => deliveries(ctx, ids), (states) => states.join() === now.join(), "not what the restart should leave", 60000);
+            await idle(c, key);
+            await c.req("session.watch", { session: key });
+            await until(() => got(key), (found) => found.length > 0, "the view shows none");
+            assert.deepEqual(got(key), ids.slice(0, 11), "each once, in order, and the held one not yet");
+        }
+        // Held over the restart, until the user writes.
+        for (const { key, ids, say } of agents) {
+            await say({ message_id: `on-${key}`, text: "go on" });
+            await until(() => got(key), (found) => found.length > 11, "the held message was lost", 60000);
+            assert.deepEqual(got(key), ids);
+            await idle(c, key);
+        }
+        // All delivered: another restart sends nothing.
+        c.close();
+        await restart(ctx);
+        c = viewClient(ctx);
+        for (const { key } of agents) await idle(c, key);
+        await sleep(1500);
+        for (const { key, ids } of agents) {
+            await c.req("session.watch", { session: key });
+            await until(() => got(key), (found) => found.length > 0, "the view shows none");
+            assert.deepEqual(got(key), ids);
+            assert.deepEqual(new Set(deliveries(ctx, ids)), new Set(["delivered"]));
+        }
+        c.close();
+    },
+
+    async "an answer to a deleted session or chat is refused, also when it was answered before"(ctx) {
+        const c = viewClient(ctx);
+        const { pi, task, chat, chatKey } = await epicChat(ctx, c);
+        const thread = (await liveSession(c, ctx.source, { prompt: "env", title: "Pricing" })).key;
+        const ask = async (from, to) => {
+            const asked = await agentRequest(from.relay, from.token, { type: "message_send", kind: "send", to, text: "which?", expects_reply: true });
+            assert.equal(asked.type, "message_sent", JSON.stringify(asked));
+            return asked.id;
+        };
+        const answer = (question) => agentRequest(pi.relay, pi.token, { type: "message_send", kind: "reply", question, text: "that" });
+        const askers = [
+            { from: await channelOf(c, chatKey), to: { kind: "child", child: { kind: "item", item: "#11" } }, refusal: "failed" },
+            { from: await channelOf(c, thread), to: { kind: "agent", agent: { kind: "session", session: task } }, refusal: "recipient_gone" },
+        ];
+        for (const asker of askers) {
+            asker.open = await ask(asker.from, asker.to);
+            asker.answered = await ask(asker.from, asker.to);
+            const replied = await answer(asker.answered);
+            assert.equal(replied.type, "message_sent", JSON.stringify(replied));
+            assert.equal((await answer(asker.answered)).refusal?.kind, "already_answered");
+            await until(() => deliveries(ctx, [replied.id]), ([state]) => state === "delivered", "the answer didn't arrive", 60000);
+        }
+        await idle(c, thread);
+        await c.req("session.stop", { session: thread });
+        await until(async () => (await c.reqRaw("session.delete", { session: thread })).ok, (ok) => ok, "the session wasn't deleted");
+        // The chat goes to History with its worker, and is deleted there.
+        const { workspace } = await idle(c, chatKey);
+        const check = await c.req("worker.delete_check", { path: workspace });
+        await c.req("worker.delete", { path: workspace, seen: check.seen });
+        await until(async () => (await c.reqRaw("chat.delete", { chat })).ok, (ok) => ok, "the chat wasn't deleted");
+        const refusals = async (which) => {
+            const kinds = [];
+            for (const asker of askers) kinds.push((await answer(asker[which])).refusal?.kind);
+            return kinds;
+        };
+        assert.deepEqual(await refusals("open"), askers.map((asker) => asker.refusal));
+        assert.deepEqual(await refusals("answered"), askers.map((asker) => asker.refusal));
+        c.close();
+    },
+
     async "a Task messages its Epic's chat: the chat is made, woken, and its agent sees who sent it"(ctx) {
         const c = viewClient(ctx);
         const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
@@ -626,7 +754,7 @@ let failed = 0;
 for (const [name, run] of Object.entries(tests)) {
     if (only.length && !only.some((o) => name.includes(o))) continue;
     const ctx = setup();
-    const daemon = await startDaemon(ctx);
+    ctx.daemon = await startDaemon(ctx);
     const t = Date.now();
     console.log(`run  ${name}`);
     try {
@@ -634,10 +762,10 @@ for (const [name, run] of Object.entries(tests)) {
         console.log(`ok   ${name} (${Date.now() - t} ms)`);
     } catch (e) {
         failed++;
-        console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 25).join("\n     ")}\n     daemon: ${daemon.err().slice(-2500)}`);
+        console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 25).join("\n     ")}\n     daemon: ${ctx.daemon.err().slice(-2500)}`);
     } finally {
-        daemon.kill("SIGTERM");
-        await daemon.exited;
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
     }
 }
 process.exit(failed ? 1 : 0);

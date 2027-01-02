@@ -241,8 +241,8 @@ const sql = (ctx, query) => execFileSync("sqlite3", [join(ctx.dir, "state/piton.
 
 /// The daemon's notices about session `key` that a recipient of `kind` gets: a chat, or a session.
 const notices = (ctx, key, kind = "chat") =>
-    JSON.parse(sql(ctx, "SELECT json_group_array(json_object('sender', json(sender), 'to', json(recipient), 'text', text)) FROM messages WHERE json_extract(kind, '$.kind') = 'notice'"))
-        .filter((m) => m.sender.about === key && m.to.kind === kind)
+    JSON.parse(sql(ctx, "SELECT json_group_array(json_object('sender', json(sender), 'to', iif(to_chat IS NULL, 'session', 'chat'), 'text', text)) FROM messages WHERE json_extract(kind, '$.kind') = 'notice'"))
+        .filter((m) => m.sender.about === key && m.to === kind)
         .map((m) => m.text);
 
 /// Epic #40's chat, idle, and requests as its pi.
