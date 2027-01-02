@@ -364,6 +364,8 @@ pub enum FloorItem {
     ControlSocket,
     /// The daemon's state folder: it holds trust decisions and the agent socket.
     StateFolder,
+    /// Piton's backups, wherever they are: they hold what the state folder does.
+    Backups,
     /// Configuration levels, pi's agent directories, protected files, and the folders on their way: they decide what
     /// later sessions may do.
     Configuration,
@@ -399,6 +401,7 @@ pub fn liftability(rule: &Rule, credentials: Credentials) -> Liftability {
         Target::Protected { .. } => Floor(FloorItem::Configuration),
         Target::GitControl { .. } => Liftable(LiftableDeny::GitControl),
         Target::FnoxDaemonSocket => Floor(FloorItem::FnoxDaemon),
+        Target::Backups => Floor(FloorItem::Backups),
         Target::Subpath { .. } | Target::Literal { .. } | Target::Prefix { .. } => match &rule.source {
             Source::NonoGroup { .. } => match credentials {
                 Credentials::Liftable => Liftable(LiftableDeny::Credential),
@@ -411,6 +414,7 @@ pub fn liftability(rule: &Rule, credentials: Credentials) -> Liftability {
                 PitonArea::SocketPath => Floor(FloorItem::AllowedSocket),
                 PitonArea::GitControl => Liftable(LiftableDeny::GitControl),
                 PitonArea::StateFolder => Floor(FloorItem::StateFolder),
+                PitonArea::Backups => Floor(FloorItem::Backups),
                 PitonArea::ControlSocket => Floor(FloorItem::ControlSocket),
                 PitonArea::PiCredentials => Floor(FloorItem::PiCredentials),
                 PitonArea::GitLogin => Floor(FloorItem::Credential),
@@ -641,6 +645,7 @@ fn denied_by(policy: &Policy, path: &Path, access: Access) -> Option<DeniedBy> {
             Liftability::Floor(
                 FloorItem::ControlSocket
                 | FloorItem::StateFolder
+                | FloorItem::Backups
                 | FloorItem::Configuration
                 | FloorItem::AllowedSocket
                 | FloorItem::PiCredentials
@@ -965,6 +970,9 @@ pub fn check_live(policy: &Policy, lift: &LiveLift, credentials: Credentials) ->
                 Target::GitControl { control } => control.checkouts.iter().any(|c| c.starts_with(path)),
                 // Its regex reaches any folder: a folder token could cover a socket of that name inside it.
                 Target::FnoxDaemonSocket => folder,
+                // Backups could be in any folder too, and that would end every folder's approval. They stay closed in an
+                // approved one: each companion leaves them out.
+                Target::Backups => false,
             };
             for rule in &policy.rules {
                 if rule.effect != Effect::Deny || !rule.access.iter().any(|a| accesses.contains(a)) {
@@ -992,7 +1000,8 @@ pub fn check_live(policy: &Policy, lift: &LiveLift, credentials: Credentials) ->
                                 | Target::Literal { .. }
                                 | Target::Prefix { .. }
                                 | Target::Protected { .. }
-                                | Target::GitControl { .. },
+                                | Target::GitControl { .. }
+                                | Target::Backups,
                             ) => format!("something in {} is closed by {source}", path.display()),
                         }));
                     }

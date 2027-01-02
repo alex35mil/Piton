@@ -662,6 +662,10 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.env.login_shell),
     )
     .described("Sessions start with your login shell's environment ($SHELL -l)"),
+    host("backups.folder", at(General, "Backups"), "Folder", Text, Live, null).described(
+        "Every day, Piton copies its own data into piton-backups in this folder, which has to exist. Empty: Piton's own \
+         folder",
+    ),
     host(
         PUSH_ENABLED,
         at(General, "Notifications"),

@@ -11,6 +11,10 @@
           "caption": "config.host.toml › [daemon]"
         },
         {
+          "title": "Backups",
+          "caption": "config.host.toml › [backups]"
+        },
+        {
           "title": "Notifications",
           "caption": "config.host.toml › [notifications.push]"
         }
@@ -280,6 +284,10 @@
           "caption": "config.host.toml › [daemon]"
         },
         {
+          "title": "Backups",
+          "caption": "config.host.toml › [backups]"
+        },
+        {
           "title": "Notifications",
           "caption": "config.host.toml › [notifications.push]"
         }
@@ -540,6 +548,10 @@
         {
           "title": "Daemon",
           "caption": "config.host.toml › [daemon]"
+        },
+        {
+          "title": "Backups",
+          "caption": "config.host.toml › [backups]"
         },
         {
           "title": "Notifications",

@@ -454,6 +454,10 @@ keep_awake = true         # hold the Mac awake while sessions are live; toggled 
                           # (put it in config.host.local.toml to keep toggles out of a dotfiles diff)
 login_shell = true        # base environment from `$SHELL -l`; the integrations' commands are found through its PATH
 
+[backups]
+# folder = "/Volumes/Backup"  # gets a copy of Piton's own data every day, in `piton-backups`; it has to exist.
+                          # Unset: Piton's own folder, ~/.local/state/piton ("Backups", below)
+
 [logging]
 default_level = "info"    # host logging level ("info" or "debug"); `piton logging` and the Mac app switch it
                           # until it expires or the daemon restarts
@@ -1932,8 +1936,9 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   and removed freely, but the folder itself can't be moved, deleted, or touched. So `touch .` fails there, and unpacking
   straight into it with a tool that also sets the folder's own time (`rsync -a x/ .`, `cp -Rp x/. .`, `tar` with a `./`
   entry) writes the files and then reports an error; `rsync -r`, `cp -R`, or a subfolder avoid it. Also the
-  daemon's state folder (except `logs/` for reading and `agent.sock`), the daemon's control socket, and the state
-  folder of a development daemon running beside it.
+  daemon's state folder (except `logs/` for reading and `agent.sock`), the daemon's control socket, the state
+  folder of a development daemon running beside it, and every folder called `piton-backups`, wherever it is
+  ("Backups", below).
 - **Closed to commands:** pi's credentials in its agent directory, `auth.json` (provider logins) and `mcp-auth.json`
   (MCP OAuth tokens), for reading and writing, in every sandbox a command runs in: bash calls, `!` commands, runs
   from pi's process, the environment tools at launch (`mise env`), and Git on a source checkout. pi's own process
@@ -2768,6 +2773,69 @@ arrive, and never exported. Delete it any time while the daemon is stopped: it's
   see the same host. Stop the daemon first. It refuses over a database that holds state, or a file that isn't
   a state database, unless forced. Over one from before the conversion it always refuses, and such an export can't be
   imported.
+
+#### Backups
+
+Your private items, plans, unsent prompts, and chats' memory are only in Piton's own folder. So Piton copies them once a day.
+
+**Recommended:** leave the setting as it is, and turn on Time Machine. Piton then keeps its copies in its own folder, for when
+the database is damaged or something was deleted, and Time Machine takes them to another disk with the rest of your files.
+
+**Without Time Machine,** choose a folder on another disk that only you use and that's formatted for the Mac (APFS), in
+Settings > General or in `config.host.toml`:
+
+```toml
+[backups]
+folder = "/Volumes/Backup"
+```
+
+- **What Piton does:**
+  - It copies its database, your items' files, chats' memory, the mockups agents showed you, and images in unsent prompts to
+    `<folder>/piton-backups/<this Piton's ID>/<date>/`. Several Macs can share a folder.
+  - It keeps the copies of the last seven days that have one, and one for each of the last five weeks. An old copy goes only
+    after a new one is complete, so none goes while backups fail or the Mac is off.
+  - When a backup fails, the session list says why, on every device, until one succeeds. Piton tries again every hour.
+  - Sandboxed sessions can't read or change anything in a folder called `piton-backups`, wherever it is. That goes for an
+    earlier folder too, and for sessions that already run when you choose another one.
+- **What it doesn't do:**
+  - **It doesn't copy pi's conversation files.** They're in pi's folder (`~/.pi/agent/sessions` unless you moved it). Back that up
+    too, as Time Machine does, like your projects and your configuration. What you and the agent wrote in chats' earlier
+    sessions is in Piton's database as well, for searching, and so in the copies.
+  - **It doesn't make the folder you choose.** When the disk isn't connected, that day's backup fails.
+  - **It doesn't encrypt the copies.** Whoever has the disk, or can open the shared or synced folder, can read them. Use an
+    encrypted disk, and a synced folder only if that service may have your plans.
+  - **It closes only folders with that name.** Don't rename `piton-backups`, and don't copy a backup to where agents can read.
+    A session on the host can read everything you can.
+  - **It doesn't clean up a folder you no longer use.** Delete `piton-backups` there yourself.
+
+macOS may ask once, on the Mac, whether Piton may use another disk or iCloud Drive. Until you answer, there's no backup.
+
+**To restore one,** on the Mac it was made on:
+
+1. Send or clear the prompts you haven't sent, on each of your devices. Otherwise, one could end up in another chat later.
+2. Put the copy's folder into a variable, and stop Piton. This ends every session:
+
+   ```sh
+   copy=~/.local/state/piton/piton-backups/<ID>/<date>
+   piton service uninstall
+   ```
+3. Replace the database, move the files there are now out of the way, and bring the copy's back. Without the second step, a
+   new chat could get the memory of one that's gone. A message that one of the folders isn't there is fine:
+
+   ```sh
+   piton state import "$copy/piton.db" --force
+   cd ~/.local/state/piton
+   before=before-restore-$(date +%s) && mkdir $before
+   mv attachments chats previews work-files $before/
+   cp -R "$copy"/{attachments,chats,previews,work-files} .
+   piton service install
+   ```
+4. Delete the `before-restore-…` folder once you have what you need.
+
+Everything Piton itself knows is then as it was that day, and what came after is gone. Conversations stay as they are. Sessions
+that ran when the copy was made start again, and messages that waited then are sent. If you moved a project after that day, run
+`piton project move` for it again; Piton doesn't find its earlier conversations by itself then. When the import is refused because of
+a `piton.db-wal` whose database is gone, move that file out of the folder and run step 3 again.
 
 ## MCP server
 

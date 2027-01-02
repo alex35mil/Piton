@@ -20,7 +20,16 @@ export async function limitsOf(channel: Channel): Promise<SandboxLimits> {
 
 /** The profile's source; its parameter `DEVICES` is the session's device set. */
 export function profile(limits: SandboxLimits): string {
-    const closed = limits.closed_to_reading.map(({ kind, path }) => `(${kind} ${JSON.stringify(path)})`)
+    const closed = limits.closed_to_reading.map((rule) => {
+        switch (rule.kind) {
+            case "subpath":
+            case "literal":
+            case "prefix":
+                return `(${rule.kind} ${JSON.stringify(rule.path)})`
+            case "regex":
+                return `(regex #"${rule.pattern}")`
+        }
+    })
     const reads = "file-read-data file-read-xattr"
     return [
         "(version 1)",

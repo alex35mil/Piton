@@ -840,9 +840,11 @@ fn every_place_that_changes_files_is_known() {
     /// A checkout's files as Git has them, when it's updated.
     const AS_GIT_HAS_THEM: [(&str, usize); 1] = [("project/update.rs", 4)];
     /// Files of Piton's own, in its folders, pi's, or the temporary one.
-    const NEVER_A_PROJECTS: [(&str, usize); 36] = [
+    const NEVER_A_PROJECTS: [(&str, usize); 37] = [
         ("agent/lift.rs", 2),
         ("agent/socket.rs", 1),
+        // Copies of the daemon's state, in the folder the user chose for them.
+        ("backups/mod.rs", 5),
         ("browser/install.rs", 4),
         ("browser/mod.rs", 3),
         ("browser/process.rs", 2),

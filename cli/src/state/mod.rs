@@ -116,7 +116,7 @@ pub use self::{
     relations::StatusPublication,
     sessions::check_draft,
     trackers::Declined,
-    transfer::{check, export, import, read_local_file, read_trust, read_workers},
+    transfer::{NamedFiles, check, check_copy, export, import, read_local_file, read_trust, read_workers},
     trust::{Decision, TrustAnswer, TrustKey, TrustRecord, TrustRow},
 };
 
@@ -146,6 +146,8 @@ pub enum StateError {
     Exists { path: PathBuf },
     #[error("{path} doesn't exist: this host has no state yet")]
     Missing { path: PathBuf },
+    #[error("{path} is damaged: {reason}")]
+    Damaged { path: PathBuf, reason: String },
     #[error("{path}: {reason}")]
     Encoding { path: PathBuf, reason: String },
     /// A pi file is in one chat's chain at most.

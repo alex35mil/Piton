@@ -413,9 +413,16 @@ export default async function (pi: ExtensionAPI) {
             const lib = process.env.PITON_FAUX_LIFT_LIB;
             if (!lib) return { content: [{ type: "text", text: "no lift library" }], details: {} };
             const { lift } = await import(lib);
-            const target = String(params.path);
-            const outcome = await lift([{ kind: "write", path: target }], "test write", async () => {
-                fs.writeFileSync(target, "lifted");
+            // `<folder>::<file>`: the folder is asked for, the file written.
+            const [asked, target = asked] = String(params.path).split("::");
+            let wrote = "";
+            const outcome = await lift([{ kind: "write", path: asked }], "test write", async () => {
+                try {
+                    fs.writeFileSync(target, "lifted");
+                    wrote = "written";
+                } catch (error) {
+                    wrote = String(error);
+                }
             });
             let after = "open";
             try {
@@ -423,7 +430,7 @@ export default async function (pi: ExtensionAPI) {
             } catch {
                 after = "closed";
             }
-            const text = JSON.stringify({ outcome: outcome.kind, after });
+            const text = JSON.stringify({ outcome: outcome.kind, wrote, after });
             return { content: [{ type: "text", text }], details: {} };
         },
     });

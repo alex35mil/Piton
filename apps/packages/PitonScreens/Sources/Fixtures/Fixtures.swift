@@ -358,10 +358,23 @@ enum Fixtures {
             preconditionFailure("daemon.json isn't a daemon line")
         }
         state["keyboard_shortcuts"] = []
+        state["backup_problem"] = .null
         state["status_labels"] = statusLabels()
         state["settings"] = .array(settings(state["settings"]?.array ?? []))
         line["state"] = .object(state)
         return .object(line)
+    }()
+
+    /// The day's backup failed.
+    static let backupFailed: FixtureData = {
+        var data = app()
+        if case .object(var line) = data.daemon, case .object(var state)? = line["state"] {
+            state["backup_problem"] =
+                "Today's backup in /Volumes/Backup failed: the folder isn't there. The last one there is from 2027-01-01"
+            line["state"] = .object(state)
+            data.daemon = .object(line)
+        }
+        return data
     }()
 
     /// Piton's word for each status, or `all` for every one.

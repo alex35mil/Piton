@@ -382,10 +382,12 @@ describe("the apps' sandbox", () => {
             closed_to_reading: [
                 { kind: "subpath", path: "/opt/secrets" },
                 { kind: "prefix", path: "/opt/env-" },
+                { kind: "regex", pattern: "/[nN]ame(/|$)" },
             ],
         })
         assert.ok(
-            closed.includes('(subpath "/opt/secrets") (prefix "/opt/env-")') && closed.includes("(deny network*)"),
+            closed.includes('(subpath "/opt/secrets") (prefix "/opt/env-") (regex #"/[nN]ame(/|$)")') &&
+                closed.includes("(deny network*)"),
         )
         const open = profile({ network: "open", listening: "open", closed_to_reading: [] })
         assert.ok(!open.includes("(deny network*)") && !open.includes("network-inbound"))

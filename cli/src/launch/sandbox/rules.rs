@@ -51,6 +51,9 @@ pub enum Target {
     /// Every path whose last component is fnox's daemon socket name (`launch::fnox::DaemonSocket::NAME_REGEX`),
     /// anywhere.
     FnoxDaemonSocket,
+    /// Every folder of Piton's backups and what's in it, anywhere, by its name (`backups::NAME_REGEX`): the user may choose
+    /// another place while sessions run, and the copies in the earlier one stay.
+    Backups,
 }
 
 impl Target {
@@ -62,7 +65,8 @@ impl Target {
             | Target::Prefix { .. }
             | Target::Protected { .. }
             | Target::GitControl { .. }
-            | Target::FnoxDaemonSocket => true,
+            | Target::FnoxDaemonSocket
+            | Target::Backups => true,
         }
     }
 
@@ -70,7 +74,7 @@ impl Target {
     pub(super) fn path(&self) -> Option<&Path> {
         match self {
             Target::Subpath { path } | Target::Literal { path } | Target::Prefix { path } => Some(path),
-            Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket => None,
+            Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket | Target::Backups => None,
         }
     }
 
@@ -91,6 +95,7 @@ impl Target {
             .closes(path),
             Target::GitControl { control } => control.covers(path),
             Target::FnoxDaemonSocket => is_fnox_daemon_socket(path),
+            Target::Backups => crate::backups::holds(path),
         }
     }
 }
@@ -815,7 +820,19 @@ impl Policy {
                 },
             };
             let mut push = |text: String| out.push(marked(text, liftable));
+            let regex = match &rule.target {
+                Target::FnoxDaemonSocket => Some(crate::launch::fnox::DaemonSocket::NAME_REGEX),
+                Target::Backups => Some(crate::backups::NAME_REGEX),
+                Target::Subpath { .. }
+                | Target::Literal { .. }
+                | Target::Prefix { .. }
+                | Target::Protected { .. }
+                | Target::GitControl { .. } => None,
+            };
             let filter = |path: &Path, network: bool| -> Result<String, String> {
+                if let Some(regex) = regex {
+                    return Ok(format!("(regex #\"{regex}\")"));
+                }
                 let p = escape(path)?;
                 Ok(match (&rule.target, network) {
                     (Target::Subpath { .. }, _) => format!("(subpath \"{p}\")"),
@@ -828,13 +845,16 @@ impl Policy {
                             path.display()
                         ));
                     }
-                    (Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket, _) => {
-                        unreachable!("protected, Git control, and fnox daemon socket rules are emitted whole")
+                    (Target::Protected { .. } | Target::GitControl { .. }, _) => {
+                        unreachable!("protected and Git control rules are emitted whole")
                     }
+                    (Target::FnoxDaemonSocket | Target::Backups, _) => unreachable!("closed by a name, not a path"),
                 })
             };
             let path = match &rule.target {
-                Target::Subpath { path } | Target::Literal { path } | Target::Prefix { path } => path,
+                Target::Subpath { path } | Target::Literal { path } | Target::Prefix { path } => path.as_path(),
+                // `filter` has their name.
+                Target::FnoxDaemonSocket | Target::Backups => Path::new("/"),
                 Target::Protected { source, checkout } => {
                     // Write denies only: everything else of a protected file follows the other rules.
                     let roots = ProtectedRoots {
@@ -847,23 +867,6 @@ impl Policy {
                 Target::GitControl { control } => {
                     // Write denies only, like the protected files.
                     control.seatbelt_rules().into_iter().for_each(&mut push);
-                    continue;
-                }
-                Target::FnoxDaemonSocket => {
-                    let filter = format!("(regex #\"{}\")", crate::launch::fnox::DaemonSocket::NAME_REGEX);
-                    for access in &rule.access {
-                        let operation = match access {
-                            Access::Read => "file-read-data",
-                            Access::Write => "file-write*",
-                            Access::Connect => "network-outbound",
-                            Access::Bind => "network-bind",
-                        };
-                        let effect = match rule.effect {
-                            Effect::Allow => "allow",
-                            Effect::Deny => "deny",
-                        };
-                        push(format!("({effect} {operation} {filter})"));
-                    }
                     continue;
                 }
             };
