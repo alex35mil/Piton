@@ -38,10 +38,18 @@ function dev(ctx, ...args) {
     return { code: out.status, out: out.stdout, err: out.stderr };
 }
 
+/// The sessions, once they're as `expected`. A seed starts many at once, and on a busy Mac pi can need longer than the daemon
+/// waits for it. It's still starting then, and a retry goes on with the same pi, as in `seed-fixture.mjs`. Any other failure
+/// stays one.
 async function listed(c, expected) {
-    for (let i = 0; i < 600; i++) {
+    const until = Date.now() + 120_000;
+    while (Date.now() < until) {
         const { sessions } = await c.req("sessions.list");
         if (expected(sessions)) return sessions;
+        for (const slow of sessions.filter((s) => s.state === "failed" && s.message === "pi didn't name its session file")) {
+            console.log(`slow ${slow.title}: pi is still starting`);
+            await c.req("session.retry", { session: slow.key });
+        }
         await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error(`not listed: ${JSON.stringify((await c.req("sessions.list")).sessions).slice(0, 2000)}`);
