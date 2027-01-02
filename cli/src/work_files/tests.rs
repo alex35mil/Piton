@@ -67,7 +67,17 @@ impl Fixture {
     }
 
     fn open_at(&self, place: &CheckoutPlace, folder: &str, limits: Limits) -> Result<WorkFolder, FolderRefusal> {
-        WorkFolder::open(place, &name(folder), &self.paths(), &Env::default(), limits)
+        let open = || WorkFolder::open(place, &name(folder), &self.paths(), &Env::default(), limits);
+        // Other tests make and remove folders above this one all the time.
+        for _ in 0..50 {
+            match open() {
+                Err(FolderRefusal::Refused {
+                    why: Refusal::Changing, ..
+                }) => std::thread::sleep(Duration::from_millis(20)),
+                opened => return opened,
+            }
+        }
+        open()
     }
 
     fn open_with(&self, limits: Limits) -> Result<WorkFolder, FolderRefusal> {

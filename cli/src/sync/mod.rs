@@ -37,6 +37,7 @@ pub use self::{
         Agreed, Change, ChangedBy, Decision, Edited, Field, Ours, Question, Reading, StatusRead, StatusWatch, Take,
         TrackerText, Value, Versions, decide,
     },
+    merge::merge,
     outgoing::{
         Answer, AnsweredText, Arrival, Created, Creation, Found, Resolved, SavedFor, ToCreate, ToWrite, Unchecked,
         Write,

@@ -43,14 +43,6 @@ mod trust;
     expect(dead_code, reason = "its callers come with the next Tasks of #1070")
 )]
 mod work;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "saving an item's documents and files (#1125) is the first use"
-    )
-)]
 mod work_files;
 mod xcode_app;
 

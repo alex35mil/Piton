@@ -143,6 +143,38 @@ it adds `/.piton/*.local.*` to the repository's `.git/info/exclude`, which no co
 Git, or a line of the repository's brings it back, nothing is written, and Piton says what to change. New workers get no copy of
 these files; Piton reads the source's.
 
+**Your items' work files.** When work on an item of Piton's own runs, its plans, notes, results, and designs are files in the project's
+`.piton/.local/work/P-12/`, where `P-12` is the item's number. Agents write them there, you can too, and Piton saves them. A second
+attempt at the item has its own folder inside, `attempt-2/`. Nothing starts work on such items yet.
+
+- **Recommended:** keep the project on your Mac's own disk, `.piton` and `.piton/.local` ordinary folders, and anything private outside
+  them. Then there's nothing to set up, and every session of the project can read what's in there.
+- **Markdown files (`.md`) are documents.** Piton keeps the last version, and every one it sees in between: it looks a tenth of a second after
+  a change, and again while changes go on. A version that's overwritten before that isn't kept.
+- **Of any other file, Piton keeps the newest version.**
+- **When you and an agent change one document,** the changes are put together line by line. If both changed the same lines, the document
+  shows the version that was saved first, the other is kept too, and the agent's file stays as it is until you choose.
+- **A file that's deleted stays in Piton.** When the whole folder is gone or emptied, for example after `git clean -fdx`, Piton writes its
+  files again the next time work on the item starts.
+- **Not saved:** `scratch/`, which is for experiments, and files or folders whose names start with a dot. Piton doesn't remove them either.
+- **Also not saved, with the reason in the daemon's log:** a file over 20 MB, what's past 1,000 files or 200 MB in one folder, a link, a file
+  with a second name (a hard link), and a `.md` file that isn't text. Split a large file, or keep it elsewhere.
+- **Only on a disk with Apple's file system (APFS),** which every Mac's own disk has. On an external disk with another one, or on a network folder,
+  nothing is saved. Move the project to your Mac's disk.
+- **Some `"deny"` lines in `[sandbox.filesystem]` stop the saving for a project:** one for its `.piton/.local` or something in it, and any
+  whose path goes through a link or has `..` in it, wherever that leads. Write the real folder there instead. The message names the line and
+  what to write.
+
+**Git must ignore that folder.** Project setup makes sure it does. In a project that never ran setup, Piton adds the line `/.piton/.local` to
+the repository's `.git/info/exclude` when work on an item starts there, and tells you once. No commit has that file. In a worker made before,
+it adds the same line, and the link to the project's work files, unless something else is in the link's place: then the work isn't
+opened there, and nothing is changed. Nothing is added when Git ignores the folder already, when the line wouldn't help, or when something in
+the folder is in Git.
+
+- **To undo it,** first move `.piton/.local` out of the checkout, since a commit could take it otherwise. Then remove the line `/.piton/.local` from
+  `.git/info/exclude`. Piton adds it again when work on an item starts there.
+- **To have it for everyone in the project,** put the line in `.gitignore` instead. Then Piton adds nothing.
+
 **Limits with work files and local settings.** Work files are what's in `.piton/.local/`; local settings are `.piton/*.local.*`.
 Piton refuses these cases before it changes anything, and the message names the file:
 

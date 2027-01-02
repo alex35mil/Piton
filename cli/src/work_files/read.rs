@@ -283,12 +283,13 @@ impl WorkFolder {
             let inside = joined(path, text);
             match self.entry(dir, text) {
                 Ok(Entry::Folder) => folders.push((text.to_string(), inside)),
-                Ok(Entry::File { size }) => match self.fits(size, pass.bytes, pass.listing.files.len()) {
+                Ok(Entry::File { size, changed }) => match self.fits(size, pass.bytes, pass.listing.files.len()) {
                     Ok(()) => {
                         pass.bytes += size;
                         pass.listing.files.push(ListedFile {
                             path: WorkPath(inside),
                             size,
+                            changed,
                         });
                     }
                     Err(why) => pass.listing.refuse(inside, why),
@@ -333,7 +334,10 @@ impl WorkFolder {
             Kind::Folder => Ok(Entry::Folder),
             Kind::File => {
                 one_name(&stat)?;
-                Ok(Entry::File { size: size(&stat) })
+                Ok(Entry::File {
+                    size: size(&stat),
+                    changed: (stat.st_ctime, stat.st_ctime_nsec),
+                })
             }
             Kind::Other(special) => Err(Refusal::NotAFile(special)),
         }
@@ -519,7 +523,7 @@ fn is_in(path: &str, folder: &str) -> bool {
 /// What a folder's entry is, when it can be taken.
 enum Entry {
     Folder,
-    File { size: u64 },
+    File { size: u64, changed: (i64, i64) },
 }
 
 enum Kind {

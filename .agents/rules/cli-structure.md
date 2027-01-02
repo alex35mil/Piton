@@ -40,7 +40,9 @@ every new file.
   `install.rs` getting one, `process.rs` what a running one needs; `daemon/browser.rs` is the one download for all and the daily
   look, `agent/browser.rs` the request and DevTools' messages, `session/task/browser.rs` where it runs), `notifications` (what the user's devices are told: what happened and its text, who is
   looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s), `work_files` (the files of an item's work folder, which agents
-  write: `read.rs` is the only way the daemon reads them; whether the user closed anything there is `launch/sandbox/closed.rs`).
+  write: `read.rs` is the only way the daemon reads them; whether the user closed anything there is `launch/sandbox/closed.rs`;
+  `document.rs` what's kept of them, documents with revisions and conflicts, and whose folder is whose, `contents.rs` the contents of other files;
+  `state/documents.rs` and `state/item_files.rs` the tables; `daemon/work_files/` the operations, with `saving.rs` one pass over a folder and `watching.rs` when one runs).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the
@@ -81,7 +83,7 @@ every new file.
   find a project. Which repository is in a folder, what trust and a project are kept for: `project/repository.rs`; the user's answers and
   whose local files are: `state/trust.rs`; what a start compares right before it goes on: `launch/folder_check.rs`, and how
   those are started there: `launch/basis.rs`. What Git must never pick up (work files in `.piton/.local/`, local settings):
-  `project/private_files.rs`, the only way to write one. The source's branch after shipping:
+  `project/private_files.rs`, the only way to write one (`private_files/work_folder.rs` several at once, and making an item's work folder ready). The source's branch after shipping:
   `project/update.rs` (the rules, which new workers share, and `Site`, the checkout they hold for), `daemon/source_updates.rs`, `agent/source_updates.rs`
   (the request and its question). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,

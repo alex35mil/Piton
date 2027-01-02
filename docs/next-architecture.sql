@@ -279,25 +279,26 @@ CREATE TABLE documents (           -- plan, notes, result, …: the host's recor
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL,
   project INTEGER NOT NULL,
-  attempt INTEGER,
-  delivery INTEGER,                                      -- a part's own result
-  kind TEXT NOT NULL CHECK (kind IN ('plan', 'notes', 'pending', 'result', 'report', 'design', 'other')),
-  name TEXT NOT NULL,                                    -- the file's name
+  attempt INTEGER NOT NULL,
+  delivery INTEGER,                                      -- a part's own result; with #1135
+  path TEXT NOT NULL,                                    -- in the attempt's work folder: plan.md, which says what it is
+  shown INTEGER NOT NULL,                                -- the revision it shows; a clashing one is newer and isn't shown
+  removed_at INTEGER,                                    -- its file was deleted; its revisions stay
   UNIQUE (id, item),
   UNIQUE (id, project),
   FOREIGN KEY (item, project) REFERENCES items (id, project),
   FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
   FOREIGN KEY (delivery, attempt) REFERENCES deliveries (id, attempt),
-  CHECK (delivery IS NULL OR attempt IS NOT NULL)
+  FOREIGN KEY (id, shown) REFERENCES document_revisions (document, number) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
-CREATE UNIQUE INDEX document_names ON documents (item, ifnull(attempt, 0), ifnull(delivery, 0), name);
+CREATE UNIQUE INDEX document_names ON documents (attempt, ifnull(delivery, 0), path);
 CREATE TABLE document_revisions (
   document INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
   number INTEGER NOT NULL,
   text TEXT NOT NULL,
-  by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'piton')),
+  by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'folder', 'piton')),   -- folder: found in the file, whoever wrote it; piton: two versions merged
   written_with TEXT,                                     -- the harness and model, for the signature when it's published
-  session INTEGER REFERENCES sessions (id),
+  session INTEGER REFERENCES sessions (id),              -- with #1133
   at INTEGER NOT NULL,
   PRIMARY KEY (document, number)
 ) STRICT, WITHOUT ROWID;
@@ -312,23 +313,21 @@ CREATE TABLE working_copies (      -- the revision a machine's file was written 
   FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
   FOREIGN KEY (document, revision) REFERENCES document_revisions (document, number) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
-CREATE TABLE document_conflicts (  -- the app and an agent changed the same lines; `ours` is what the document shows meanwhile
+CREATE TABLE document_conflicts (  -- the app and an agent changed the same lines; the document goes on showing its own revision
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   document INTEGER NOT NULL,
   project INTEGER NOT NULL,
-  base INTEGER NOT NULL,                                 -- the revision both started from
-  ours INTEGER NOT NULL,
-  theirs TEXT NOT NULL,                                  -- the other version, not a revision until it's chosen
+  base INTEGER,                                          -- the revision both started from; none: two new files
+  theirs INTEGER NOT NULL,                               -- the revision that isn't shown
   folder INTEGER,                                      -- where the other version was written; none: in an app
   found_at INTEGER NOT NULL,
   settled_at INTEGER,
   FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
   FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
   FOREIGN KEY (document, base) REFERENCES document_revisions (document, number) ON DELETE CASCADE,
-  FOREIGN KEY (document, ours) REFERENCES document_revisions (document, number) ON DELETE CASCADE,
-  CHECK (ours > base)
+  FOREIGN KEY (document, theirs) REFERENCES document_revisions (document, number) ON DELETE CASCADE
 ) STRICT;
-CREATE UNIQUE INDEX one_open_document_conflict ON document_conflicts (document, ifnull(folder, 0)) WHERE settled_at IS NULL;
+CREATE UNIQUE INDEX one_open_document_conflict ON document_conflicts (document, folder) WHERE settled_at IS NULL AND folder IS NOT NULL;
 
 CREATE TRIGGER working_copies_in_a_source BEFORE INSERT ON working_copies WHEN (SELECT kind FROM project_folders WHERE id = NEW.folder) = 'clone'
 BEGIN SELECT RAISE (ABORT, 'work files are in the source, not in a clone'); END;
@@ -339,18 +338,19 @@ CREATE TABLE item_files (          -- designs, images, and other files of the wo
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL,
   project INTEGER NOT NULL,
-  attempt INTEGER,
+  attempt INTEGER NOT NULL,
   path TEXT NOT NULL,                                    -- in the item's work folder: designs/a.html
   content TEXT NOT NULL,                                 -- the kept file's name: its SHA-256
   size INTEGER NOT NULL,
   at INTEGER NOT NULL,
+  removed_at INTEGER,                                    -- it was deleted; its content stays
   UNIQUE (id, project),
   FOREIGN KEY (item, project) REFERENCES items (id, project),
   FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
   CHECK (path <> '' AND '/' || path || '/' NOT LIKE '%/../%' AND path NOT LIKE '/%')
 ) STRICT;
-CREATE UNIQUE INDEX item_file_paths ON item_files (item, ifnull(attempt, 0), path);
-CREATE TABLE working_files (       -- the same for the other files, to tell a change on both sides
+CREATE UNIQUE INDEX item_file_paths ON item_files (attempt, path);
+CREATE TABLE working_files (       -- the same for the other files, to tell a change on both sides; with #1090, since on one machine only the folder changes them
   folder INTEGER NOT NULL,
   file INTEGER NOT NULL,
   project INTEGER NOT NULL,

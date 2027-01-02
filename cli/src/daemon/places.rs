@@ -446,7 +446,7 @@ impl Daemon {
     }
 
     /// The kept `source`, `project`'s when it's known whose it is.
-    fn source_of(&self, source: &Path, project: Option<ProjectId>) -> Result<CheckoutPlace, PlaceRefusal> {
+    pub(super) fn source_of(&self, source: &Path, project: Option<ProjectId>) -> Result<CheckoutPlace, PlaceRefusal> {
         match (CheckoutPlace::kept_source(source), project) {
             (Ok(place), None) => Ok(place),
             (Ok(place), Some(_)) => self.belongs(place, project),

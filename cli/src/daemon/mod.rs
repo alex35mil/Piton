@@ -55,6 +55,11 @@ mod titles;
 mod tracker;
 mod tracker_connections;
 mod watch;
+#[expect(
+    dead_code,
+    reason = "sessions of items (#1133) and the apps' items (#1140) are the first callers"
+)]
+mod work_files;
 mod worker_deletions;
 mod workers;
 
@@ -188,6 +193,8 @@ pub struct Daemon {
     attachments: crate::session::attachments::Store,
     /// Previews' pages, as files in the state folder (`previews`).
     preview_files: crate::previews::Files,
+    /// Items' work folders: saving what agents write there.
+    work_files: work_files::WorkFiles,
     /// Held while a preview's drafts go to an agent (`preview_comments`).
     comment_sends: tokio::sync::Mutex<()>,
     /// The tracker's and forge's tokens, in memory only (`tracker/tokens.rs`).
@@ -391,10 +398,12 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     }
     let state = crate::state::State::open(&config.state_db())?;
     let host_id = state.host_id()?;
+    let state = Arc::new(Mutex::new(state));
     crate::log!("state: {} (host {host_id})", config.state_db().display());
     let app_settings = crate::apps::SettingsSnapshot::new(&config.paths, &integrations);
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
     let preview_files = crate::previews::Files::new(&config.state_dir());
+    let work_files = work_files::WorkFiles::new(state.clone(), &config.state_dir());
     let versions = crate::browser::Versions::new(&config.state_dir());
     let list_changed = tokio::sync::broadcast::channel(64).0;
     let daemon = Arc::new(Daemon {
@@ -412,7 +421,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         list_changed,
         local_notifications: tokio::sync::broadcast::channel(64).0,
         host_id,
-        state: Arc::new(Mutex::new(state)),
+        work_files,
+        state,
         logging_changed: Arc::new(Notify::new()),
         agent_tokens: Arc::new(crate::agent::Tokens::default()),
         worker_locks: workers::SourceLocks::default(),
@@ -462,6 +472,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();
     daemon.start_indexing();
+    daemon.follow_work_files();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(credentials::forget_unused_tokens(daemon.clone()));

@@ -5,15 +5,26 @@
 //! folder the user closed anything in. How, and why
 //! each step is needed: `read` and "Reading work folders" in docs/design.md.
 //!
+//! What's kept of what it finds is `document` (Markdown, with its revisions) and `contents` (other files).
+//!
 //! Reading blocks: call it from a blocking task.
 
+mod contents;
+mod document;
 mod read;
 #[cfg(test)]
 mod tests;
 
 use std::{fmt, path::PathBuf};
 
-pub use self::read::WorkFolder;
+pub use self::{
+    contents::{ContentId, Contents},
+    document::{
+        AttemptFolder, ConflictId, Document, DocumentConflict, DocumentId, DocumentRevision, Edited, Fit, FoundIn,
+        ItemFile, KeptAs, RevisionBy, RevisionNumber, SCRATCH, SeenConflict, WORK, attempt_name, fit,
+    },
+    read::WorkFolder,
+};
 use crate::project::place::PlaceRefusal;
 
 /// How much one pass over a folder takes: the life of one [`WorkFolder`].
@@ -91,6 +102,8 @@ pub struct Listing {
 pub struct ListedFile {
     pub path: WorkPath,
     pub size: u64,
+    /// When it was last changed in any way, as the file system says: seconds and nanoseconds.
+    pub changed: (i64, i64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

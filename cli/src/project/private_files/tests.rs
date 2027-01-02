@@ -783,7 +783,7 @@ fn gits_own_files_are_known() {
 }
 
 /// The calls that write, replace, remove, rename, copy, or link a file: the system's, and this crate's own writers.
-const CHANGES: [&str; 23] = [
+const CHANGES: [&str; 24] = [
     "write_file(",
     "write_approved(",
     "remove_entry(",
@@ -805,6 +805,7 @@ const CHANGES: [&str; 23] = [
     "remove_dir(",
     "hard_link(",
     "fs::symlink(",
+    "symlinkat(",
     "set_len(",
     "NamedTempFile",
 ];
@@ -826,19 +827,20 @@ fn changes_in(code: &str) -> usize {
 #[test]
 fn every_place_that_changes_files_is_known() {
     /// Goes through this module, or asks it first.
-    const ASKS: [(&str, usize); 7] = [
+    const ASKS: [(&str, usize); 8] = [
         ("agent/save.rs", 2),
         ("agent/write.rs", 8),
         ("config/write/edit.rs", 4),
         ("config/write/entries.rs", 1),
         ("project/private_files.rs", 8),
+        ("project/private_files/work_folder.rs", 2),
         ("project/worker.rs", 7),
         ("session/task/protected_writes.rs", 3),
     ];
     /// A checkout's files as Git has them, when it's updated.
     const AS_GIT_HAS_THEM: [(&str, usize); 1] = [("project/update.rs", 4)];
     /// Files of Piton's own, in its folders, pi's, or the temporary one.
-    const NEVER_A_PROJECTS: [(&str, usize); 33] = [
+    const NEVER_A_PROJECTS: [(&str, usize); 34] = [
         ("agent/lift.rs", 2),
         ("agent/socket.rs", 1),
         ("browser/install.rs", 4),
@@ -878,6 +880,8 @@ fn every_place_that_changes_files_is_known() {
         ("setup/service.rs", 6),
         ("state/db.rs", 2),
         ("state/transfer.rs", 4),
+        // What is kept of agents' files, in its state folder.
+        ("work_files/contents.rs", 3),
     ];
     /// What a project's app build makes, in its build folder.
     const BUILDS: [(&str, usize); 5] = [
@@ -2774,4 +2778,253 @@ fn no_link_below_the_approved_folder_is_followed() {
     symlink(&project.outside, dotfiles.join("a")).unwrap();
     assert!(file.write(approved).is_err());
     assert_eq!(std::fs::read_dir(project.outside.join("b")).unwrap().count(), 0);
+}
+
+/// Two work files of a setup's project, one with an accent in its name.
+const TOGETHER: [&str; 2] = ["work/P-1/plan.md", "work/P-1/designs/re\u{301}sume.md"];
+
+fn together(content: &[u8]) -> [WorkFileWrite<'_>; 2] {
+    TOGETHER.map(|path| WorkFileWrite {
+        path,
+        content,
+        over: Over::Exactly(None),
+    })
+}
+
+impl Setup {
+    /// Whether a real `git add -A` stages what `file` holds now, in any of the repositories, however it ends.
+    fn takes(&self, file: &Path) -> bool {
+        for args in &self.first {
+            git(args, &[]).unwrap();
+        }
+        let hash = git(&[], &["hash-object", "--no-filters", &file.to_string_lossy()]).unwrap();
+        self.adds.iter().any(|(repository, _)| {
+            let _ = git(repository, &["add", "-A"]);
+            git(repository, &["ls-files", "--stage"]).is_ok_and(|listed| listed.contains(hash.trim()))
+        })
+    }
+}
+
+/// In every setup, several work files written with one question to Git come to what each comes to alone, and a real
+/// `git add -A` stages none of them.
+#[test]
+fn files_written_together_are_checked_like_single_ones() {
+    let (mut wrong, mut written_in) = (Vec::new(), 0);
+    for (what, _, make) in setups() {
+        let alone = TOGETHER.map(|path| {
+            let disk = Disk::new();
+            let setup = make(&disk);
+            let place = CheckoutPlace::kept_source(&setup.source);
+            place.is_ok_and(|place| PrivateFile::work_file(&place, path).is_ok_and(|file| write(&file).is_ok()))
+        });
+        let disk = Disk::new();
+        let setup = make(&disk);
+        let before = everything(&disk.root);
+        let content = format!("private: {what}").into_bytes();
+        let Ok(place) = CheckoutPlace::kept_source(&setup.source) else {
+            assert_eq!(alone, [false, false], "{what}");
+            continue;
+        };
+        let right = match write_work_files(&place, &together(&content)) {
+            Ok(outcomes) => {
+                written_in += 1;
+                let file = setup.source.join(SHARED_PATH).join(TOGETHER[0]);
+                alone == [true, true] && outcomes.iter().all(|outcome| outcome.is_ok()) && !setup.takes(&file)
+            }
+            Err(_) => alone != [true, true] && everything(&disk.root) == before,
+        };
+        if !right {
+            wrong.push(format!("{what}: alone {alone:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    assert!(written_in > 20, "{written_in}");
+}
+
+/// In every setup, a folder that was opened is one where a real `git add -A` stages nothing an agent writes. Refused, no file
+/// changed.
+#[test]
+fn an_opened_work_folder_is_left_out_of_git() {
+    let (mut wrong, mut opened, mut lines) = (Vec::new(), 0, 0);
+    for (what, _, make) in setups() {
+        let disk = Disk::new();
+        let setup = make(&disk);
+        let before = everything(&disk.root);
+        let Ok(place) = CheckoutPlace::kept_source(&setup.source) else {
+            continue;
+        };
+        let right = match open_work_folder(&place, "work/P-1") {
+            Ok(added) => {
+                opened += 1;
+                lines += added.len();
+                let file = setup.source.join(SHARED_PATH).join("work/P-1/plan.md");
+                std::fs::write(&file, format!("private: {what}")).unwrap();
+                let again = open_work_folder(&place, "work/P-1").unwrap();
+                again.is_empty() && !setup.takes(&file)
+            }
+            Err(_) => everything(&disk.root) == before,
+        };
+        if !right {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    assert!(opened > 20 && lines > 5, "{opened} opened, {lines} lines");
+}
+
+#[test]
+fn files_written_together_stand_for_themselves() {
+    let project = Project::new();
+    let place = CheckoutPlace::kept_worker(&project.source, "fix").unwrap();
+    let image = b"\x89PNG\x00\xff";
+    let outcomes = write_work_files(&place, &together(image)).unwrap();
+    assert!(outcomes.iter().all(|outcome| outcome.is_ok()));
+    for path in TOGETHER {
+        assert_eq!(std::fs::read(project.local(path)).unwrap(), image);
+    }
+    project.nothing_elsewhere();
+    // Somebody changed one: it stays, and the other is written.
+    std::fs::write(project.local(TOGETHER[0]), "theirs").unwrap();
+    let writes = TOGETHER.map(|path| WorkFileWrite {
+        path,
+        content: b"ours",
+        over: Over::Anything,
+    });
+    let writes = [
+        WorkFileWrite {
+            over: Over::Exactly(Some("before")),
+            ..writes[0]
+        },
+        writes[1],
+    ];
+    let outcomes = write_work_files(&place, &writes).unwrap();
+    assert!(matches!(outcomes[0], Err(WriteFailed::Edited { .. })) && outcomes[1].is_ok());
+    assert_eq!(std::fs::read_to_string(project.local(TOGETHER[0])).unwrap(), "theirs");
+    assert_eq!(std::fs::read_to_string(project.local(TOGETHER[1])).unwrap(), "ours");
+    // One that's refused by its name keeps all of them from being written.
+    let named = WorkFileWrite {
+        path: "work/P-1/.gitignore",
+        ..writes[1]
+    };
+    assert!(write_work_files(&place, &[writes[1], named]).is_err());
+    project.nothing_elsewhere();
+}
+
+/// The rule goes, or the folder is swapped for a link outside, once the contents are on disk.
+#[test]
+fn a_change_while_files_are_written_together_is_noticed() {
+    let project = Project::new();
+    let place = CheckoutPlace::kept_source(&project.source).unwrap();
+    let rules = project.source.join(".gitignore");
+    let kept = std::fs::read(&rules).unwrap();
+    let written = work_folder::write_together(&place, &together(SECRET.as_bytes()), &mut || {
+        std::fs::write(&rules, "").unwrap();
+        project.git_has_nothing();
+    });
+    assert!(written.is_err());
+    std::fs::write(&rules, kept).unwrap();
+    let work = project.local("work");
+    let written = work_folder::write_together(&place, &together(SECRET.as_bytes()), &mut || {
+        std::fs::rename(&work, project.disk.root.join("away")).unwrap();
+        symlink(&project.outside, &work).unwrap();
+    });
+    assert!(written.is_err());
+    assert_eq!(std::fs::read_dir(&project.outside).unwrap().count(), 0);
+}
+
+/// The line is for who starts work on an item. Any other write of a work file still only says that it's missing.
+#[test]
+fn only_opening_adds_the_work_files_rule() {
+    let project = Project::without_rules();
+    let exclude = |checkout: &Path| std::fs::read_to_string(checkout.join(".git/info/exclude")).unwrap_or_default();
+    let before = exclude(&project.source);
+    assert!(matches!(refused(&project.plan()), Exposure::NotIgnored { .. }));
+    let place = CheckoutPlace::kept_source(&project.source).unwrap();
+    assert!(write_work_files(&place, &together(b"x")).is_err());
+    assert_eq!(exclude(&project.source), before);
+    let added = open_work_folder(&place, "work/P-1").unwrap();
+    assert_eq!((added.len(), added[0].rule), (1, Rule::WorkFiles));
+    assert_eq!(exclude(&project.source).lines().last(), Some(WORK_FILES_RULE));
+    write(&project.plan()).unwrap();
+    // Something of it is in Git already: a line wouldn't change that.
+    run(&project.source, &["add", "-f", ".piton/.local/work/P-1/plan.md"]);
+    std::fs::write(project.source.join(".git/info/exclude"), "").unwrap();
+    let refused = open_work_folder(&place, "work/P-1");
+    assert!(
+        matches!(refused, Err(WriteFailed::Exposed(Exposure::InGit { .. }))),
+        "{refused:?}"
+    );
+    assert_eq!(exclude(&project.source), "");
+}
+
+/// Neither repository has the line, and something else is in the worker's link's place: what can be seen before the first change
+/// refuses before it. When only the last step fails, the lines that were added are said.
+#[test]
+fn a_refused_opening_from_a_worker_changes_nothing() {
+    let project = Project::without_rules();
+    let link = project.worker.join(SHARED_PATH);
+    std::fs::remove_file(&link).unwrap();
+    std::fs::create_dir(&link).unwrap();
+    std::fs::write(link.join("own"), "own").unwrap();
+    let place = CheckoutPlace::kept_worker(&project.source, "fix").unwrap();
+    let before = everything(&project.disk.root);
+    let refused = open_work_folder(&place, "work/P-1");
+    assert!(
+        matches!(refused, Err(WriteFailed::Exposed(Exposure::NotLinked { .. }))),
+        "{refused:?}"
+    );
+    assert!(everything(&project.disk.root) == before);
+    // The worker's Git has something at the link's place.
+    run(&project.worker, &["add", "-f", ".piton/.local/own"]);
+    std::fs::remove_dir_all(&link).unwrap();
+    let before = everything(&project.disk.root);
+    let refused = open_work_folder(&place, "work/P-1");
+    assert!(
+        matches!(refused, Err(WriteFailed::Exposed(Exposure::InGit { .. }))),
+        "{refused:?}"
+    );
+    assert!(everything(&project.disk.root) == before);
+}
+
+/// A worker from before the project had work files: neither the line nor the link.
+#[test]
+fn opening_from_a_worker_gives_it_the_line_and_the_link() {
+    let project = Project::without_rules();
+    let link = project.worker.join(SHARED_PATH);
+    std::fs::remove_dir_all(project.worker.join(PITON_DIR)).unwrap();
+    std::fs::remove_dir_all(project.source.join(PITON_DIR)).unwrap();
+    let place = CheckoutPlace::kept_worker(&project.source, "fix").unwrap();
+    let added = open_work_folder(&place, "work/P-1").unwrap();
+    let files: Vec<&Path> = added.iter().map(|added| added.file.as_path()).collect();
+    let exclude = |checkout: &Path| checkout.join(".git/info/exclude");
+    assert_eq!(files, [exclude(&project.source), exclude(&project.worker)]);
+    assert_eq!(std::fs::read_link(&link).unwrap(), project.source.join(SHARED_PATH));
+    std::fs::write(link.join("work/P-1/plan.md"), SECRET).unwrap();
+    assert_eq!(std::fs::read_to_string(project.local(PLAN)).unwrap(), SECRET);
+    project.git_has_nothing();
+    run(&project.worker, &["add", "-A"]);
+    assert_eq!(run(&project.worker, &["ls-files", "--cached"]), "");
+    assert_eq!(open_work_folder(&place, "work/P-1").unwrap(), []);
+    // Something else in the link's place stays as it is, and the work isn't opened.
+    for folder in [true, false] {
+        std::fs::remove_file(&link)
+            .or_else(|_| std::fs::remove_dir_all(&link))
+            .unwrap();
+        match folder {
+            true => {
+                std::fs::create_dir(&link).unwrap();
+                std::fs::write(link.join("own"), "own").unwrap();
+            }
+            false => symlink(&project.outside, &link).unwrap(),
+        }
+        let refused = open_work_folder(&place, "work/P-1");
+        assert!(
+            matches!(refused, Err(WriteFailed::Exposed(Exposure::NotLinked { .. }))),
+            "{refused:?}"
+        );
+        match folder {
+            true => assert_eq!(std::fs::read_to_string(link.join("own")).unwrap(), "own"),
+            false => assert_eq!(std::fs::read_link(&link).unwrap(), project.outside),
+        }
+    }
 }

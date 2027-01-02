@@ -499,4 +499,40 @@ await runCases({
         await until(async () => (await entry(next, after)).state === "live", "it isn't live after a restart");
         next.close();
     },
+
+    // An item's work folder is found by its project, in the source that is the project's now. Nothing starts work on an item yet,
+    // so its rows are put in by hand.
+    async "an item's work files are saved over restarts, and not for another project"(ctx) {
+        await trust(ctx);
+        const c = viewClient(socket(ctx));
+        const project = await projectID(c, ctx.source);
+        c.close();
+        const folder = join(ctx.source, ".piton/.local/work/P-7");
+        const plan = join(folder, "plan.md");
+        const db = (query) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", join(ctx.dir, "state/piton.db"), query]).toString().trim();
+        const texts = () => db("SELECT group_concat(text, '|') FROM (SELECT text FROM document_revisions ORDER BY number)");
+        await ctx.restart(() => {
+            db(`INSERT INTO items (id, project, number, kind, title, state, rank, created_at, updated_at) VALUES (1, ${project}, 7, 'task', 'Fix', 'in_progress', 'n', 1, 1);
+                INSERT INTO attempts (item, project, number, stage, started_at) VALUES (1, ${project}, 1, 'planning', 1)`);
+            mkdirSync(folder, { recursive: true });
+            writeFileSync(plan, "before");
+        });
+        await until(() => texts() === "before", "a change from before the start isn't saved");
+        writeFileSync(plan, "while");
+        await until(() => texts() === "before|while", "a change while it runs isn't saved");
+        writeFileSync(plan, "last");
+        await ctx.restart(undefined, "SIGKILL");
+        await until(() => texts() === "before|while|last", "a change right before the daemon ended isn't saved");
+        // Another project's checkout is at the source: its files aren't the item's.
+        await ctx.restart(() => {
+            renameSync(ctx.source, join(ctx.dir, "away"));
+            repository(ctx.source);
+            // Without a history, nobody could tell it from the project's own.
+            git(ctx.source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "theirs");
+            mkdirSync(folder, { recursive: true });
+            writeFileSync(plan, "theirs");
+        });
+        await sleep(1500);
+        assert.equal(texts(), "before|while|last");
+    },
 }, runWorker);

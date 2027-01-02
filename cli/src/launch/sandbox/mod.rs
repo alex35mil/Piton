@@ -6,10 +6,6 @@
 //! sandboxes itself and becomes pi. The daemon is never sandboxed.
 
 mod apply;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "only `work_files` asks, which has no use yet (#1125)")
-)]
 mod closed;
 mod git_login;
 pub mod grant;
