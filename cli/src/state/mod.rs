@@ -24,6 +24,7 @@
 //! - [`previews`]: what sessions' agents showed the user.
 //! - [`preview_comments`]: the user's comments on it.
 //! - [`project_apps`]: the project apps that run, and the ones the user always allows on the host.
+//! - [`project_moves`]: what changes when the user moved a project to another folder.
 //! - [`trackers`]: projects' connections to trackers, the issues known through them, and items' copies there.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
@@ -66,6 +67,7 @@ mod preview_comments;
 mod previews;
 mod processes;
 mod project_apps;
+mod project_moves;
 mod projects;
 mod relations;
 mod sessions;
@@ -92,6 +94,7 @@ pub use self::{
     devices::NotifiedDevice,
     preview_comments::Added,
     project_apps::KeptProjectApp,
+    project_moves::{InUse, MovedProject},
     projects::FoundSource,
     relations::StatusPublication,
     sessions::check_draft,

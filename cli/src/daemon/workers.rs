@@ -31,7 +31,7 @@ pub struct SourceLocks(std::sync::Mutex<HashMap<ProjectId, Arc<tokio::sync::Mute
 
 impl SourceLocks {
     /// Waits for the lock of `project`'s source: held for a whole creation or update there.
-    async fn hold(&self, project: ProjectId) -> tokio::sync::OwnedMutexGuard<()> {
+    pub(super) async fn hold(&self, project: ProjectId) -> tokio::sync::OwnedMutexGuard<()> {
         let slot = lock(&self.0).entry(project).or_default().clone();
         slot.lock_owned().await
     }

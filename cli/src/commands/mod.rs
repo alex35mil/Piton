@@ -9,6 +9,7 @@ mod control;
 mod dev;
 mod logging;
 mod mcp;
+mod project;
 mod sandbox;
 mod sessions;
 mod tracker;
@@ -157,6 +158,11 @@ enum Cmd {
     Agreements {
         #[usage(subcommand)]
         action: AgreementsAction,
+    },
+    /// A project Piton knows.
+    Project {
+        #[usage(subcommand)]
+        action: ProjectAction,
     },
     /// The project's connection to its tracker (`[tracker]`): what comes in from it, and whether new items are shared.
     Tracker {
@@ -324,6 +330,19 @@ enum AgreementsAction {
     Deny { id: String, workspace: Option<PathBuf> },
     /// Forget your answers for the project: Piton asks again.
     Reset { workspace: Option<PathBuf> },
+}
+
+#[derive(Subcommands)]
+enum ProjectAction {
+    /// Move a project to another folder: its folder, `<folder>.workers`, and its conversations, whose old files are deleted once
+    /// the new ones are in use. Also when you moved the folder yourself already. Nothing of it may be running, nothing else may
+    /// be at the new place, and Piton asks again whether you trust it.
+    Move {
+        /// Where the project is, or was.
+        from: PathBuf,
+        /// The folder it gets, or has now.
+        to: PathBuf,
+    },
 }
 
 #[derive(Subcommands)]
@@ -612,6 +631,7 @@ pub fn main() -> ExitCode {
         | Cmd::State { .. }
         | Cmd::Trust { .. }
         | Cmd::Agreements { .. }
+        | Cmd::Project { .. }
         | Cmd::Tracker { .. }
         | Cmd::Setup { .. }
         | Cmd::Sandbox { .. }
@@ -638,6 +658,7 @@ pub fn main() -> ExitCode {
         | Cmd::State { .. }
         | Cmd::Trust { .. }
         | Cmd::Agreements { .. }
+        | Cmd::Project { .. }
         | Cmd::Tracker { .. }
         | Cmd::Setup { .. }
         | Cmd::Logging { .. }
@@ -679,6 +700,7 @@ pub fn main() -> ExitCode {
         | Cmd::State { .. }
         | Cmd::Trust { .. }
         | Cmd::Agreements { .. }
+        | Cmd::Project { .. }
         | Cmd::Tracker { .. }
         | Cmd::Logging { .. }
         | Cmd::Sandbox { .. }
@@ -798,6 +820,7 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
         Cmd::Logging { action } => logging::run(action, &config).await,
         Cmd::State { action } => state(action, &config).await,
         Cmd::Agreements { action } => agreements::run(action, &config).await,
+        Cmd::Project { action } => project::run(action, &config).await,
         Cmd::Tracker { action } => tracker::run(action, &config).await,
         Cmd::Trust { action } => trust::run(action, &config).await,
         Cmd::Setup { action, json } => setup(action, json, &config).await,

@@ -20,6 +20,7 @@ mod passed_on;
 pub mod place;
 mod pr_review;
 pub mod private_files;
+pub mod relocation;
 pub mod remote;
 pub mod repository;
 pub mod shipped;

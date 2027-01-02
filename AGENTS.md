@@ -89,8 +89,9 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   commit them; Info.plist keys go in the target's `info.properties`.
 - Piton must not change how pi works: the daemon runs `pi --mode rpc` as the user would and never touches pi's
   settings, agent directory, session files, or extensions, except to write a change to a protected file (pi's agent
-  directory included) that the user approved as a diff, and to delete a session's file when the user confirmed deleting
-  that session.
+  directory included) that the user approved as a diff, to delete a session's file when the user confirmed deleting
+  that session, and, only when the user moves a project themselves, to write its conversations anew with the new folder
+  and delete each old file once the new one is complete and the project uses it (`cli/src/pi/relocated.rs`).
 - Domain modeling: sum types matched exhaustively, no wildcard arms over domain enums (enforced by clippy lints in
   `cli/Cargo.toml`), typed errors.
 - Installing or launching (`cli:install`, `relay:dev`, `relay:local`, `relay:install`, `relay:uninstall`, `relay:status`, `dev`, `dev:stop`, `dev:iphone`, `dev:ipad`, running an app), device-log collection (`logs:install`,

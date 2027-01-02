@@ -270,7 +270,15 @@ impl Daemon {
                 .unwrap_or_else(|| path.display().to_string());
             let state = match crate::apps::check_workspace(&roots, &path) {
                 Ok(_) => ProjectState::Available,
-                Err(e) => ProjectState::Unavailable { reason: e.to_string() },
+                Err(e) => ProjectState::Unavailable {
+                    reason: match path.symlink_metadata() {
+                        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => format!(
+                            "nothing is at {} any more. If you moved it, run `piton project move` on this Mac",
+                            path.display()
+                        ),
+                        Ok(_) | Err(_) => e.to_string(),
+                    },
+                },
             };
             ProjectEntry { path, name, state }
         };
@@ -305,6 +313,54 @@ impl Daemon {
             std::fs::canonicalize(&path).unwrap_or(path)
         };
         let target = canonical(&project.to_string_lossy());
+        let changed = self.change_favorites(|current| {
+            let listed = current.iter().any(|entry| canonical(entry) == target);
+            match (favorite, listed) {
+                (true, true) | (false, false) => None,
+                (true, false) => Some(current.into_iter().chain([home_relative(&project, home)]).collect()),
+                (false, true) => Some(current.into_iter().filter(|entry| canonical(entry) != target).collect()),
+            }
+        })?;
+        if changed {
+            crate::log!(
+                "config: {} {} favorites from the apps",
+                project.display(),
+                if favorite { "added to" } else { "removed from" }
+            );
+        }
+        Ok(())
+    }
+
+    /// The project at `from` is at `to` now: a favorite that starred it keeps its place in the host file.
+    pub(super) fn move_favorite(self: &std::sync::Arc<Self>, from: &Path, to: &Path) -> Result<(), RouteError> {
+        let home = self.config().paths.home.clone();
+        let (old, new) = (from.to_path_buf(), home_relative(to, &home));
+        self.change_favorites(|current| {
+            let stars = |entry: &str| {
+                let path = crate::config::expand_home(entry, &home);
+                path == old || super::places::kept_paths(&path).contains(&old)
+            };
+            current.iter().any(|entry| stars(entry)).then(|| {
+                let moved = |entry: String| if stars(&entry) { new.clone() } else { entry };
+                let mut next: Vec<String> = Vec::new();
+                for entry in current.into_iter().map(moved) {
+                    // It may have been starred at its new place already.
+                    if !next.contains(&entry) {
+                        next.push(entry);
+                    }
+                }
+                next
+            })
+        })
+        .map(drop)
+    }
+
+    /// Writes what `change` makes of the host file's favorites, then rereads the files. None leaves them. Whether they changed.
+    fn change_favorites(
+        self: &std::sync::Arc<Self>,
+        change: impl FnOnce(Vec<String>) -> Option<Vec<String>>,
+    ) -> Result<bool, RouteError> {
+        let config = self.config();
         let project_error = |e: &dyn std::fmt::Display| RouteError::Project { message: e.to_string() };
         // Read, write, and reread under the settings lock: another write from the apps can't land in between.
         let mut snapshot = lock(&self.app_settings);
@@ -313,11 +369,8 @@ impl Daemon {
             .projects
             .favorites
             .unwrap_or_default();
-        let listed = current.iter().any(|entry| canonical(entry) == target);
-        let next: Vec<String> = match (favorite, listed) {
-            (true, true) | (false, false) => return Ok(()),
-            (true, false) => current.into_iter().chain([home_relative(&project, home)]).collect(),
-            (false, true) => current.into_iter().filter(|entry| canonical(entry) != target).collect(),
+        let Some(next) = change(current) else {
+            return Ok(false);
         };
         let change = crate::config::KeyChange {
             key: crate::config::KeyPath::parse("projects.favorites").map_err(|e| project_error(&e))?,
@@ -330,13 +383,8 @@ impl Daemon {
             crate::config::Placement::Current,
         )
         .map_err(|e| project_error(&e))?;
-        crate::log!(
-            "config: {} {} favorites from the apps",
-            project.display(),
-            if favorite { "added to" } else { "removed from" }
-        );
         self.reload_locked(&mut snapshot);
-        Ok(())
+        Ok(true)
     }
 
     /// `project`'s workers.

@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 
-import { piton, requireHost } from "./config.mjs";
+import { piton, pitonArgs, requireHost } from "./config.mjs";
 import { agentRequest, cli, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
 
 requireHost(piton, "project-apps-host.mjs", "it runs commands in the real sandbox, and sandboxes don't nest");
@@ -113,6 +113,34 @@ await runTests({
         const again = await start(here, { on_host: true });
         assert.deepEqual([again.run?.state.kind, again.run?.host], ["ready", true], "not asked: " + JSON.stringify(again));
         await stop(here);
+        c.close();
+    },
+
+    async "an always allowed run is asked about again once the user moved the project, which its agent can't"(ctx) {
+        const to = join(ctx.dir, "web");
+        const move = [piton, ...pitonArgs(ctx.dir, ["project", "move", ctx.source, to])].map((arg) => `"${arg}"`).join(" ");
+        const c = await prepare(ctx, runs(`[apps.mover]\nstart = '${move} 2>&1; echo "code=$?"; exec sleep 600'\nready = { output = "code=1" }`));
+        const session = await piSession(c, ctx.source, "source", "sandbox");
+        const allowed = start(session, { on_host: true });
+        await c.answer(session.key, await c.question("piton:project_app:"), "always");
+        assert.equal((await allowed).run.host, true);
+        await stop(session);
+        const mover = await ask(session, { kind: "start", name: "mover" });
+        assert.equal(mover.run?.host, false, JSON.stringify(mover));
+        assert.equal(mover.run.state.kind, "ready", JSON.stringify(mover));
+        assert.match((await ask(session, { kind: "logs", name: "mover", lines: 50 })).text, /piton: .*not permitted/);
+        await ask(session, { kind: "stop", name: "mover" });
+        const early = await cli(ctx, ["project", "move", ctx.source, to], ctx.dir);
+        assert.match(early.err, /runs, or starts/);
+        await c.req("session.stop", { session: session.key });
+        for (let i = 0; i < 200 && JSON.parse((await cli(ctx, ["ls", "--json"])).out).length; i++) await sleep(50);
+        const moved = await cli(ctx, ["project", "move", ctx.source, to], ctx.dir);
+        assert.equal(moved.code, 0, moved.err);
+        assert.equal((await cli(ctx, ["trust", "allow"], to)).code, 0);
+        const there = await piSession(c, to, "source", "sandbox");
+        const asked = start(there, { on_host: true });
+        await c.answer(there.key, await c.question("piton:project_app:"), "deny", { reason: "asked again" });
+        assert.match((await asked).reason, /asked again/);
         c.close();
     },
 

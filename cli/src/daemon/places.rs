@@ -454,6 +454,12 @@ impl Daemon {
         }
     }
 
+    /// Whether `record`'s project is at the very path it was kept with.
+    pub(super) fn source_at_home(&self, record: &Record) -> bool {
+        self.record_source(record)
+            .is_ok_and(|place| place.source() == record.project)
+    }
+
     /// [`Daemon::record_source`], for a worker its session will look for beside it: a source that was moved alone, away from
     /// the folder its workers are in, is refused.
     pub(super) fn record_source_with_workers(&self, record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
@@ -563,6 +569,29 @@ pub(super) fn place_gone(record: &Record) -> bool {
             | PlaceRefusal::Shared { .. },
         ) => false,
     }
+}
+
+/// How Piton may have kept the project that was at `path`, which the user names by where it was: as written, or with the links
+/// in what's left of it followed.
+pub(super) fn kept_paths(path: &Path) -> Vec<PathBuf> {
+    let left = path.ancestors().skip(1).find_map(|folder| {
+        let real = std::fs::canonicalize(folder).ok()?;
+        Some(real.join(path.strip_prefix(folder).ok()?))
+    });
+    let mut paths = vec![path.to_path_buf()];
+    paths.extend(left.filter(|left| left != path));
+    paths
+}
+
+/// Where the user wants a folder, as Piton keeps it: the folder it's in has to be there, and it itself not yet.
+pub(super) fn place_for(path: &Path) -> Result<PathBuf, PlaceRefusal> {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return Ok(real);
+    }
+    let gone = |path: &Path| PlaceRefusal::Gone { path: path.into() };
+    let (folder, name) = path.parent().zip(path.file_name()).ok_or_else(|| gone(path))?;
+    let folder = std::fs::canonicalize(folder).map_err(|_| gone(folder))?;
+    Ok(folder.join(name))
 }
 
 /// The source whose worker was at `path`, where nothing is any more: a deletion asked for again.
