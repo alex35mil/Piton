@@ -832,11 +832,11 @@ fn fast_successive_writes_end_with_the_last_one_saved() {
     let history = running.fixture.history("plan.md");
     let between = history.iter().filter(|text| text.starts_with("then")).count();
     assert!(between > 2, "saved while it was written: {history:?}");
-    // Each that stands for half a second is kept.
+    // Each that stands until Piton looked is kept.
     let slow: Vec<String> = (0..6).map(|n| format!("slow {n}\n")).collect();
     for text in &slow {
         running.fixture.write("plan.md", text);
-        std::thread::sleep(Duration::from_millis(500));
+        running.until("a version that stands", |f| Running::has(f, "plan.md", text));
     }
     let history = running.fixture.history("plan.md");
     assert!(history.ends_with(&slow), "{history:?}");

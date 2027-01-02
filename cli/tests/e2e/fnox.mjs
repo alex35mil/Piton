@@ -696,10 +696,8 @@ async function listed(ctx) {
         const has = () => shown()?.models.default.model === main;
         return has() ? Promise.resolve() : c.wait(() => has());
     };
-    let saves = 0;
-    /// What anything in the apps does: the list is built again.
-    const touch = () =>
-        c.req("draft.save", { draft: "touch", target: newSession(ctx.ws), text: `${++saves}`, at: Date.now() });
+    /// The list is built again, as for nearly everything done in the apps, and sent also when it's the same.
+    const touch = () => c.req("sessions.subscribe");
     const commands = () => {
         const log = join(ctx.dir, "fake-fnox-commands");
         return existsSync(log) ? readFileSync(log, "utf8").split("\n").length : 0;
@@ -723,7 +721,7 @@ const lists = {
         await comes("faux/faux-1");
         await c.req("project.favorite", { project: ctx.ws, favorite: true });
         await c.wait(() => shown().favorite);
-        // Lists built now run nothing. The first save resolved its target, so what counts is after it.
+        // Lists built now run nothing. The changes above had the defaults worked out, so what counts is after that.
         await sleep(1000);
         const before = commands();
         const from = c.lines.length;
