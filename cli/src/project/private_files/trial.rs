@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::{
-    Exposure, GIT_IGNORE, LOCAL, Layout, LeftOut, Repository, Result, Rules, SETTINGS_RULE, cant_tell, is_folder_name,
+    Exposure, GIT_IGNORE, LOCAL, Layout, LeftOut, Repository, Result, Rule, Rules, cant_tell, is_folder_name,
     is_local_settings,
 };
 use crate::{agent::read_bytes, config::PITON_DIR};
@@ -99,9 +99,9 @@ impl<'a> Trial<'a> {
         self.ignores_with(paths, None)
     }
 
-    /// The same with [`SETTINGS_RULE`] where every other rule counts over it. So it would help wherever it's added.
-    pub(super) fn ignores_by_settings_rule(&self, paths: &[&Path]) -> Result<bool> {
-        self.ignores_with(paths, Some(SETTINGS_RULE))
+    /// The same with the line of `rule` where every other rule counts over it. So it would help wherever it's added.
+    pub(super) fn ignores_by(&self, rule: Rule, paths: &[&Path]) -> Result<bool> {
+        self.ignores_with(paths, Some(rule.line()))
     }
 
     fn ignores_with(&self, paths: &[&Path], excluded: Option<&str>) -> Result<bool> {

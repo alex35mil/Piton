@@ -3997,6 +3997,10 @@ values, so Git must never pick them up. Whatever Piton's Rust code writes there 
 - **Git is asked before every write:** the repository's own rules ignore the file (the user's global excludes file doesn't
   count), and neither the index nor the last commit has it (for a work file: has anything of `.piton/.local/`). Nothing is
   remembered from the last write.
+- **Several work files written at once** (`private_files/work_folder.rs`) are asked about together, before anything is written and once all
+  contents are on disk. Git's answer is about `.piton/.local/` as a whole, and it can't bring back a file in an ignored folder.
+- **A missing rule is added** to the repository's own exclude file (`Rule`): for local settings by any write of the project's own, for work
+  files only when work on an item starts (`open_work_folder`), in the source and in the worker it starts in.
 - **Every Git folder at or above the file is asked,** in one of two layouts (`Layout`): a checkout, whose Git names exactly that
   folder (a repository, a linked worktree, a submodule), or a bare repository, asked as if its folder held its files. Any other is
   refused, and the message names its folder. The rules of one around another checkout count only when it has files in there from before.
@@ -5009,8 +5013,35 @@ it does. A read assumes that everything on the way to a file can change between 
   and one that moved or changed since is refused with all that's in it. So a file that's in no list and no refused folder is
   gone, unless the listing says that it stopped at the limit.
 
-Nothing reads work folders yet; saving an item's documents will (#1125). Previews stay as they are: pi reads their files
-inside the session's sandbox and sends the text. `cli/tests/e2e/work-files.mjs` attacks the reader from a sandboxed session.
+Previews stay as they are: pi reads their files inside the session's sandbox and sends the text.
+`cli/tests/e2e/work-files.mjs` attacks the reader from a sandboxed session.
+
+**Saving work folders** (`daemon/work_files/`, over `work_files/`, `state/documents.rs`, `state/item_files.rs`). Each attempt has a folder:
+`work/P-12` the first, `work/P-12/attempt-2` the second. Agents keep their own file tools, so the daemon saves what it finds after a
+change: the last version, and every one it sees in between.
+
+- **What's kept:** Markdown as documents, with a revision for every text that was read or given; other files as their newest version,
+  whose content is in the state folder under its SHA-256. `scratch/`, hidden names, and another attempt's folder aren't (`KeptAs`).
+- **When:** one recursive watch for each project that's worked on. A pass runs 100 ms after the first change, and 300 ms after the last pass
+  while changes go on. Changes in `scratch/` start none. At the daemon's start every live attempt is looked at, so a restart between a write
+  and its save loses nothing. A pass reads only files whose size or change time is new, and passes run one at a time.
+- **A text is a revision before anything is decided about it,** and `working_copies` has the revision the file has. So a change is compared
+  with what it was made from, and a merge that wasn't written back before a crash isn't made twice.
+- **Two changes of one document** merge by line (`sync::merge`). When they clash, `document_conflicts` names the other revision, `shown` stays, and a
+  file that has the other one isn't written until the user chose or both fit again. A choice names the two revisions the user saw
+  (`SeenConflict`), and is refused once either went on.
+- **A save somebody waits for** (`save_work_files`) answers only once all is saved, and fails for a folder that changes all the time.
+- **A project that moves** (`project_moves.rs`) keeps its documents, whose paths are below the attempt's folder. After the move's commit the
+  watch goes to the new place; a pass meanwhile finds no project and changes nothing.
+- **Writing back** goes over exactly the text that was read (`Over::Exactly`); somebody's change meanwhile stays and is taken in next.
+- **A file that's gone** is marked removed, only when the listing is whole and the folder has something left. A folder that's gone or empty
+  says nothing about each file: `open_work_folder` writes them again.
+- **Opening** comes before a session starts, for the checkout it runs in: the missing line in `info/exclude`, a worker's missing link, the
+  check with Git, the folder, and its files.
+- **What can't be saved** is a problem with its reason, kept in memory for each attempt and logged once.
+- **Lock order:** a pass's lock, then the state's. Nothing is read and no Git runs while the state is held.
+
+Nothing starts an attempt yet, so nothing is watched: sessions of items (#1133) open the folders, and the apps (#1140) show what's kept.
 
 **Sandbox backend.** The `nono` Rust crate (Apache-2.0), linked into `piton`: the daemon starts a sandboxed pi as
 `<piton> sandbox-exec -- pi ...`, which applies the policy with `Sandbox::apply_auto` and execs pi. There's no nono

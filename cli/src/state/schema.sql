@@ -177,6 +177,80 @@ CREATE TRIGGER subtasks_one_attempt_moved BEFORE UPDATE OF parent ON items
 WHEN (SELECT count(*) FROM attempts WHERE item = NEW.parent AND ended_at IS NULL) > 1
 BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
 
+-- The documents and other files of an attempt's work folder (`documents.rs`, `item_files.rs`, `crate::work_files`): what the
+-- daemon keeps of them. Every path is below the attempt's own folder. A removed one stays, with what it held.
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    path TEXT NOT NULL,                                      -- plan.md, designs/board.md
+    shown INTEGER NOT NULL,                                  -- the revision it shows; a clashing one is newer and isn't shown
+    removed_at INTEGER,                                      -- its file was deleted
+    UNIQUE (attempt, path),
+    UNIQUE (id, project),
+    FOREIGN KEY (item, project) REFERENCES items (id, project),
+    FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
+    FOREIGN KEY (id, shown) REFERENCES document_revisions (document, number) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE TABLE document_revisions (
+    document INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,                                 -- in the document, from 1
+    text TEXT NOT NULL,
+    by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'folder', 'piton')), -- folder: found in the file, whoever wrote it; piton: two versions merged
+    written_with TEXT,                                       -- an agent's harness and model: JSON `work::WrittenWith`
+    at INTEGER NOT NULL,
+    PRIMARY KEY (document, number),
+    CHECK ((by = 'agent') = (written_with IS NOT NULL))
+) STRICT, WITHOUT ROWID;
+-- The revision a source's file was written from or last saved as.
+CREATE TABLE working_copies (
+    folder INTEGER NOT NULL,
+    document INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY (folder, document),
+    FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
+    FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
+    FOREIGN KEY (document, revision) REFERENCES document_revisions (document, number) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER working_copies_in_a_source BEFORE INSERT ON working_copies WHEN (SELECT kind FROM project_folders WHERE id = NEW.folder) <> 'source'
+BEGIN SELECT RAISE (ABORT, 'work files are in the source, not in a clone'); END;
+-- A version that changes the same lines as the one the document shows, until the user chooses or both fit again.
+CREATE TABLE document_conflicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    base INTEGER,                                            -- the revision both started from; NULL: none
+    theirs INTEGER NOT NULL,                                 -- the revision that isn't shown
+    folder INTEGER,                                          -- whose file has it; NULL: written in an app or with a tool
+    found_at INTEGER NOT NULL,
+    settled_at INTEGER,
+    FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
+    FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
+    FOREIGN KEY (document, base) REFERENCES document_revisions (document, number) ON DELETE CASCADE,
+    FOREIGN KEY (document, theirs) REFERENCES document_revisions (document, number) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX open_document_conflicts ON document_conflicts (document) WHERE settled_at IS NULL;
+CREATE UNIQUE INDEX one_open_folder_conflict ON document_conflicts (document, folder) WHERE settled_at IS NULL AND folder IS NOT NULL;
+-- Files that aren't Markdown: only the newest version, whose content is in the state folder (`work_files::Contents`).
+CREATE TABLE item_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    path TEXT NOT NULL,                                      -- designs/a.html
+    content TEXT NOT NULL,                                   -- the kept file's name: its SHA-256
+    size INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    removed_at INTEGER,
+    UNIQUE (attempt, path),
+    UNIQUE (id, project),
+    FOREIGN KEY (item, project) REFERENCES items (id, project),
+    FOREIGN KEY (attempt, item) REFERENCES attempts (id, item)
+) STRICT;
+CREATE INDEX item_file_contents ON item_files (content);
+
 -- What landed in a branch, and when (`work::Merge`).
 CREATE TABLE merges (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -8,7 +8,8 @@
 //! - Nothing is remembered between writes, since the rules can change at any time.
 //! - No link is followed on the way.
 //! - A missing rule for local settings is added to the repository's own exclude file ([`RuleAdded`]), as project setup
-//!   does. A missing one for `.piton/.local/` is only reported.
+//!   does. The one for `.piton/.local/` is added only when work on an item starts ([`open_work_folder`]); any other write
+//!   reports that it's missing.
 //! - A file is private for a project ([`For`]): what's in another project's folder is checked too, but nothing is added
 //!   to that one's Git.
 
@@ -41,6 +42,8 @@ use crate::{
 
 /// What keeps local settings out of Git. Project setup adds the same line.
 const SETTINGS_RULE: &str = "/.piton/*.local.*";
+/// The same for the work files, and for a worker's link to them, which a slash at the end wouldn't cover.
+const WORK_FILES_RULE: &str = "/.piton/.local";
 /// The folder's name in [`PITON_DIR`].
 const LOCAL: &str = ".local";
 /// Where Git reads a folder's rules from.
@@ -67,12 +70,48 @@ enum Kind {
         /// The checkout it's written for: the project's source, or a worker, whose link has to lead here. None for a
         /// project that isn't the one asked for.
         place: Option<Box<CheckoutPlace>>,
+        missing_rule: MissingRule,
     },
+    /// A worker's `.piton/.local` itself, the link to the source's.
+    WorkFilesLink { missing_rule: MissingRule },
     /// `.piton/*.local.*`.
     LocalSettings {
         /// Whether a missing rule may be added: only in the project's own source.
         own: bool,
     },
+}
+
+/// What happens when nothing but the rule for work files is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MissingRule {
+    /// The write is refused, and says which line to add.
+    Reported,
+    /// It's added: work on an item starts.
+    Added,
+}
+
+/// A line that Piton adds to a repository's own exclude file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    LocalSettings,
+    WorkFiles,
+}
+
+impl Rule {
+    fn line(self) -> &'static str {
+        match self {
+            Rule::LocalSettings => SETTINGS_RULE,
+            Rule::WorkFiles => WORK_FILES_RULE,
+        }
+    }
+
+    /// What it keeps out of Git, as the user is told.
+    fn about(self) -> &'static str {
+        match self {
+            Rule::LocalSettings => "your local settings",
+            Rule::WorkFiles => "the plans and notes of your work",
+        }
+    }
 }
 
 /// The project a file is written for.
@@ -146,8 +185,8 @@ pub enum Exposure {
     IgnoreFile { path: PathBuf },
     #[error("{} changed while it was written", path.display())]
     Changed { path: PathBuf },
-    #[error("can't add `{SETTINGS_RULE}` to {}: {message}; add the line yourself, so that Git ignores your local settings", file.display())]
-    RuleNotAdded { file: PathBuf, message: String },
+    #[error("can't add `{}` to {}: {message}; add the line yourself, so that Git ignores {}", rule.line(), file.display(), rule.about())]
+    RuleNotAdded { rule: Rule, file: PathBuf, message: String },
     #[error("Git has {}, which isn't on the disk any more, and nobody can tell whether the disk takes it for the same name as {}: commit its deletion, or restore it", other.display(), path.display())]
     PerhapsInGit { path: PathBuf, other: PathBuf },
     #[error("Git has {}, which isn't on the disk, and nobody can tell whether the disk takes it for the same name as {}: {left_out}", other.display(), path.display())]
@@ -242,10 +281,11 @@ impl From<nix::errno::Errno> for WriteFailed {
     }
 }
 
-/// The line that keeps local settings out of Git was added, which the user is told: it changes a file in their `.git`.
+/// The line that keeps private files out of Git was added, which the user is told: it changes a file in their `.git`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "the user is told"]
 pub struct RuleAdded {
+    pub rule: Rule,
     /// The repository's exclude file.
     pub file: PathBuf,
 }
@@ -254,8 +294,10 @@ impl std::fmt::Display for RuleAdded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Added `{SETTINGS_RULE}` to {}, so that Git ignores your local settings.",
-            self.file.display()
+            "Added `{}` to {}, so that Git ignores {}.",
+            self.rule.line(),
+            self.file.display(),
+            self.rule.about()
         )
     }
 }
@@ -265,7 +307,6 @@ type Result<T> = std::result::Result<T, Exposure>;
 impl PrivateFile {
     /// The work file `relative` (in `.piton/.local/`) of `place`'s project, for a session in that checkout. It's in the
     /// source, where a worker's link leads too.
-    #[cfg_attr(not(test), expect(dead_code, reason = "#1125 writes an item's files through it"))]
     pub fn work_file(place: &CheckoutPlace, relative: &str) -> Result<Self> {
         let named = place.source().join(SHARED_PATH).join(relative);
         validate_relative(relative).map_err(|reason| Exposure::CantTell {
@@ -278,6 +319,7 @@ impl PrivateFile {
         Ok(Self {
             kind: Kind::WorkFile {
                 place: Some(Box::new(place.clone())),
+                missing_rule: MissingRule::Reported,
             },
             base: place.source().to_path_buf(),
             target: named.clone(),
@@ -309,7 +351,10 @@ impl PrivateFile {
             && let Ok(rest) = target.strip_prefix(&shared)
         {
             return Ok(Some(Self {
-                kind: Kind::WorkFile { place: None },
+                kind: Kind::WorkFile {
+                    place: None,
+                    missing_rule: MissingRule::Reported,
+                },
                 base: project.source.to_path_buf(),
                 named: local.join(rest),
                 target,
@@ -384,6 +429,7 @@ impl PrivateFile {
                     return Ok(Some(Self {
                         kind: Kind::WorkFile {
                             place: own.then(|| project.place()).transpose()?.map(Box::new),
+                            missing_rule: MissingRule::Reported,
                         },
                         base: if own { project.source.to_path_buf() } else { base },
                         named,
@@ -517,7 +563,7 @@ impl PrivateFile {
 
     fn add_rule(&self) -> std::result::Result<Option<RuleAdded>, WriteFailed> {
         let repository = Repository::at(&self.base)?.ok_or_else(|| cant_tell(&self.base, "its Git folder is gone"))?;
-        let added = repository.ignore_settings()?;
+        let added = repository.ignore(self.rule())?;
         match self.check() {
             Ok(()) => Ok(added),
             Err(e) => Err(WriteFailed::from(e).after(added)),
@@ -541,22 +587,10 @@ impl PrivateFile {
     /// Why Git could pick it up; or, when only a rule is missing that may be added and would help, that.
     fn lacks_rule(&self) -> Result<Option<Exposure>> {
         match &self.kind {
-            Kind::WorkFile { place } => {
-                if let Some(place) = place {
-                    place.confirm()?;
-                    match place.relation() {
-                        Relation::Source => {}
-                        Relation::Worker { .. } => self.linked(place)?,
-                    }
-                }
-                if self.target != self.named {
-                    return Err(Exposure::Redirected {
-                        path: self.named.clone(),
-                    });
-                }
+            Kind::WorkFile { .. } => self.lacks_rule_with(&[]),
+            Kind::WorkFilesLink { .. } => {
                 self.own_folders()?;
-                let local = self.base.join(SHARED_PATH);
-                self.unseen_by_git(&[&local.join(""), &self.named], &local)
+                self.unseen_by_git(&[&self.named], &self.named)
             }
             Kind::LocalSettings { .. } => {
                 let folder = self.base.join(PITON_DIR);
@@ -574,6 +608,32 @@ impl PrivateFile {
         }
     }
 
+    /// [`PrivateFile::lacks_rule`] for this work file and `others` of the same checkout, all asked about at once: what Git says
+    /// of `.piton/.local/` holds for everything in it.
+    fn lacks_rule_with(&self, others: &[PrivateFile]) -> Result<Option<Exposure>> {
+        if let Kind::WorkFile { place: Some(place), .. } = &self.kind {
+            place.confirm()?;
+            match place.relation() {
+                Relation::Source => {}
+                Relation::Worker { .. } => self.linked(place)?,
+            }
+        }
+        let files = || std::iter::once(self).chain(others);
+        for file in files() {
+            if file.target != file.named {
+                return Err(Exposure::Redirected {
+                    path: file.named.clone(),
+                });
+            }
+            file.own_folders()?;
+        }
+        let local = self.base.join(SHARED_PATH);
+        let folder = local.join("");
+        let mut paths = vec![folder.as_path()];
+        paths.extend(files().map(|file| file.named.as_path()));
+        self.unseen_by_git(&paths, &local)
+    }
+
     /// The clone's `.piton/.local` leads to the source's: an agent there reads and writes the same files.
     fn linked(&self, clone: &CheckoutPlace) -> Result<()> {
         let own = clone.checkout().join(PITON_DIR);
@@ -587,11 +647,21 @@ impl PrivateFile {
             return Err(Exposure::NotLinked { path: link, shared });
         }
         // The link itself is a file to the clone's Git: a commit of it would publish where the source is.
-        let file = Self {
+        match Self::link_of(clone, MissingRule::Reported).lacks_rule()? {
+            None => Ok(()),
+            Some(not_ignored) => Err(not_ignored),
+        }
+    }
+
+    /// A worker's link to the source's work files, as a file of its own.
+    fn link_of(clone: &CheckoutPlace, missing_rule: MissingRule) -> Self {
+        let link = clone.checkout().join(SHARED_PATH);
+        Self {
+            kind: Kind::WorkFilesLink { missing_rule },
             base: clone.checkout().to_path_buf(),
-            ..self.clone()
-        };
-        file.unseen_by_git(&[&link], &link).map(drop)
+            target: link.clone(),
+            named: link,
+        }
     }
 
     /// Every folder from `.piton` to the file is one of its own: no link, exactly this name, and no other repository.
@@ -634,7 +704,7 @@ impl PrivateFile {
             };
             if looks && let Some(reason) = repository.ignores(paths)? {
                 if !self.may_add_rule(paths, &repository)
-                    || !Trial::new(&repository, paths)?.ignores_by_settings_rule(paths)?
+                    || !Trial::new(&repository, paths)?.ignores_by(self.rule(), paths)?
                 {
                     return Err(reason);
                 }
@@ -650,13 +720,25 @@ impl PrivateFile {
 }
 
 impl PrivateFile {
-    /// Whether the rule for local settings may be added for `paths`: only for the settings of the project's own source, there.
+    /// The rule that keeps it out of Git.
+    fn rule(&self) -> Rule {
+        match self.kind {
+            Kind::LocalSettings { .. } => Rule::LocalSettings,
+            Kind::WorkFile { .. } | Kind::WorkFilesLink { .. } => Rule::WorkFiles,
+        }
+    }
+
+    /// Whether the rule may be added for `paths`: only to the checkout's own repository, for the settings of the project's own
+    /// source, or as work on an item starts.
     fn may_add_rule(&self, paths: &[&Path], repository: &Repository) -> bool {
-        let own = match self.kind {
-            Kind::LocalSettings { own } => own,
-            Kind::WorkFile { .. } => false,
+        let may = match &self.kind {
+            Kind::LocalSettings { own } => *own && paths == [self.named.as_path()],
+            Kind::WorkFile { missing_rule, .. } | Kind::WorkFilesLink { missing_rule } => match missing_rule {
+                MissingRule::Added => true,
+                MissingRule::Reported => false,
+            },
         };
-        own && paths == [self.named.as_path()] && repository.top == self.base
+        may && repository.top == self.base
     }
 }
 
@@ -1212,10 +1294,10 @@ impl Repository {
         Ok(Names { names, in_index })
     }
 
-    /// Adds [`SETTINGS_RULE`] to the repository's exclude file, which only this checkout reads and no commit has. None when
+    /// Adds the line of `rule` to the repository's exclude file, which only this checkout reads and no commit has. None when
     /// it's there already. The rest of the file stays. No link is followed, and no other repository's file is
     /// written.
-    fn ignore_settings(&self) -> Result<Option<RuleAdded>> {
+    fn ignore(&self, rule: Rule) -> Result<Option<RuleAdded>> {
         let paths = self.git(&["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])?;
         let lines: Vec<&str> = paths.lines().collect();
         let [git_dir, common] = lines[..] else {
@@ -1223,6 +1305,7 @@ impl Repository {
         };
         let own = Path::new(common).join("info/exclude");
         let not_added = |message: String| Exposure::RuleNotAdded {
+            rule,
             file: own.clone(),
             message,
         };
@@ -1236,7 +1319,7 @@ impl Repository {
         }
         let own_file = common.join("info/exclude");
         let before = read_file(&common, &own_file).map_err(failed)?.unwrap_or_default();
-        if before.lines().any(|line| line == SETTINGS_RULE) {
+        if before.lines().any(|line| line == rule.line()) {
             return Ok(None);
         }
         let line_break = if before.is_empty() || before.ends_with('\n') {
@@ -1244,9 +1327,9 @@ impl Repository {
         } else {
             "\n"
         };
-        let after = format!("{before}{line_break}{SETTINGS_RULE}\n");
+        let after = format!("{before}{line_break}{}\n", rule.line());
         write_file(&common, &own_file, after.as_bytes(), FileMode::Keep).map_err(failed)?;
-        Ok(Some(RuleAdded { file: own_file }))
+        Ok(Some(RuleAdded { rule, file: own_file }))
     }
 
     /// Whether these Git folders are this checkout's: its own `.git`, or, for a linked worktree and a submodule, folders
@@ -1490,6 +1573,9 @@ fn is_link(path: &Path) -> Result<bool> {
 }
 
 mod trial;
+mod work_folder;
+
+pub use self::work_folder::{WorkFileWrite, open_work_folder, write_work_files};
 
 #[cfg(test)]
 pub(crate) mod tests;

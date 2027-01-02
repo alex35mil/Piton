@@ -104,6 +104,26 @@ pub fn without_programs<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// Finishes what macOS's notification library sets up at its first use, before the first program is started. Watching a folder is
+/// such a use, on a thread of its own, and a process that's forked during it is killed before it becomes the program (signal 9,
+/// "crashed on child side of fork pre-exec" in its crash report).
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn settle_notifications() {
+    unsafe extern "C" {
+        /// Whether `token` is a registration of this process's (`notify.h`).
+        fn notify_is_valid_token(token: libc::c_int) -> bool;
+    }
+    static SETTLED: std::sync::Once = std::sync::Once::new();
+    SETTLED.call_once(|| {
+        // SAFETY: it takes any number and only looks it up. The library sets itself up for that.
+        unsafe { notify_is_valid_token(0) };
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn settle_notifications() {}
+
 /// `program`, to be started with the limit this process was given. Everything the daemon starts begins here.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     if let Some(what) = STARTS_NOTHING.get() {
@@ -116,6 +136,7 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
             false => crate::log!("{bug}"),
         }
     }
+    settle_notifications();
     let mut command = Command::new(program);
     if let Some(given) = GIVEN.get() {
         give(&mut command, *given);

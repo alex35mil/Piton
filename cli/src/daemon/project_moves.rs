@@ -308,6 +308,7 @@ impl Daemon {
             relocation.to().display()
         );
         self.trust_answered(TrustRow::Source(moved.found), None);
+        self.follow_moved_work(moved.project);
         let favorite = self.move_favorite(relocation.from(), relocation.to()).err();
         let _ = self.list_changed.send(());
         let notes = [
