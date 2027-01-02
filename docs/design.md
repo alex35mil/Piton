@@ -36,8 +36,10 @@ From the laptop: keep working in pi.nvim exactly as today, and pick up a session
 
 - **Transparent to pi.** Piton runs `pi --mode rpc` in the workspace with the environment the user's shell would give
   it. It never changes pi's settings, agent directory, session files, or extensions, except to write a change the user
-  approved as a diff ("Protected files") and to delete a session's file when the user confirmed deleting that session
-  ("Sessions"), and never computes pi's session folder itself. Per-folder agent directories (set through mise) keep working because Piton makes no assumption about
+  approved as a diff ("Protected files"), to delete a session's file when the user confirmed deleting that session
+  ("Sessions"), and, only when the user moves a project themselves, to write its conversations anew with the new folder and
+  delete each old file once the new one is complete and the project uses it ("Projects and folders"). But for that move, it
+  never computes pi's session folder itself. Per-folder agent directories (set through mise) keep working because Piton makes no assumption about
   them.
 - **Build on pi's protocol, don't replace it.** pi.nvim gets raw pi RPC. Piton types only the fields it acts on
   (command ids and types, event types, extension UI requests); everything else passes through as JSON.
@@ -4374,9 +4376,9 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   path (`Daemon::belongs`), and lists it under its own project. So is a chat ("Chats").
 - **Workflow entities are still kept by a path.** Once two projects' repositories were there (`State::path_shared`), a
   recorded parent makes no chat by itself: it gets one when it's opened or started.
-- A path can change without a new number, though nothing follows a moved folder yet:
-  the new place is a new project, and the sessions of its missing workers are archived, or removed when they never had a
-  conversation.
+- A path can change without a new number: when the user has it moved (`piton project move`, below). After a move
+  by hand alone, the new place is a new project. At the daemon's start, a session whose worker is gone is archived, or removed when it
+  never had a conversation, but only while its project is at its own path. Otherwise both may have been moved, and it stays. One that was live fails to start then, to be retried.
 - A project can be known without being used: a favorite's chat needs one. The recent list has only used ones.
 - A clone's row is `deleting` from when its deletion is accepted, and changes with that deletion (`state/worker_deletions.rs`).
 - A deleted clone's row stays, and a clone made later at its path is another row. So a session, which keeps its folder, still
@@ -4421,6 +4423,23 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   and only a repository whose log has that entry is the same one, so not another clone of it. The new place is asked about. Without a mark (never launched there, no commit yet, or a repository that keeps no `logs/HEAD` file:
   reftable storage, or `core.logAllRefUpdates` off), or with the log expired, it's refused. What's new there is the new place's: a session started from an old draft or chat, and the project itself once it's
   opened there, which makes it a new one. A session whose worker couldn't be made yet is retried only when the folder of workers moved along.
+- **A project that's moved with `piton project move`** (`project/relocation.rs`, `pi/relocated.rs`, `daemon/project_moves.rs`,
+  `state/project_moves.rs`) keeps its number. Only the control socket takes the request: no agent in the sandbox reaches it.
+  - **Which project:** the one at the old path, or, when the user moved the folders, the one whose source row at the old path knows
+    the repository at the new one: by its identity with the mark, or, on another disk, by the mark alone. A worker has to be the
+    clone Piton made, by its identity.
+  - **The folders** are renamed, the source's and the workers', each to where nothing is; a workers folder in both places refuses. Across disks that's refused.
+  - **One transaction** changes the paths of the source's and the clones' rows, the conversations, the workflow entities, and the
+    merge queues. It ends the project's answers, and those for a project that was only opened at the new place, which goes. A
+    new place with anything of the user's in it refuses. Sightings of local files in Git are copied: they only restrict.
+  - **Before it** come the folders, the conversations' new files, and each worker's `agent.source` and link to the shared folder. A
+    failure undoes them, and a second run goes on with them. So nothing is kept about a move under way. **After it** the old
+    conversation files go, then the favorite follows, since a favorite's folder becomes a project by itself.
+  - **The conversations,** archived sessions' and a chat's earlier ones included, are written anew with the new folder in the header, in
+    pi's folder for it, under their own names: a memory cites them by name. An old file is removed only when all that's in
+    it is in the new one, which has to be another file: on a disk that takes big and small letters for the same, two names can be one. One that no session has goes along unless another project has been at the old path too.
+  - **Nothing of the project runs meanwhile:** its sessions' locks and its source's are held, and the commit looks once
+    more, with the locks in the order of `daemon/clone_members.rs`.
 - **The apps** send back paths Piton gave them: one a project has is a kept path, any other comes from outside.
 - **Every launch** goes by the session's own record: resuming, retrying, starting again with the daemon, a chat's
   session, an agent's start, and one-off runs (titles, models, commands). Trust, settings, and sandbox come from the one

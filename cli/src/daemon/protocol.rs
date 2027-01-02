@@ -154,6 +154,11 @@ pub enum ControlRequest {
     TrackerDisconnect {
         workspace: PathBuf,
     },
+    /// Moves the project at `from` to `to`, or learns that the user did (`piton project move`).
+    ProjectMove {
+        from: PathBuf,
+        to: PathBuf,
+    },
     /// The host logging policy in effect (`piton logging status`, the collector).
     Logging,
     /// Switch host logging until the policy expires or the daemon restarts.
@@ -221,6 +226,9 @@ pub enum ControlResponse {
     },
     Agreements {
         agreements: super::Agreements,
+    },
+    ProjectMoved {
+        moved: super::ProjectMoved,
     },
     Tracker {
         tracker: Box<super::TrackerStatus>,

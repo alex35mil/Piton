@@ -942,6 +942,29 @@ fn link_shared(source: &Path, worker: &Path) -> Result<()> {
     std::os::unix::fs::symlink(&shared, &target).map_err(|e| failed(format!("can't link {SHARED_PATH}: {e}")))
 }
 
+/// Has the worker at `path`, whose source was at `from`, name `to`: its layout claim, and its `.piton/.local` link when that
+/// led to the old source's or isn't there. Anything else in the link's place is the worker's own, and stays. The link comes
+/// first: whatever keeps it from being made leaves the claim as it was.
+pub(super) fn rename_source(path: &Path, from: &Path, to: &Path) -> std::result::Result<(), String> {
+    let link = path.join(SHARED_PATH);
+    // Never through a folder that's a link: what's behind it isn't the worker's.
+    let folder = link.parent().and_then(|folder| folder.symlink_metadata().ok());
+    if folder.as_ref().is_some_and(|folder| folder.is_symlink()) {
+        return Err(format!("{} has a link in the place of a folder", path.display()));
+    }
+    match std::fs::read_link(&link) {
+        // Also when nothing is at `to`: it's undone that way.
+        Ok(leads) if leads == from.join(SHARED_PATH) => std::fs::remove_file(&link)
+            .and_then(|()| std::os::unix::fs::symlink(to.join(SHARED_PATH), &link))
+            .map_err(|e| format!("can't change {}: {e}", link.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && folder.is_some() => {
+            link_shared(to, path).map_err(|e| e.to_string())?;
+        }
+        Ok(_) | Err(_) => {}
+    }
+    git_ok(path, &["config", "--local", "agent.source", &to.to_string_lossy()]).map(drop)
+}
+
 /// The workers of the source checkout `source`: the folders in its `<repo>.workers` that resolve to it. No such folder, no
 /// workers.
 pub fn list(source: &Path, recorded: Recorded<'_>) -> Result<Vec<WorkerInfo>> {

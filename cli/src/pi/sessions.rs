@@ -100,6 +100,15 @@ pub fn checkout_files(
         .collect()
 }
 
+/// Whether two paths are one file, also through a link or in other letters, and both are there.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        (Ok(_) | Err(_), Ok(_) | Err(_)) => false,
+    }
+}
+
 /// The working folder in `file`'s header; `None` when it isn't a session file.
 fn working_folder(file: &Path) -> Option<PathBuf> {
     match named_folder(file) {

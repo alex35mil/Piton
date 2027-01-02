@@ -103,6 +103,12 @@ impl Daemon {
                     .map_err(Into::into)
                     .and_then(|place| self.disconnect_tracker(&place)),
             ),
+            ControlRequest::ProjectMove { from, to } => match self.move_project(&from, &to).await {
+                Ok(moved) => ControlResponse::ProjectMoved { moved },
+                Err(refusal) => ControlResponse::Error {
+                    message: refusal.to_string(),
+                },
+            },
             ControlRequest::Stop { session } => {
                 let Some(handle) = self.find(&session) else {
                     return ControlResponse::Error {

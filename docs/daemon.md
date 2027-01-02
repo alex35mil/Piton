@@ -2580,12 +2580,13 @@ start with its restrictions only.
 
 **When you move or replace a project:**
 
-- **Moved to another folder:** it's a new project there. Piton asks you again, and the earlier sessions stay with the old
-  folder. Move it back on the same disk, and the sessions and your answer are there again. From another disk, Piton asks
-  once more.
-- **To go on with its sessions at the new place,** move the folder that has both the project and its `<repo>.workers`, and
-  leave a link to it in the old place. Piton asks you once there. Move only the project, and its workers' sessions don't
-  start. Piton follows the link when it recognizes the repository, which needs at least one commit made or cloned there.
+- **To move it to another folder,** let Piton do it ([Moving a project](#moving-a-project)), or tell it afterwards. Until then it's a new project there,
+  and the earlier sessions stay with the old folder. Move it back on the same disk, and the sessions and your answer are
+  there again. From another disk, Piton asks once more.
+- **With a link left in the old place,** Piton also follows the link, when it recognizes the repository. That needs at least
+  one commit made or cloned there. Move only the project that way, without its `<repo>.workers`, and its workers' sessions
+  don't start. Telling Piton is better: once you've started sessions at the new place through the link, they belong to a
+  project of their own, and the move is refused.
 - **Cloned again, or restored from a backup, in the same folder:** it stays the same project when both have a first commit
   in common. Piton asks you once, then its sessions go on. When the new clone's `origin` has another address than before,
   Piton also refuses to fetch from it until you confirm the address: the message names the file to remove.
@@ -2596,7 +2597,8 @@ start with its restrictions only.
 
 **Prompts you haven't sent** belong to the project you wrote them for, like its sessions, with their images:
 
-- **Recommended:** give each project a folder of its own, and keep it there. When you move it, leave a link as described above.
+- **Recommended:** give each project a folder of its own, and keep it there. To move it, see
+  [Moving a project](#moving-a-project).
 - **What Piton does:** it keeps the prompt and lists it under its project, on every device. It sends it only in that project. When
   the project isn't at its folder, or the prompt's worker is gone, Piton says why and keeps the prompt. Without a connection,
   the app keeps what you write on the device and hands it over later.
@@ -2656,6 +2658,56 @@ them as `untrusted`.
 - With `"never"`, a pull can also add grants without a question.
 - Declining keeps the repository's restrictions and the rest of your configuration; context files (`AGENTS.md`) still
   load, as in pi.
+
+#### Moving a project
+
+Stop the project's sessions, chats, and apps, and quit a pi that you run there yourself. Then:
+
+```sh
+piton project move ~/Projects/app ~/Work/app
+```
+
+This moves the project's folder, the one with its workers (`app.workers`), and its conversations. The project can have another
+name at the new place. The folder above it has to be there already, and the new one not yet.
+
+**Did you move the folder already,** in Finder for example? Run the same command: Piton finds the project at its new place, and
+brings the workers folder when that's still in the old one. Do it before you use the project there, and before you put something
+else in its old place.
+
+- **What comes along:** the project's sessions and chats with their conversations, its workers, its work items and tracker
+  connection, prompts you haven't sent, its place in the merge queue, the remote address Piton remembers, what you agreed to in
+  `piton agreements`, and its star as a favorite. So do the conversations you had there with pi alone.
+- **What doesn't:** your trust, your answers about its fnox files, which apps may always run on the host, and that a local
+  settings file is your own. Piton asks again at the new place, also when you answered there before. mise asks about its
+  files again too.
+- **A worker you made by hand** in `<repo>.workers` comes along too, when its Git settings name the project as its source. It gets
+  no more than before: Piton still has no record of making it. Another folder in there moves with the rest, unchanged.
+- **Your conversation files:** pi keeps the project's folder in each one and refuses to go on when it's gone. So Piton writes
+  each file anew with the new folder, and deletes the old one once the project is at its new place. Nothing else in it changes.
+- **When it fails,** everything is put back, and the message says so if a folder couldn't be. When it was cut off, by a crash for
+  example, run the same command again.
+
+**When it's refused, nothing has changed,** and the message says what to do:
+
+- something of the project still runs, or a worker's deletion isn't over;
+- something is at the new place already: Piton joins no folders and replaces none;
+- another repository has the place of a worker Piton made, such as a backup you restored: put the worker back, or move that
+  folder out of `<repo>.workers`;
+- after you moved it yourself, what's at the new place is another repository or a new clone, or the project is also still at the
+  old one, because it was copied;
+- the workers folder is in both places: move what's yours into one, and remove the other;
+- you already worked with it at the new place: delete those sessions and workers first. Piton doesn't join two projects;
+- the new place isn't in your project folders (`projects.folders`) while the old one was. Add it there first, or the apps
+  couldn't use the project.
+
+**To another disk,** move the folder yourself, then run the command. Piton recognizes the project by Git's log of its `HEAD`, so
+it needs at least one commit made or cloned there. It can't recognize the workers there: push their work and delete them before.
+
+**Conversations you had with pi alone stay behind** when another project has been in the old folder too, or something else is
+there by now: Piton can't tell whose they are.
+
+If you move a project yourself and Piton starts before you tell it, its sessions stay. The ones that ran when Piton ended fail to
+start, and say what to do: run the command, then retry them.
 
 ### State
 

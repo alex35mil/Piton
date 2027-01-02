@@ -1051,7 +1051,7 @@ impl Daemon {
         if let Some(link) = chat
             .chain
             .iter()
-            .find(|link| super::pi_files::same_file(&link.file, file))
+            .find(|link| crate::pi::sessions::same_file(&link.file, file))
         {
             return Some(link.file.clone());
         }

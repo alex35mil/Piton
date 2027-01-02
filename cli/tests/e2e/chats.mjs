@@ -614,6 +614,46 @@ const tests = {
         c.close();
     },
 
+    // Stopped right after Clear Context, its newest conversation has no file yet.
+    async "a chat goes on where its project was moved to, with its memory and its earlier conversations"(ctx, d) {
+        const c = viewClient(ctx);
+        const subject = { kind: "project", project: await projectID(c, ctx.source) };
+        const { chat } = await c.req("chat.open", { subject });
+        await say(c, chat, subject, "remember solarized", "a");
+        await say(c, chat, subject, "env", "b");
+        const pi = await piChannel(c, chat, subject);
+        const added = await agentRequest(pi.relay, pi.token, { type: "chat", op: { kind: "memory_write", change: { kind: "add", text: "Solarized" } } });
+        assert.equal(added.type, "memory", JSON.stringify(added));
+        const [entry] = added.memory.entries;
+        await c.req("chat.clear", { chat });
+        await idle(c, subject);
+        await stopChat(c, chat, subject);
+        const before = chain(ctx, chat).map((link) => basename(link.file));
+        const text = readFileSync(chain(ctx, chat)[0].file, "utf8");
+        const to = join(ctx.dir, "Projects/web");
+        execFileSync(piton, pitonArgs(ctx.dir, ["project", "move", ctx.source, to]), { env: ctx.env });
+        const cited = await c.req("chat.memory_source", { chat, entry: entry.id });
+        assert.equal(cited.turn.turn, entry.source.turn, JSON.stringify(cited));
+        await say(c, chat, subject, "env", "c");
+        const links = chain(ctx, chat);
+        assert.deepEqual(links.map((link) => basename(link.file)), before, "its chain is the one it had");
+        for (const { file } of links) assert.equal(JSON.parse(readFileSync(file, "utf8").split("\n")[0]).cwd, to);
+        assert.equal(readFileSync(links[0].file, "utf8").split("\n").slice(1).join("\n"), text.split("\n").slice(1).join("\n"));
+        // Another client: the first one still has the snapshot of before.
+        const other = viewClient(ctx);
+        const now = await piChannel(other, chat, subject);
+        other.close();
+        const found = await until(
+            () => agentRequest(now.relay, now.token, { type: "chat", op: { kind: "history_search", query: "solarized" } }),
+            (r) => r.hits?.length > 0,
+            "the earlier conversation isn't found",
+        );
+        assert.equal(found.hits[0].file, links[0].file);
+        const read = await agentRequest(now.relay, now.token, { type: "chat", op: { kind: "history_read", file: links[0].file, turn: found.hits[0].turn } });
+        assert.match(read.turns[0].user, /remember solarized/);
+        c.close();
+    },
+
     async "a moved project's agent starts an Epic in the chat it has"(ctx, d) {
         let c = viewClient(ctx);
         // The project and its workers are in one folder, which is moved with both.

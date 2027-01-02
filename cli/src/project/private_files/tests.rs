@@ -832,13 +832,13 @@ fn every_place_that_changes_files_is_known() {
         ("config/write/edit.rs", 4),
         ("config/write/entries.rs", 1),
         ("project/private_files.rs", 8),
-        ("project/worker.rs", 7),
+        ("project/worker.rs", 9),
         ("session/task/protected_writes.rs", 3),
     ];
     /// A checkout's files as Git has them, when it's updated.
     const AS_GIT_HAS_THEM: [(&str, usize); 1] = [("project/update.rs", 4)];
     /// Files of Piton's own, in its folders, pi's, or the temporary one.
-    const NEVER_A_PROJECTS: [(&str, usize); 33] = [
+    const NEVER_A_PROJECTS: [(&str, usize); 35] = [
         ("agent/lift.rs", 2),
         ("agent/socket.rs", 1),
         ("browser/install.rs", 4),
@@ -857,6 +857,8 @@ fn every_place_that_changes_files_is_known() {
         ("launch/sandbox/network/ssh.rs", 2),
         ("logging/collector.rs", 13),
         ("logging/ring.rs", 5),
+        // The conversations of a project that's moved, in pi's folder.
+        ("pi/relocated.rs", 9),
         ("previews/files.rs", 5),
         // A whole worker, moved aside and removed; its link to the source's work files goes first, as a link.
         ("project/deletion.rs", 4),
@@ -870,6 +872,8 @@ fn every_place_that_changes_files_is_known() {
         ("project/depot/ssh.rs", 1),
         // Opens Git's settings, and a review's record, to read them.
         ("project/mod.rs", 2),
+        // A whole project, and its workers folder, moved elsewhere: no file in it changes.
+        ("project/relocation.rs", 1),
         // Copies of ignore files, in a temporary folder.
         ("project/private_files/trial.rs", 4),
         ("search/index.rs", 1),
