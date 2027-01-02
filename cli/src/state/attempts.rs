@@ -811,7 +811,7 @@ fn stage_name(stage: StageName) -> &'static str {
     }
 }
 
-fn stage_named(name: &str) -> Option<StageName> {
+pub(super) fn stage_named(name: &str) -> Option<StageName> {
     use StageName::*;
     [Planning, Implementing, Ready, Kept, Dropped]
         .into_iter()

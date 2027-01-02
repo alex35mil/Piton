@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use base64::Engine;
 use futures_util::FutureExt;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::Handled;
+use super::{Handled, blocking};
 use crate::{
     daemon::Daemon,
     previews::{
@@ -62,17 +62,6 @@ pub(super) fn send_comments(daemon: &Arc<Daemon>, preview: PreviewId) -> Handled
                 .map_err(|e| e.to_string())?
                 .map(|()| json!({}))
                 .map_err(|e| e.to_string())
-        }
-        .boxed(),
-    )
-}
-
-fn blocking<E: std::fmt::Display>(work: impl FnOnce() -> Result<Value, E> + Send + 'static) -> Handled {
-    Handled::Later(
-        async move {
-            tokio::task::spawn_blocking(move || work().map_err(|e| e.to_string()))
-                .await
-                .map_err(|e| e.to_string())?
         }
         .boxed(),
     )

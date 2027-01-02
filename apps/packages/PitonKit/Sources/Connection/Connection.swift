@@ -14,6 +14,10 @@ public actor Connection {
         case draft(DraftAnswer)
         /// Daemon-wide state (after `subscribeSessions`, then on every change).
         case daemon(DaemonState)
+        /// A line about a board or a page that's watched.
+        case work(WorkUpdate)
+        /// Everything that came before the reply to a change of the user's work was yielded (`changeWork`).
+        case reached(UInt64)
         /// A watched session's model changed.
         case session(SessionModel)
         /// A watched session's stream had a gap or an unknown item; it's being re-watched for a snapshot.
@@ -60,6 +64,8 @@ public actor Connection {
     /// Told what the host answered about a draft, before the request that asked returns (`changeDraft`).
     private let draftAnswered: @MainActor @Sendable (DraftAnswer) -> Void
     private var nextID = 0
+    /// The last mark put into `events` (`changeWork`).
+    private var mark: UInt64 = 0
     private var waiting: [RequestID: CheckedContinuation<JSON, Error>] = [:]
     /// When each waiting request was made, for the reply's latency in diagnostics.
     private var sentAt: [RequestID: ContinuousClock.Instant] = [:]
@@ -647,6 +653,50 @@ public actor Connection {
     /// The entries a page has on the way to an item: as many as the daemon gives at once.
     private static let widePage = 200
 
+    // MARK: The user's work
+
+    public func watch(_ subject: WorkSubject) async throws { _ = try await send(.workWatch(subject)) }
+
+    public func unwatch(_ subject: WorkSubject) async throws { _ = try await send(.workUnwatch(subject)) }
+
+    public func searchItems(_ query: String, in project: ProjectID?) async throws -> [FoundWork] {
+        try decode(try await send(.itemsSearch(query: query, project: project)), as: FoundWorkList.self).items
+    }
+
+    /// Asks for a change under `key`. The host sends what it changed before its answer, so once `events` reaches the returned
+    /// mark (`Event.reached`), whoever follows them has it. Throws a `WorkRefusal` when the host didn't take it.
+    public func changeWork(_ change: WorkChange, key: String) async throws -> UInt64 {
+        let reply = try await send(.workChange(key: key, change))
+        if let refusal = WorkRefusal(reply: reply) { throw refusal }
+        mark += 1
+        continuation.yield(.reached(mark))
+        return mark
+    }
+
+    public func revisions(of document: DocumentID) async throws -> [DocumentRevision] {
+        try decode(try await send(.documentRevisions(document)), as: DocumentRevisionList.self).revisions
+    }
+
+    public func text(of document: DocumentID, revision: Int) async throws -> String {
+        let data = try await inPieces { .documentText(document, revision: revision, from: $0) }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    public func itemFile(_ content: String) async throws -> Data {
+        try await inPieces { .itemFile(content: content, from: $0) }
+    }
+
+    /// Something too long for one reply, piece by piece.
+    private func inPieces(_ request: (Int) -> Request) async throws -> Data {
+        var all = Data()
+        while true {
+            let piece = try decode(try await send(request(all.count)), as: ContentPiece.self)
+            all.append(piece.data)
+            // An empty piece ends it too: nothing more would come.
+            if all.count >= piece.size || piece.data.isEmpty { return all }
+        }
+    }
+
     public func searchSessions(_ query: String) async throws -> SearchResults {
         try decode(try await send(.sessionsSearch(query: query)), as: SearchResults.self)
     }
@@ -850,6 +900,8 @@ public actor Connection {
             continuation.yield(.draft(change))
         case .daemon(let state):
             continuation.yield(.daemon(state))
+        case .work(let update):
+            continuation.yield(.work(update))
         case .notification(let notification):
             continuation.yield(.notification(notification))
         case .snapshot(let snapshot):

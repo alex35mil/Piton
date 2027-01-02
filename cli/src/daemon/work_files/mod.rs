@@ -33,8 +33,8 @@ use crate::{
         private_files::RuleAdded,
     },
     session::{lock, now_ms},
-    state::{DocumentError, DocumentRefusal, State, StateError},
-    work::{AttemptId, Writer},
+    state::{ChangeKey, DocumentError, DocumentRefusal, State, StateError},
+    work::{AttemptId, ItemId, ItemState, Writer},
     work_files::{
         AttemptFolder, ContentId, Contents, Document, DocumentId, DocumentRevision, Edited, ItemFile, KeptAs,
         RevisionNumber, SeenConflict, WORK, WorkPath,
@@ -61,6 +61,11 @@ impl WorkFiles {
             changes: Mutex::new(Some(changes)),
         }
     }
+
+    /// What the last pass over the attempt's folder couldn't do.
+    pub fn problems(&self, attempt: AttemptId) -> Vec<Problem> {
+        self.saver.problems(attempt)
+    }
 }
 
 /// Why something with a work folder isn't done. The message is for the session and the user.
@@ -68,6 +73,9 @@ impl WorkFiles {
 pub enum WorkFilesError {
     #[error("there's no such attempt")]
     UnknownAttempt,
+    /// The same change came twice at once, and the other one was first.
+    #[error("that was done already")]
+    AlreadyMade,
     #[error("{path} isn't a document's name: one ends in .md, and isn't in scratch/ or hidden")]
     NotADocument { path: WorkPath },
     #[error(transparent)]
@@ -246,6 +254,20 @@ impl Daemon {
         Ok(saved?)
     }
 
+    /// Before `item` is moved to `to`, whoever moves it: closing it ends its attempts, so what their folders have now is saved first.
+    /// An error says that it isn't, so the item isn't moved. Not with the state's lock.
+    pub(super) fn save_before_move(&self, item: ItemId, to: ItemState) -> Result<(), WorkFilesError> {
+        match to {
+            ItemState::Backlog | ItemState::Todo | ItemState::InProgress => return Ok(()),
+            ItemState::Done | ItemState::Canceled => {}
+        }
+        let attempts = lock(&self.state).live_attempts_at(item)?;
+        for attempt in attempts {
+            self.save_work_files(attempt)?;
+        }
+        Ok(())
+    }
+
     fn look_again(&self, attempt: AttemptId) -> Result<(), WorkFilesError> {
         if let Some((project, folder)) = lock(&self.state).attempt_folder(attempt)? {
             self.work_files.watching.look(Changed::Folder(project, folder));
@@ -254,7 +276,7 @@ impl Daemon {
     }
 
     /// An edit from an app or a tool, made from the revision `base`: none for a new document. It's saved also when the folder
-    /// can't be written now; its file gets it with the next pass that can.
+    /// can't be written now; its file gets it with the next pass that can. `key` is an app's own for it, kept with it.
     pub fn edit_document(
         &self,
         attempt: AttemptId,
@@ -262,6 +284,7 @@ impl Daemon {
         base: Option<RevisionNumber>,
         text: &str,
         writer: &Writer,
+        key: Option<&ChangeKey>,
     ) -> Result<Edited, WorkFilesError> {
         match KeptAs::of(path.as_str()) {
             KeptAs::Document => {}
@@ -273,16 +296,52 @@ impl Daemon {
             Err(e) => crate::log!("work files: {path} is saved without its file: {e}"),
         }
         let source = self.attempt_source(attempt)?;
-        let edited = lock(&self.state).edit_document(attempt, source, path, base, (text, writer), now_ms())?;
+        let at = now_ms();
+        let edited = self.keep_with(key, at, attempt, |state| {
+            state.edit_document(attempt, source, path, base, (text, writer), at)
+        })?;
         self.look_again(attempt)?;
         Ok(edited)
     }
 
     /// The user's choice for a conflict: one of the two texts, or their own. `seen` is what they chose between: when the file or
     /// the document went on since, it's refused, and they look again.
-    pub fn settle_document(&self, seen: SeenConflict, text: &str, writer: &Writer) -> Result<(), WorkFilesError> {
-        let attempt = lock(&self.state).settle_document(seen, (text, writer), now_ms())?;
+    /// `attempt` is whose document it is, and `key` as in [`Daemon::edit_document`].
+    pub fn settle_document(
+        &self,
+        attempt: AttemptId,
+        seen: SeenConflict,
+        text: &str,
+        writer: &Writer,
+        key: Option<&ChangeKey>,
+    ) -> Result<(), WorkFilesError> {
+        let at = now_ms();
+        self.keep_with(key, at, attempt, |state| {
+            state.settle_document(seen, (text, writer), at)
+        })?;
         self.look_again(attempt)
+    }
+
+    /// Makes `change` to one of `attempt`'s documents, with an app's `key` for it in the same transaction. The caller looked
+    /// whether the key was applied already.
+    fn keep_with<T>(
+        &self,
+        key: Option<&ChangeKey>,
+        at: u64,
+        attempt: AttemptId,
+        change: impl FnOnce(&State) -> Result<T, DocumentError>,
+    ) -> Result<T, WorkFilesError> {
+        let state = lock(&self.state);
+        let Some(key) = key else {
+            return Ok(change(&state)?);
+        };
+        let item = state.attempt_item(attempt)?.ok_or(WorkFilesError::UnknownAttempt)?;
+        let mut made = None;
+        state.once(key, at, || {
+            made = Some(change(&state)?);
+            Ok::<_, DocumentError>(item)
+        })?;
+        made.ok_or(WorkFilesError::AlreadyMade)
     }
 
     fn attempt_source(&self, attempt: AttemptId) -> Result<FolderId, WorkFilesError> {

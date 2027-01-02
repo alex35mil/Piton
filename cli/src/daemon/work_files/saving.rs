@@ -514,6 +514,9 @@ impl Saver {
             true => drop(kept.remove(&site.attempt)),
             false => drop(kept.insert(site.attempt, problems)),
         }
+        // The item's page shows them. Never with both locks.
+        drop(kept);
+        lock(&self.state).work_changed();
     }
 }
 

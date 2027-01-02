@@ -505,6 +505,136 @@ public final class Store {
         }
     }
 
+    // MARK: The user's work
+
+    /// The boards and pages the screens show.
+    private var work = HostWork()
+
+    /// A project's board while a screen shows it; nil until it's here.
+    public func board(_ project: ProjectID) -> Board? { work.boards[project] }
+
+    /// An item's page while a screen shows it; nil until it's here.
+    public func page(_ item: WorkItemID) -> ItemPage? { work.pages[item] }
+
+    /// Why a board or a page that a screen shows doesn't come.
+    public private(set) var workFailures: [WorkSubject: String] = [:]
+
+    /// A screen starts showing a board or a page. Balanced by `unwatch`.
+    public func watch(_ subject: WorkSubject) {
+        guard work.watch(subject) else { return }
+        ask(for: subject)
+    }
+
+    public func unwatch(_ subject: WorkSubject) {
+        guard work.unwatch(subject) else { return }
+        workFailures[subject] = nil
+        passMarks()
+        enqueue("unwatch work") {
+            try await $0.unwatch(subject)
+        } failed: { _ in
+        }
+    }
+
+    /// Asks the host for all of it, and for what changes from then on.
+    private func ask(for subject: WorkSubject) {
+        workFailures[subject] = nil
+        enqueue("watch work") { [weak self] connection in
+            // No screen shows it any more: its `unwatch` comes next.
+            guard self?.work.shows(subject) == true else { return }
+            try await connection.watch(subject)
+        } failed: { [weak self] error in
+            guard let self, self.work.shows(subject) else { return }
+            self.work.refused(subject)
+            self.workFailures[subject] = String(describing: error)
+            self.passMarks()
+        }
+    }
+
+    /// Changes something of the user's work. It's kept on the device until the host answers, and applied once however often
+    /// it's sent. Its ID; nil when the app was never connected, so there's nothing to change yet.
+    @discardableResult
+    public func change(_ change: WorkChange) -> UnsentChange.ID? {
+        guard let host = daemon?.hostID else { return nil }
+        let unsent = UnsentChange(id: UUID().uuidString, host: host, change: change)
+        unsentWork.add(unsent)
+        diagnostics.record("unsent.change change=\(unsent.id)", detail: .info)
+        // On the device before it goes, as a message is.
+        let written = persist()
+        Task { [weak self] in
+            await written.value
+            self?.deliverOutbox()
+        }
+        return unsent.id
+    }
+
+    /// The changes the host hasn't confirmed, oldest first: on their way, or refused and waiting for the user. Once one is
+    /// gone, the boards and pages shown have it.
+    public var unsentChanges: [UnsentChange] { unsentWork.changes }
+
+    /// Sends a refused change again, as `change` when the user made another one of it.
+    public func retryChange(_ id: UnsentChange.ID, as change: WorkChange? = nil) {
+        unsentWork.retry(change: id, as: change)
+        persist()
+        deliverOutbox()
+    }
+
+    /// Gives a refused change up.
+    public func dropChange(_ id: UnsentChange.ID) {
+        unsentWork.drop(change: id)
+        persist()
+    }
+
+    public func searchItems(_ query: String, in project: ProjectID? = nil) async throws -> [FoundWork] {
+        try await read { try await $0.searchItems(query, in: project) }
+    }
+
+    public func revisions(of document: DocumentID) async throws -> [DocumentRevision] {
+        try await read { try await $0.revisions(of: document) }
+    }
+
+    public func text(of document: DocumentID, revision: Int) async throws -> String {
+        try await read { try await $0.text(of: document, revision: revision) }
+    }
+
+    /// What's in a file of an item's work folder (`PageFile.content`).
+    public func itemFile(_ content: String) async throws -> Data {
+        try await read { try await $0.itemFile(content) }
+    }
+
+    /// How far this connection's events were applied, by its marks (`Connection.changeWork`).
+    @ObservationIgnored private var marks = Marks()
+
+    private struct Marks {
+        /// The newest one that came, and the newest one everything shown is up to.
+        var came: UInt64 = 0
+        var passed: UInt64 = 0
+        var waiting: [(mark: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+    }
+
+    /// Waits until everything before `mark` shows, or the connection ended.
+    private func shown(upTo mark: UInt64, over connection: Connection) async {
+        guard self.connection === connection, marks.passed < mark else { return }
+        await withCheckedContinuation { marks.waiting.append((mark, $0)) }
+    }
+
+    /// The marks that came count once no board or page is about to be replaced as a whole: until then, what's shown may miss
+    /// the change.
+    private func passMarks() {
+        guard !work.awaited else { return }
+        marks.passed = marks.came
+        let passed = marks.passed
+        let done = marks.waiting.filter { $0.mark <= passed }
+        marks.waiting.removeAll { $0.mark <= passed }
+        for waiter in done { waiter.continuation.resume() }
+    }
+
+    /// A connection ended, or a new one begins, whose marks count from 1.
+    private func releaseMarks() {
+        let waiting = marks.waiting
+        marks = Marks()
+        for waiter in waiting { waiter.continuation.resume() }
+    }
+
     /// Waits until a screen's watch of `session` was answered and its conversation is here; throws why it won't be.
     public func shown(_ session: SessionKey) async throws {
         while !(answered.contains(session) && models[session]?.resumePoint != nil) {
@@ -953,6 +1083,9 @@ public final class Store {
             outcome = .taken
         } catch let error as Connection.RequestError where error.isLost {
             outcome = .lost(error)
+        } catch let refusal as WorkRefusal {
+            if case .change(let change) = entry { unsentWork.refused(change: change.id, refusal) }
+            outcome = .refused(refusal.message)
         } catch let missing as MissingImage {
             outcome = .undeliverable(missing.description)
         } catch {
@@ -987,6 +1120,12 @@ public final class Store {
             case .text:
                 // The box's next save shows why.
                 unsentWork.refused(entry)
+            case .change(let change):
+                // It waits for the user. One the host couldn't even read says so itself.
+                let kept = unsentWork.changes.first { $0.id == change.id }
+                if kept?.state == .sending {
+                    unsentWork.refused(change: change.id, WorkRefusal(message: reason))
+                }
             }
         case .lost(.notSent):
             // Never written: the host can't have it, and it can still be taken back unless an earlier send went out.
@@ -1070,6 +1209,10 @@ public final class Store {
             let kept = try await connection.detachImage(key: draft, image: image)
             tell("detach:\(image)", .removed(kept?.images))
             return .done
+        case .change(let change):
+            let mark = try await connection.changeWork(change.change, key: change.id)
+            await shown(upTo: mark, over: connection)
+            return .done
         }
     }
 
@@ -1080,6 +1223,7 @@ public final class Store {
             case .attach(let image): "attach image=\(image.id)"
             case .detach(_, let image): "detach image=\(image)"
             case .text(let draft): "text at=\(draft.at)"
+            case .change(let change): "change=\(change.id)"
             }
         switch outcome {
         case .taken: diagnostics.record("unsent.taken \(what)", detail: .info)
@@ -2100,6 +2244,8 @@ public final class Store {
                 self.connection = connection
                 hostDrafts = HostDrafts(connection: trace.id, showing: hostDrafts.drafts)
                 connectedHost = nil
+                releaseMarks()
+                work.reconnected()
                 unsentWork.release()
                 try await prepare(connection, trace: trace, started: started)
             } catch {
@@ -2115,6 +2261,7 @@ public final class Store {
             failures = 0
             // Connected: messages whose reply the drop lost (or sent while disconnected), then draft saves, go again.
             transition(.ready)
+            for subject in work.watched { ask(for: subject) }
             for await event in connection.events {
                 apply(event)
             }
@@ -2124,6 +2271,7 @@ public final class Store {
             // Saves waiting their turn are kept, and go on the next connection: their boxes hear they were lost. The link
             // still reads connected until `retry`, so the text is written explicitly.
             releaseTextWaiters()
+            releaseMarks()
             persist(withText: true)
             if Task.isCancelled { return }
             // A replacement ready to take over is adopted at once.
@@ -2201,6 +2349,12 @@ public final class Store {
             if landing.settle(with: model) {
                 diagnostics.record("outbox.landed session=\(model.session)", detail: .info)
             }
+        case .work(let update):
+            if let missed = work.receive(update) { ask(for: missed) }
+            passMarks()
+        case .reached(let mark):
+            marks.came = mark
+            passMarks()
         case .notification(let notification):
             notify?(notification)
         case .daemon(let state):

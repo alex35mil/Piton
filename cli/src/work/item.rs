@@ -39,7 +39,8 @@ impl ItemNumber {
 }
 
 /// What a Task is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TaskKind {
     Feature,
     Bugfix,
@@ -50,10 +51,12 @@ pub enum TaskKind {
 }
 
 /// What an item is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum ItemKind {
     /// `kind`: none until someone says what it is.
     Task {
+        #[serde(rename = "work", skip_serializing_if = "Option::is_none")]
         kind: Option<TaskKind>,
     },
     Epic,
@@ -63,7 +66,8 @@ pub enum ItemKind {
 
 /// Where an item stands. Any state can follow any other: the user and a tracker can move an item anywhere, and closed
 /// work can be reopened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ItemState {
     Backlog,
     Todo,
@@ -116,7 +120,8 @@ impl ItemState {
 }
 
 /// Who changed an item's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mover {
     User,
     Agent,
@@ -183,6 +188,21 @@ pub struct Edit {
 }
 
 impl Edit {
+    /// This edit of what's there `now`, put together with what changed since line by line. One that clashes stays as it is,
+    /// so [`Edit::over`] refuses it.
+    pub fn onto(self, now: &str) -> Self {
+        if self.from == now {
+            return self;
+        }
+        match crate::sync::merge(&self.from, now, &self.to) {
+            Some(both) => Self {
+                from: now.to_string(),
+                to: both,
+            },
+            None => self,
+        }
+    }
+
     /// The new words, when `now`, what's there, is still what they were written from.
     pub fn over(self, now: &str) -> Result<String, ItemRefusal> {
         match self.from == now {

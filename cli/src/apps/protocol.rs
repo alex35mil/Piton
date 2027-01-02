@@ -130,6 +130,49 @@ pub enum ViewRequest {
         draft: crate::session::DraftKey,
         target: crate::daemon::DraftTargetRequest,
     },
+    /// Opens a project's board: a `board` line with all of it, then a `board_change` line for each change. Again when it's
+    /// open: everything is sent anew.
+    #[serde(rename = "board.watch")]
+    BoardWatch { project: ProjectId },
+    #[serde(rename = "board.unwatch")]
+    BoardUnwatch { project: ProjectId },
+    /// Opens an item's page: an `item` line, then `item_change` lines.
+    #[serde(rename = "item.watch")]
+    ItemWatch { item: crate::work::ItemId },
+    #[serde(rename = "item.unwatch")]
+    ItemUnwatch { item: crate::work::ItemId },
+    /// Items by number, reference, or words, in one project or all: `{items}`.
+    #[serde(rename = "items.search")]
+    ItemsSearch {
+        query: String,
+        #[serde(default)]
+        project: Option<ProjectId>,
+    },
+    /// A change of the user's work, under the app's own `key` for it: one sent again is applied once. `{item}` once every
+    /// open board and page was sent the change, or `{refused: {code, ...}, message}`.
+    #[serde(rename = "work.change")]
+    WorkChange {
+        key: String,
+        change: crate::daemon::WorkChange,
+    },
+    /// Who wrote each of a document's revisions, and when.
+    #[serde(rename = "document.revisions")]
+    DocumentRevisions { document: crate::work_files::DocumentId },
+    /// One revision's text, from the byte `from` on: `{data, size}`, at most 4 MiB in base64, and how long all of it is.
+    #[serde(rename = "document.text")]
+    DocumentText {
+        document: crate::work_files::DocumentId,
+        revision: crate::work_files::RevisionNumber,
+        #[serde(default)]
+        from: usize,
+    },
+    /// A file of an item's work folder by its `content`, in pieces as `document.text`.
+    #[serde(rename = "item.file")]
+    ItemFile {
+        content: String,
+        #[serde(default)]
+        from: usize,
+    },
     /// A project chosen for a new session, by its folder (Piton may not know it yet): its trust question first, else what
     /// the new-session flow does next.
     #[serde(rename = "project.open")]
@@ -895,6 +938,38 @@ mod tests {
         };
         assert!(
             matches!(&request, ViewRequest::ConversationLocate { session: 4, message: m } if *m == message),
+            "{request:?}"
+        );
+    }
+
+    #[test]
+    fn work_requests_parse() {
+        use crate::{daemon::WorkChange, work::ItemId};
+        let request = parse(serde_json::json!({"id": 1, "type": "board.watch", "project": 4}));
+        assert!(
+            matches!(request, ViewRequest::BoardWatch { project: ProjectId(4) }),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 1, "type": "items.search", "query": "p12"}));
+        assert!(
+            matches!(&request, ViewRequest::ItemsSearch { query, project: None } if query == "p12"),
+            "{request:?}"
+        );
+        let change = serde_json::json!({"type": "comment", "item": 3, "text": "Hi"});
+        let request = parse(serde_json::json!({"id": 1, "type": "work.change", "key": "abcd-1234", "change": change}));
+        let comment = matches!(&request, ViewRequest::WorkChange { key, change: WorkChange::Comment { item: ItemId(3), text } }
+            if key == "abcd-1234" && text == "Hi");
+        assert!(comment, "{request:?}");
+        let request = parse(serde_json::json!({"id": 1, "type": "document.text", "document": 3, "revision": 2}));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::DocumentText {
+                    revision: 2,
+                    from: 0,
+                    ..
+                }
+            ),
             "{request:?}"
         );
     }

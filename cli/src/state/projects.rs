@@ -554,9 +554,17 @@ impl State {
 
     /// [`State::together`] for work made of the state's own operations.
     pub(super) fn whole<T>(&self, work: impl FnOnce() -> Result<T, StateError>) -> Result<T, StateError> {
+        self.all_or_nothing(work)
+    }
+
+    /// [`State::whole`] for operations with errors of their own: any of them undoes all of it.
+    pub(super) fn all_or_nothing<T, E: From<StateError>>(&self, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         let conn = self.conn();
         self.sql(conn.execute_batch("SAVEPOINT whole"))?;
-        let done = work().and_then(|value| self.sql(conn.execute_batch("RELEASE whole")).map(|()| value));
+        let done = work().and_then(|value| {
+            self.sql(conn.execute_batch("RELEASE whole"))?;
+            Ok(value)
+        });
         if done.is_err() {
             self.sql(conn.execute_batch("ROLLBACK TO whole; RELEASE whole"))?;
         }

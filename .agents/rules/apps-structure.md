@@ -19,7 +19,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
     `Changes`, `Incoming`, `Questions`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Files`, `Chats`,
-    `Notifications`, `Flags`, `Previews`, `Targets`, `SessionSearch`, `StatusLabels`, `ProjectApps`, `Commands`, `Agents`, `MessageText`: a message as it's composed, with its
+    `Notifications`, `Flags`, `Previews`, `Targets`, `SessionSearch`, `StatusLabels`, `ProjectApps`, `Commands`, `Agents`, `Work`: boards, items' pages, and search, `MessageText`: a message as it's composed, with its
     references). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
@@ -29,6 +29,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     `Sessions/SessionListContent`, which shipped sessions of a group are covered `Sessions/ShippedPile`, what narrows it `Sessions/SessionFilter` (its values, matching, and counts), and its field's states and keys
     `Sessions/SessionFilterInput`, drawn by PitonUI's `SessionList/SessionFilterField` (with `SessionFilterModel`) and `SessionFilterMenu`; PitonUI's `Session/QuestionCard` draws every question, with
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
+  - `Work/`: the user's work as the host sends it, kept up to date from its changes (`WorkFeed`, with `Board` and `ItemPage`), and a change
+    the user makes, with its place in the queue of unsent work (`WorkChange`).
   - `Keyboard/` also has the areas the focus moves between by direction, and which is nearest (`FocusArea`).
   - `Search/`: Find in a conversation (`ConversationFind`: what's looked for, the matches, and the current one), where a search's
     matches are in a text (`TextMatcher`), and a search's results by session (`SearchGroups`).

@@ -34,12 +34,13 @@
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust`, `folder_trust`, `fnox_trust`,
 //! `local_file_sightings`, and `local_file_claims` (`crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`, `state_changes`, `session_tracker_items`,
-//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `remote_items` (`crate::work`), `documents`, `document_revisions`, `working_copies`, `document_conflicts`, and `item_files` (`crate::work_files`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, and `chat_archive` (`crate::chat`), `messages`
+//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, `app_changes`, and `remote_items` (`crate::work`), `documents`, `document_revisions`, `working_copies`, `document_conflicts`, and `item_files` (`crate::work_files`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `project_apps` and
 //! `project_app_host_answers` (`crate::project_apps`), and `merge_queues` (`crate::merge_queue`).
 
 mod agreements;
+mod app_changes;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "its callers come with the next Tasks of #1070")
@@ -75,6 +76,7 @@ mod project_moves;
 mod projects;
 mod relations;
 mod sessions;
+mod shown_items;
 mod trackers;
 mod transfer;
 mod trust;
@@ -92,6 +94,7 @@ use std::path::PathBuf;
 )]
 pub use self::trackers::copies::{Choice, Finishing, OpenQuestion, QuestionId, Settling, Unfinished, UnfinishedKind};
 pub use self::{
+    app_changes::ChangeKey,
     blockers::WaitedFor,
     chats::Hit,
     db::{FILE, State},
@@ -103,6 +106,7 @@ pub use self::{
     projects::FoundSource,
     relations::StatusPublication,
     sessions::check_draft,
+    shown_items::Showing,
     trackers::Declined,
     transfer::{check, export, import, read_local_file, read_trust, read_workers},
     trust::{Decision, TrustAnswer, TrustKey, TrustRecord, TrustRow},

@@ -786,9 +786,16 @@ impl Daemon {
 
     /// The project's configuration under the user's trust.
     pub(super) fn project_config(&self, project: &Path) -> Result<crate::config::Resolved, String> {
-        let place = self.project_source(project).map_err(|e| e.to_string())?;
+        self.place_config(&self.project_source(project).map_err(|e| e.to_string())?)
+    }
+
+    /// [`Daemon::project_config`] of the project at `place`.
+    pub(super) fn place_config(
+        &self,
+        place: &crate::project::place::CheckoutPlace,
+    ) -> Result<crate::config::Resolved, String> {
         let workspace = place.workspace();
-        let trust = self.place_trust(&place).map_err(|e| e.to_string())?;
+        let trust = self.place_trust(place).map_err(|e| e.to_string())?;
         crate::config::resolve(
             &workspace,
             &self.config().paths,

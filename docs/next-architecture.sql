@@ -553,6 +553,13 @@ CREATE INDEX blockers_by_item ON blockers (by_item);
 CREATE INDEX blockers_by_remote ON blockers (by_remote);
 
 -- ───────────── Sessions and chats ─────────────
+CREATE TABLE app_changes (         -- the changes of work an app asked for and that were applied, by the app's own key, so one sent again isn't applied twice; dropped after 90 days
+  key TEXT PRIMARY KEY,
+  item INTEGER NOT NULL REFERENCES items (id),           -- what it was about
+  at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX app_changes_at ON app_changes (at);
+
 CREATE TABLE chats (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   about TEXT NOT NULL CHECK (about IN ('app', 'project', 'item', 'scope')),

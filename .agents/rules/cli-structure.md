@@ -20,7 +20,8 @@ every new file.
   it's checked; it reads and sends nothing, and `state/trackers/copies.rs` keeps what it needs), `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
   rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
-  them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for; `state/items.rs`,
+  them, `delivery.rs` what of them ships, its pull requests, and merges, `blocker.rs` what an item waits for, `shown.rs` and `page.rs` what the
+  apps show of an item, on a board and its page, read by `state/shown_items.rs`; `state/items.rs`,
   `state/attempts.rs`, and `state/item_blockers.rs` the tables and their
   only writers, in one transaction, since an item, its attempts, and what waits for it change together), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: what each is about, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
@@ -53,7 +54,7 @@ every new file.
   `pi/commands.rs`, with its own script, is what a prompt takes after a `/`.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
   daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
-  state a connection is sent as they change, `apps/drafts.rs` the drafts, each change as that one draft), `agent` (a sandboxed
+  state a connection is sent as they change, `apps/drafts.rs` the drafts, each change as that one draft, `apps/work.rs` the boards and items' pages), `agent` (a sandboxed
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
 - **Whose a settings file is** has one owner per step: `config/read/ownership.rs` reads where a file came from (the file system and
   Git), `trust` joins that with what's recorded and the user's answers (`WorkspaceTrust`), and every resolution takes the result
@@ -118,6 +119,9 @@ every new file.
   (the workflow tools' request). What blocks an entity (an item's blockers are `work`'s): `relations/blocker.rs` (the model), `state/blockers.rs` (the table), `daemon/blockers.rs`
   (telling the agent, and the check of the tracker and forge); what it blocks on the tracker is `tracker/blocking.rs`, and the session a
   Work widget's row opens `daemon/linked_work.rs`.
+- **A list the apps are sent once and then by its changes** is a `Feed` of parts (`daemon/feed.rs`), worked out once for all of them. The boards
+  and items' pages are `daemon/work_feeds.rs`'s. The user's changes of their work from an app are `daemon/work_changes.rs`'s, over the same
+  operations an agent's use, and the keys that keep one from being applied twice `state/app_changes.rs`'s.
 - **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a
   reference (a file, another agent, a long paste) as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
   prompt box offers is `daemon/files.rs`, over `project/files.rs`; the agents it offers are `daemon/messages.rs`'s, and where the apps find

@@ -265,6 +265,8 @@ public enum Incoming: Sendable, Hashable {
     /// One draft changed.
     case draft(DraftAnswer)
     case daemon(DaemonState)
+    /// A board or an item's page that's watched: all of it, or what changed.
+    case work(WorkUpdate)
     case snapshot(Snapshot)
     case catchUp(CatchUp)
     case change(ChangeLine)
@@ -273,7 +275,9 @@ public enum Incoming: Sendable, Hashable {
 }
 
 extension Incoming: Decodable {
-    private enum Keys: String, CodingKey { case type, id, ok, data, error, sessions, state, notification }
+    private enum Keys: String, CodingKey {
+        case type, id, ok, data, error, sessions, state, notification, project, item
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -294,6 +298,13 @@ extension Incoming: Decodable {
             }
             self = .draft(change)
         case "daemon": self = .daemon(try c.decode(DaemonState.self, forKey: .state))
+        case "board":
+            self = .work(.board(try c.decode(ProjectID.self, forKey: .project), try WorkLine(all: decoder)))
+        case "board_change":
+            self = .work(.board(try c.decode(ProjectID.self, forKey: .project), try WorkLine(change: decoder)))
+        case "item": self = .work(.page(try c.decode(WorkItemID.self, forKey: .item), try WorkLine(all: decoder)))
+        case "item_change":
+            self = .work(.page(try c.decode(WorkItemID.self, forKey: .item), try WorkLine(change: decoder)))
         case "snapshot": self = .snapshot(try Snapshot(from: decoder))
         case "catch_up": self = .catchUp(try CatchUp(from: decoder))
         case "change": self = .change(try ChangeLine(from: decoder))

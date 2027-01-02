@@ -109,6 +109,10 @@ impl State {
         })
     }
 
+    pub fn item_comment(&self, comment: CommentId) -> Result<Comment> {
+        self.items().comment(comment)
+    }
+
     /// `item`'s comments, the oldest first.
     pub fn item_comments(&self, item: ItemId) -> Result<Vec<Comment>> {
         self.items().comments("item = ?1", item.0)
@@ -121,13 +125,9 @@ impl State {
         }
     }
 
-    /// Runs `change` whole or not at all.
+    /// Runs `change` whole or not at all, also as a part of something larger (`app_changes.rs`).
     pub(super) fn change_items<T>(&self, change: impl FnOnce(&Items<'_>) -> Result<T>) -> Result<T> {
-        let failed = |source| ItemError::State(sqlite(self.path(), source));
-        let transaction = self.conn().unchecked_transaction().map_err(failed)?;
-        let done = change(&self.items())?;
-        transaction.commit().map_err(failed)?;
-        Ok(done)
+        self.all_or_nothing(|| change(&self.items()))
     }
 }
 
@@ -260,15 +260,7 @@ impl Items<'_> {
 
     fn read(&self, row: ItemRow, labels: Vec<String>) -> Result<Item> {
         let wrong = |what: &str| self.corrupt(format!("item {}: {what}", row.id));
-        let kind = match (row.kind.as_str(), row.work.as_deref()) {
-            ("task", None) => ItemKind::Task { kind: None },
-            ("task", Some(kind)) => ItemKind::Task {
-                kind: Some(task_kind(kind).ok_or_else(|| wrong("its kind of Task"))?),
-            },
-            ("epic", None) => ItemKind::Epic,
-            ("review", None) => ItemKind::Review,
-            _ => return Err(wrong("its kind")),
-        };
+        let kind = item_kind(&row.kind, row.work.as_deref()).ok_or_else(|| wrong("its kind"))?;
         let state = match (item_state(&row.state), row.closed_at) {
             (Some(state @ (ItemState::Backlog | ItemState::Todo | ItemState::InProgress)), None) => state.entered(0),
             (Some(state @ (ItemState::Done | ItemState::Canceled)), Some(at)) => state.entered(at as u64),
@@ -723,7 +715,7 @@ fn author_columns(author: &CommentAuthor) -> (&'static str, Option<&str>, Option
     }
 }
 
-fn state_name(state: ItemState) -> &'static str {
+pub(super) fn state_name(state: ItemState) -> &'static str {
     match state {
         ItemState::Backlog => "backlog",
         ItemState::Todo => "todo",
@@ -733,7 +725,7 @@ fn state_name(state: ItemState) -> &'static str {
     }
 }
 
-fn item_state(name: &str) -> Option<ItemState> {
+pub(super) fn item_state(name: &str) -> Option<ItemState> {
     use ItemState::*;
     [Backlog, Todo, InProgress, Done, Canceled]
         .into_iter()
@@ -772,6 +764,16 @@ fn task_kind_name(kind: TaskKind) -> &'static str {
         TaskKind::Chore => "chore",
         TaskKind::Research => "research",
         TaskKind::Audit => "audit",
+    }
+}
+
+pub(super) fn item_kind(kind: &str, work: Option<&str>) -> Option<ItemKind> {
+    match (kind, work) {
+        ("task", None) => Some(ItemKind::Task { kind: None }),
+        ("task", Some(work)) => task_kind(work).map(|kind| ItemKind::Task { kind: Some(kind) }),
+        ("epic", None) => Some(ItemKind::Epic),
+        ("review", None) => Some(ItemKind::Review),
+        _ => None,
     }
 }
 
@@ -1286,11 +1288,15 @@ mod tests {
         let db = db.reopened();
         let kept = |item: &Item| db.state.item(item.id).unwrap().unwrap();
         assert_eq!((kept(&epic), kept(&task)), (epic.clone(), task.clone()));
-        assert_eq!(db.rules.shown_labels(&kept(&epic)), ["Core"]);
-        assert_eq!(db.rules.shown_labels(&kept(&task)), ["CORE"]);
+        let shown = |item: &Item| {
+            let labels = db.rules.shown_labels(item.kind, &item.labels).into_iter();
+            labels.map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&kept(&epic)), ["Core"]);
+        assert_eq!(shown(&kept(&task)), ["CORE"]);
         let removed = db.change(&task, ItemChange::RemoveLabel("Core".into())).unwrap();
         assert_eq!(removed.labels, [""; 0]);
-        assert_eq!(db.rules.shown_labels(&kept(&epic)), ["Core"]);
+        assert_eq!(shown(&kept(&epic)), ["Core"]);
     }
 
     #[test]
