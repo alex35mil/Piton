@@ -59,6 +59,7 @@ mod subagents;
 mod titles;
 mod tracker;
 mod tracker_connections;
+mod usage;
 mod watch;
 #[expect(
     dead_code,
@@ -107,6 +108,7 @@ pub use self::{
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
+    subagents::SubagentError,
     tracker_connections::{Named, Said, Stands, TrackerStatus},
     worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, Deleted, NotCleared},
 };
@@ -1064,6 +1066,14 @@ impl Daemon {
                 Box::new(move |key, report| {
                     if let Some(daemon) = daemon.upgrade() {
                         daemon.limits_reported(key, report);
+                    }
+                })
+            },
+            used: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, response| {
+                    if let Some(daemon) = daemon.upgrade() {
+                        daemon.response_used(key, &response);
                     }
                 })
             },

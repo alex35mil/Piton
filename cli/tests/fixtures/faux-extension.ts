@@ -575,6 +575,33 @@ export default async function (pi: ExtensionAPI) {
         },
     });
 
+    // The scripted model is free. With `PITON_FAUX_PRICES` each response costs something, in pi's event and in its file.
+    if (process.env.PITON_FAUX_PRICES) {
+        pi.on("message_end", (event) => {
+            if (event.message.role === "assistant") event.message.usage.cost.total = event.message.usage.totalTokens / 1000;
+        });
+    }
+    const spent = (input: number) => ({
+        input, output: 7, cacheRead: 5, cacheWrite: 3, totalTokens: input + 15,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 },
+    });
+
+    pi.registerTool({
+        name: "faux_spend",
+        label: "Faux spend",
+        description: "Use tokens of some model by itself, as a tool can (test tool).",
+        parameters: { type: "object", properties: {} },
+        async execute() {
+            return { content: [{ type: "text", text: "spent" }], details: {}, usage: spent(100) };
+        },
+    });
+
+    // Usage outside any response, as cache warming records it.
+    pi.registerCommand("faux-usage", {
+        description: "faux",
+        handler: async () => pi.appendUsage({ kind: "faux", provider: "faux", model: "faux-warm", usage: spent(200) }),
+    });
+
     // Switches pi to another file from inside, as an extension can: no client asked for it, so the daemon isn't told.
     pi.registerCommand("faux-switch", {
         description: "faux",

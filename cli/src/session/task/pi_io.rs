@@ -2,7 +2,10 @@
 //! responses to whoever asked.
 
 use super::*;
-use crate::session::question::{Owner, extension::Dialog};
+use crate::session::{
+    question::{Owner, extension::Dialog},
+    usage::{ResponseUsage, Used},
+};
 
 /// The status key the pi package's status extension publishes its provider's rate limits under.
 const LIMITS_STATUS: &str = "status:limits";
@@ -181,6 +184,7 @@ impl SessionTask {
         let doing = self.view.run_activity();
         let arriving = self.view.arrivals_mut().ids();
         let changes = self.view.apply(&kind, &record);
+        self.report_usage(&record);
         // The item a send landed as goes first, then the state that no longer lists it as arriving.
         self.broadcast(changes);
         self.follow_runs(&kind);
@@ -236,6 +240,32 @@ impl SessionTask {
         }
         // A question that ended with the run makes room for the next.
         self.settle();
+    }
+
+    /// Tells the daemon what pi says was used, if `record` does. The view has followed it, so it knows its run.
+    fn report_usage(&mut self, record: &Map<String, Value>) {
+        if record.get("type").and_then(Value::as_str) == Some("compaction_start") {
+            self.compacts_with = self.session_model();
+        }
+        if let Some(used) = Used::of_record(record, || self.compacts_with.take().map(Into::into)) {
+            let run_started = self.view.run_started_at();
+            let key = lock(&self.shared).key;
+            (self.hooks.used)(key, ResponseUsage { run_started, used });
+        }
+    }
+
+    /// pi ended. One that's stopped while it writes an answer saves the answer with its usage, and reports neither
+    /// (docs/pi-findings.md, "Usage").
+    pub(super) fn report_cut_off_answer(&mut self) {
+        let Some(since) = self.replay.answering_since() else {
+            return;
+        };
+        let file = lock(&self.shared).file.clone().map(PathBuf::from);
+        if let Some(message) = file.and_then(|file| crate::pi::sessions::answer_since(&file, since))
+            && let Value::Object(record) = json!({"type": "message_end", "message": message})
+        {
+            self.report_usage(&record);
+        }
     }
 
     /// pi's temporary state now, as records for the view's rebuild: the in-progress message and running tools.

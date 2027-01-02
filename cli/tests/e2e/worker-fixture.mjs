@@ -165,7 +165,8 @@ export function agentRequest(socket, token, request, onSent) {
 }
 
 /// Starts a session in `workspace` (a checkout: the source or a clone) through the creation route, on the host unless
-/// `runtime` says otherwise, its first prompt `env`, and returns its key, pi's token, and the relay that sends as pi.
+/// `runtime` says otherwise, its first prompt `env`, and returns its key, pi's token, and the relays that send as pi and as a
+/// process pi started.
 export async function piSession(c, workspace, checkout = "source", runtime = "host") {
     const session = await liveSession(c, workspace, { prompt: "env", checkout, runtime });
     assert.equal(session.state, "live", JSON.stringify(session));
@@ -181,8 +182,8 @@ export async function piSession(c, workspace, checkout = "source", runtime = "ho
     const status = () => lines().map((l) => (l.type === "snapshot" ? l.state?.status : l.change?.op === "state" ? l.change.state.status : undefined)).filter(Boolean).at(-1);
     await c.wait(() => doneTool() !== undefined && status() === "idle");
     const tool = doneTool();
-    const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: key, call_id: tool.call_id })).content[0].text);
-    return { key, token, relay };
+    const { token, relay, childRelay } = JSON.parse((await c.req("session.tool_output", { session: key, call_id: tool.call_id })).content[0].text);
+    return { key, token, relay, childRelay };
 }
 
 

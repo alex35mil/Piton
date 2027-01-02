@@ -23,6 +23,27 @@ model: `{tokens: 1620, contextWindow: 100000, percent: 1.62}` (a fraction of a p
 `tokens` and `percent` are `null` right after a compaction until the next response, and `contextUsage` is absent without
 a model; the Context widget shows no window then (`session/context.rs`).
 
+## Usage (`usage`, `stop`)
+
+Verified on pi 1.11.0 (2027-01-02). What `session/usage.rs` reads, and why it makes pi's own total:
+
+- **Where it's reported,** each as it happens, with `usage {input, output, cacheRead, cacheWrite, cost: {total}, …}`:
+  - `message_end` of an `assistant` message, also of one that failed or was aborted, with `provider`, `model`, `responseModel` (when
+    another one answered), and `thinkingLevel`;
+  - `message_end` of a `toolResult`, when the tool used a model by itself (a `codemode` script's `models`), its nested calls added up.
+    It names no model;
+  - `compaction_end`'s `result.usage`. It names no model either: pi summarizes with the session's;
+  - `entry_appended` with a `usage` entry, which names its model (cache warming, and `pi.appendUsage`), or with a `compaction` entry that
+    an extension gave usage.
+- **They add up to `get_session_stats`,** tokens and cost, for a plain run, one with a tool, a retried, an aborted, and a compacted one, and on two models.
+  The total is over the whole file, all branches. A `branch_summary` is in it too, and no event reports that one (read in
+  `agent-session.js`; only an extension can make one over RPC).
+- **Stopped during an answer:** with stdin closed, and after SIGTERM, pi saves the answer as `aborted`, with its usage, and writes nothing
+  about it to its output. So that's in the total and in no event, and it's read from the file: a session's by the daemon
+  (`pi/sessions.rs`, `answer_since`), a canceled reviewer's by the review tool. After SIGKILL it's in neither.
+- pi's own breakdown counts an answer for `responseModel`, else `model`, and what names no model as "Tools/summaries" (`usage-totals.js`).
+- `--mode json` writes the same records, so a reviewer's are read the same way.
+
 ## Session files (`session-file`, `resume`)
 
 - `get_state` reports `sessionId` and `sessionFile` immediately, but the file doesn't exist until the first run
@@ -287,7 +308,8 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
 
 - Closing stdin exits pi with code 0: idle within ~5 ms; mid-stream within ~10 ms on 1.3.0, ~200–270 ms on 1.5.2, and
   ~170 ms on 1.10.0 (faux provider; a real provider with pending work may take longer). Either is far inside Piton's stop grace
-  (`[pi.stop] terminate_after`, 15 s). Mid-stream, the stream simply stops: no `message_end`, `agent_end`, or `agent_settled`.
+  (`[pi.stop] terminate_after`, 15 s). Mid-stream, the stream simply stops: no `message_end`, `agent_end`, or `agent_settled`,
+  though the file has the answer ("Usage").
 - SIGKILL mid-stream: the session file has the earlier turns only; the interrupted turn is lost entirely, its user
   message included, although that message's `message_end` had already been emitted. Resuming works, and a new prompt
   continues the branch from the last persisted entry. So a client that saw the user message live won't find it after

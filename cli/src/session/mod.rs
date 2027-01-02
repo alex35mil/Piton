@@ -38,6 +38,7 @@ pub mod subagent;
 mod task;
 mod tool_call;
 mod tool_view;
+pub mod usage;
 pub mod user_news;
 pub mod user_request;
 mod view;
@@ -758,6 +759,8 @@ pub struct Hooks {
     pub network_entry_saved: Box<dyn Fn(crate::config::NetworkTarget, PathBuf) + Send + Sync>,
     /// pi published its provider's rate limits (`status:limits`): the daemon keeps the newest per account.
     pub limits: Box<dyn Fn(SessionKey, limits::Report) + Send + Sync>,
+    /// A response of the session's own agent ended, and pi said what it used.
+    pub used: Box<dyn Fn(SessionKey, usage::ResponseUsage) + Send + Sync>,
     /// The session's context facts may have changed (a watcher came, a run settled), or nobody watches any more
     /// (`watched: false`): the daemon reads them off the task, debounced, and hands them back (`ContextFacts`). It also
     /// says the provider the session uses now, for its limits.

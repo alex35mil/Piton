@@ -201,9 +201,14 @@ describe("reviewer provider loading", () => {
         try {
             await assert.rejects(resolveReviewerLaunch(unavailable, undefined), /No active/)
             const env = h.environment
-            assert.equal((await resolveReviewerLaunch(env, undefined)).model, "gpt-5.3-codex:high")
+            const followed = await resolveReviewerLaunch(env, undefined)
+            assert.deepEqual([followed.model, followed.thinking], ["gpt-5.3-codex", "high"])
+            const session = { directory: "/tmp/session", resume: false }
+            const args = buildReviewerArgs("review", "prompt.md", followed, session, "files")
+            assert.equal(args[args.indexOf("--model") + 1], "gpt-5.3-codex:high")
             env.reviewer = async () => ({ kind: "follow", thinking: "low" })
-            assert.equal((await resolveReviewerLaunch(env, undefined)).model, "gpt-5.3-codex:low")
+            const pinned = await resolveReviewerLaunch(env, undefined)
+            assert.deepEqual([pinned.model, pinned.thinking], ["gpt-5.3-codex", "low"])
             env.main = { provider: "extension-only", id: "test", thinking: "off" }
             await assert.rejects(resolveReviewerLaunch(env, undefined), /provider is unavailable: extension-only/)
             env.reviewer = async () => ({ kind: "fixed", model: { provider: "ZAI", id: "glm-4.7" } })
@@ -270,10 +275,13 @@ describe("reviewer provider loading", () => {
     it("uses native qualified/pattern selection and thinking suffixes", async () => {
         const h = fixture()
         try {
-            for (const selection of ["claude-code/review-fixture", "review-fixture:high"]) {
+            for (const [selection, thinking] of [
+                ["claude-code/review-fixture", undefined],
+                ["review-fixture:high", "high"],
+            ] as const) {
                 const launch = await resolveReviewerLaunch(h.environment, selection)
                 assert.equal(launch.kind, "extension")
-                assert.equal(launch.model, selection.replace(/^claude-code\//, ""))
+                assert.deepEqual([launch.model, launch.thinking], ["review-fixture", thinking])
             }
             for (const selection of ["openai-codex/gpt-5.3-codex", "zai/glm-4.7"]) {
                 const launch = await resolveReviewerLaunch(h.environment, selection)
@@ -357,14 +365,17 @@ describe("reviewer provider loading", () => {
             const env = h.environment
             env.reviewer = async () => ({ kind: "fixed", model: "FIXTURE/team/reason", thinking: "high" })
             const configured = await resolveReviewerLaunch(env, undefined)
-            assert.deepEqual([configured.provider, configured.model], ["fixture/team", "reason:high"])
+            assert.deepEqual(
+                [configured.provider, configured.model, configured.thinking],
+                ["fixture/team", "reason", "high"],
+            )
             env.reviewer = async () => ({
                 kind: "fixed",
                 model: { provider: "fixture", id: "team/reason" },
                 thinking: "low",
             })
             const picked = await resolveReviewerLaunch(env, undefined)
-            assert.deepEqual([picked.provider, picked.model], ["fixture", "team/reason:low"])
+            assert.deepEqual([picked.provider, picked.model, picked.thinking], ["fixture", "team/reason", "low"])
         } finally {
             h.cleanup()
         }

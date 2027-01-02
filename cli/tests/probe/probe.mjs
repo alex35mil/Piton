@@ -1,7 +1,7 @@
 // Probes pi RPC behavior that piton's contract relies on. Usage (in cli/): node tests/probe/probe.mjs <scenario>
 // Runs real `pi --mode rpc` with the faux extension in a scratch workspace and agent dir.
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -370,6 +370,68 @@ const scenarios = {
         await pi.close();
     },
 
+    // Which records carry usage, by kind of run, and that they add up to get_session_stats; also what a killed pi's file has
+    // of a run it had reported a response of.
+    async "usage"() {
+        const s = scratch();
+        writeFileSync(join(s.agent, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+        const env = { PITON_FAUX_PRICES: "1", PITON_FAUX_TPS: "100" };
+        let pi = startPi(s, [], env);
+        const usageOf = (r) => r.message?.usage ?? r.result?.usage ?? r.entry?.usage;
+        const total = (usages) => {
+            const sum = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+            for (const u of usages) for (const key of Object.keys(sum)) sum[key] += key === "cost" ? u.cost.total : u[key];
+            return { ...sum, cost: Number(sum.cost.toFixed(6)) };
+        };
+        const reported = [];
+        const compare = async (what, from) => {
+            const kinds = pi.records.slice(from).filter((r) => ["message_end", "compaction_end", "entry_appended"].includes(r.type) && usageOf(r));
+            reported.push(...kinds.map(usageOf));
+            const { data } = await pi.call({ type: "get_session_stats" });
+            const { total: _, ...tokens } = data.tokens;
+            const same = JSON.stringify(total(reported)) === JSON.stringify({ ...tokens, cost: Number(data.cost.toFixed(6)) });
+            const names = kinds.map((r) => [r.type, r.message?.role ?? r.entry?.type, r.message?.stopReason, r.message?.thinkingLevel].filter(Boolean).join(":"));
+            log(`${what}: same as pi's total: ${same};`, names.join(" "));
+        };
+        const run = async (message, during) => {
+            const from = pi.records.length;
+            pi.send({ type: "prompt", message });
+            await during?.(from);
+            await pi.wait((r) => r.type === "agent_settled" && pi.records.indexOf(r) >= from);
+            await compare(message, from);
+        };
+        const text = (from) => pi.wait((r) => r.assistantMessageEvent?.type === "text_delta" && pi.records.indexOf(r) >= from);
+        await pi.call({ type: "get_state" });
+        await run("hi");
+        await run("bash echo one");
+        await run("call faux_spend {}");
+        await run("flaky");
+        await run("slow 200", async (from) => {
+            await text(from);
+            await pi.call({ type: "abort" });
+        });
+        await pi.call({ type: "set_model", provider: "faux", modelId: "faux-2" });
+        await pi.call({ type: "set_thinking_level", level: "high" });
+        await run("on another model");
+        for (const [what, command] of [["compact", { type: "compact" }], ["usage entry", { type: "prompt", message: "/faux-usage" }]]) {
+            const from = pi.records.length;
+            await pi.call(command);
+            await new Promise((r) => setTimeout(r, 300));
+            await compare(what, from);
+        }
+        // Killed during the response after a finished one.
+        const from = pi.records.length;
+        pi.send({ type: "prompt", message: "bash echo two; sleep 5" });
+        await pi.wait((r) => r.type === "tool_execution_start" && pi.records.indexOf(r) >= from);
+        reported.push(...pi.records.slice(from).filter((r) => r.type === "message_end" && usageOf(r)).map(usageOf));
+        const { data } = await pi.call({ type: "get_state" });
+        pi.child.kill("SIGKILL");
+        await pi.exited;
+        pi = startPi(s, ["--session", data.sessionFile], env);
+        await compare("killed and resumed", 0);
+        await pi.close();
+    },
+
     // get_session_stats before and after a turn: the Context widget's window use and totals.
     async "session-stats"() {
         const s = scratch();
@@ -536,6 +598,25 @@ const scenarios = {
             const t = Date.now();
             const res = await pi.close();
             log(busy ? "busy" : "idle", "stdin close ->", JSON.stringify(res), Date.now() - t, "ms; tail:", JSON.stringify(pi.records.slice(-2).map(short)));
+        }
+        // During a run's second response: what the file has of it, and whether pi said so.
+        for (const how of ["stdin", "stdin, output unread", "SIGTERM", "SIGKILL"]) {
+            const pi = startPi(scratch(), [], { PITON_FAUX_TPS: "8" });
+            const { data } = await pi.call({ type: "get_state" });
+            pi.send({ type: "prompt", message: "bash echo one" });
+            const result = await pi.wait((r) => r.type === "message_end" && r.message.role === "toolResult");
+            await pi.wait((r) => r.assistantMessageEvent?.type === "text_delta" && pi.records.indexOf(r) > pi.records.indexOf(result));
+            const from = pi.records.length;
+            const t = Date.now();
+            if (how.startsWith("SIG")) pi.child.kill(how);
+            else {
+                if (how !== "stdin") pi.child.stdout.destroy();
+                pi.child.stdin.end();
+            }
+            const end = await pi.exited;
+            const entries = readFileSync(data.sessionFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+            const kept = entries.filter((e) => e.message?.role === "assistant").map((e) => `${e.message.stopReason}:${e.message.usage.totalTokens}`);
+            log(`second response, ${how} ->`, JSON.stringify(end), Date.now() - t, "ms; said after:", pi.records.slice(from).map((r) => r.type).join(" "), "; file:", kept.join(" "));
         }
     },
 };

@@ -28,7 +28,8 @@ export interface ReviewerEnvironment {
     reviewCwd: string
 }
 
-export type ReviewerLaunch = { provider: string; model: string; projectTrusted: boolean } & (
+/** `model` is its ID in `provider`; without `thinking`, it runs at its own default. */
+export type ReviewerLaunch = { provider: string; model: string; thinking?: string; projectTrusted: boolean } & (
     | { kind: "standard" }
     | { kind: "extension"; extensionPath: string; destination: string }
 )
@@ -202,11 +203,15 @@ async function select(
     const provider = selection.model.provider
     if (prefix !== undefined && provider !== prefix)
         throw new Error(`Reviewer model resolved to ${provider} instead of ${prefix}. Choose provider/model.`)
-    const selected = selection.model.id + (selection.thinkingLevel ? ":" + selection.thinkingLevel : "")
     // Standalone and incoming PR reviews can run at a parent root. Never widen the invoking trust.
     const projectTrusted =
         environment.projectTrusted && fs.realpathSync(environment.cwd) === fs.realpathSync(environment.reviewCwd)
-    const launch = { provider, model: selected, projectTrusted }
+    const launch = {
+        provider,
+        model: selection.model.id,
+        ...(selection.thinkingLevel ? { thinking: selection.thinkingLevel } : {}),
+        projectTrusted,
+    }
     if (!environment.registrations.has(provider)) return { kind: "standard", ...launch }
     if (!runtime.hasConfiguredAuth(provider))
         throw new Error(
