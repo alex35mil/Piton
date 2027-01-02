@@ -10,7 +10,7 @@ use super::{Daemon, work_files::WorkFilesError};
 use crate::{
     project::identity::ProjectId,
     session::{lock, now_ms},
-    state::{ChangeKey, State, StateError},
+    state::{ChangeKey, State, StateError, Within},
     work::{
         AttemptId, Beside, BlockedBy, BlockerChange, CommentAuthor, CommentId, Edit, FoundItem, ItemChange, ItemError,
         ItemId, ItemKind, ItemRefusal, ItemRules, ItemState, Mover, NewBlocker, NewItem, Revision, TaskKind, Writer,
@@ -125,7 +125,8 @@ pub enum NewKind {
     Epic,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// Where an item goes beside another one: an agent's move says it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Above,
@@ -294,7 +295,11 @@ impl Daemon {
 
     /// The items a search finds, of `project` or of all.
     pub fn find_items(&self, query: &str, project: Option<ProjectId>) -> Result<Vec<FoundItem>, ItemError> {
-        lock(&self.state).find_items(query, project)
+        let within = Within {
+            project,
+            ..Within::default()
+        };
+        lock(&self.state).find_items(query, &within)
     }
 
     /// What `project`'s configuration says about its items now, or why it can't be read.

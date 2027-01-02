@@ -37,7 +37,7 @@ mod shown;
 pub(crate) use self::rules::LabelChoice;
 #[cfg(test)]
 pub(crate) use self::rules::tests::{
-    github as github_rules, linear as linear_rules, plain as plain_rules, spaced as spaced_rules,
+    github as github_rules, linear as linear_rules, plain as plain_rules, spaced as spaced_rules, with_odd_priorities,
 };
 pub use self::{
     attempt::{

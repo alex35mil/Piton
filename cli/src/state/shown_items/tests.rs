@@ -110,7 +110,7 @@ impl Db {
     }
 
     fn found(&self, query: &str) -> Vec<String> {
-        let found = self.state.find_items(query, None).unwrap();
+        let found = self.state.find_items(query, &Within::default()).unwrap();
         found.into_iter().map(|item| item.title).collect()
     }
 
@@ -475,8 +475,54 @@ fn a_search_finds_names_then_titles_then_texts() {
         labels: Vec::new(),
     };
     db.state.add_item(new, &plain_rules(&there), 30).unwrap();
-    let within = |project| db.state.find_items("sign", project).unwrap().len();
+    let within = |project| {
+        let within = Within {
+            project,
+            ..Within::default()
+        };
+        db.state.find_items("sign", &within).unwrap().len()
+    };
     assert_eq!((within(None), within(Some(other)), within(Some(db.project))), (4, 1, 3));
+}
+
+/// A search for finished or for some Epic's Tasks finds them, however many others match.
+#[test]
+fn states_and_a_parent_count_before_the_limit() {
+    let db = db();
+    let epic = db.add(ItemKind::Epic, "Epic", |_| {});
+    let done = db.add(TASK, "Sign done", |new| new.state = ItemState::Done);
+    let under = db.add(TASK, "Other", |new| {
+        new.text = "sign".into();
+        new.parent = Some(epic);
+    });
+    for n in 0..=FOUND {
+        db.add(TASK, &format!("Sign {n}"), |_| {});
+    }
+    let found = |within: Within| -> Vec<ItemId> {
+        let found = db.state.find_items("sign", &within).unwrap();
+        found.into_iter().map(|item| item.id).collect()
+    };
+    let all = found(Within::default());
+    assert_eq!(
+        (all.len(), all.contains(&done), all.contains(&under)),
+        (FOUND, false, false)
+    );
+    let states = Some(vec![ItemState::Done, ItemState::Canceled]);
+    assert_eq!(
+        found(Within {
+            states,
+            ..Within::default()
+        }),
+        [done]
+    );
+    let parent = Some(epic);
+    assert_eq!(
+        found(Within {
+            parent,
+            ..Within::default()
+        }),
+        [under]
+    );
 }
 
 #[test]

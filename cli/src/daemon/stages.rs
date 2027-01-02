@@ -134,14 +134,19 @@ impl Daemon {
     }
 }
 
-/// What `checkout` would ship for an entity of `shape`. None while the work's branch isn't checked out: on the base itself (a
-/// restored Task before its branch is, or one back on `main`), and on a detached `HEAD` (the user reviewing the diff).
-/// None too, logged, when it can't be read. The stage then stays.
+/// What `checkout` would ship for an entity of `shape` ([`would_ship`]).
 fn shipped(checkout: &Path, shape: &WorkflowEntityShape) -> Option<ShippedContent> {
     let base = match shape {
         WorkflowEntityShape::Task { branch } => &branch.target,
         WorkflowEntityShape::Epic { branches } | WorkflowEntityShape::ParentTask { branches } => &branches.base,
     };
+    would_ship(checkout, base)
+}
+
+/// What `checkout` would ship into `base`. None while the work's branch isn't checked out: on the base itself (a
+/// restored Task before its branch is, or one back on `main`), and on a detached `HEAD` (the user reviewing the diff).
+/// None too, logged, when it can't be read. The stage then stays.
+pub(super) fn would_ship(checkout: &Path, base: &str) -> Option<ShippedContent> {
     match ShippedContent::read(checkout, base) {
         Ok(shipped) => shipped.branch().is_some_and(|branch| branch != base).then_some(shipped),
         Err(e) => {

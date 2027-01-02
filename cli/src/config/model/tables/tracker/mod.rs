@@ -176,7 +176,7 @@ pub enum PriorityScope {
 }
 
 /// What workflows write for an item with no Priority; never an option's name.
-const PRIORITY_NOT_SET: &str = "not set";
+pub const PRIORITY_NOT_SET: &str = "not set";
 
 impl GitHubTracker {
     fn check(&self, key: &Key) -> Result<(), Issue> {

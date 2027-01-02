@@ -26,6 +26,7 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 - [**chat**](extensions/chat/) — a chat's internal session only: message stamps, the previous session's carry-over, essential memory with `remember` and `forget`, `history_search` and `history_read`, and the long-run safety net
 - [**context**](extensions/context/) — `/context` command for session introspection
 - [**fetch**](extensions/fetch/) — `fetch` tool for retrieving URLs as markdown
+- [**items**](extensions/items/) — `find_items`, `read_item`, `create_item`, `change_item`, `comment_on_item`, `edit_item_comment`, `set_item_stage`, `waive_item_blockers`: the agent works with its project's items, which Piton keeps, through piton's daemon
 - [**mcp**](extensions/mcp/) — MCP server integration
 - [**permissions**](extensions/permissions/) — tool execution control with allow/deny/ask rules
 - [**piton-context**](extensions/piton-context/) — Piton's one system-prompt section, `<piton>`, that features contribute short notes to (the workflows today)

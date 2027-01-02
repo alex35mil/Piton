@@ -11,7 +11,7 @@ use crate::config::{
     ConfigError, Resolved, Role,
     tables::tracker::{
         TrackerProvider,
-        labels::{AppliedGroup, Cardinality, ItemType, KIND},
+        labels::{AppliedGroup, Cardinality, GATE, ItemType, KIND},
     },
 };
 
@@ -139,6 +139,12 @@ impl ItemRules {
             ItemKind::Task { .. } => &self.task,
             ItemKind::Review => &[],
         }
+    }
+
+    /// Whether the label `name` marks where an item of `kind` waits for the user's approval: only they decide that.
+    pub fn is_gate(&self, kind: ItemKind, name: &str) -> bool {
+        let own = self.groups(kind).iter().find(|group| group.spelled(name).is_some());
+        own.is_some_and(|group| group.key == GATE)
     }
 
     /// What giving an item of `kind` the label `name` does. The group is the one for its kind: Linear's Epics and Tasks
@@ -338,6 +344,15 @@ pub(crate) mod tests {
 
     /// A GitHub tracker with every number of values a group can take, and the kind group.
     pub(crate) fn github(source: &Path) -> ItemRules {
+        github_with(source, &["Now", "Later"])
+    }
+
+    /// The same, one of whose Priorities is called `none`, and one has a space at its end.
+    pub(crate) fn with_odd_priorities(source: &Path) -> ItemRules {
+        github_with(source, &["Now", "none", "Later "])
+    }
+
+    fn github_with(source: &Path, priorities: &[&str]) -> ItemRules {
         let both = ["epic", "deliverable"];
         let kinds = [
             ("epic", "Kind: epic"),
@@ -361,7 +376,7 @@ pub(crate) mod tests {
             }},
             "fields": {
                 "status": {"field": "Status", "values": statuses()},
-                "priority": {"scope": "project", "field": "Priority", "values": ["Now", "Later"]},
+                "priority": {"scope": "project", "field": "Priority", "values": priorities},
             },
         });
         with_tracker(source, tracker)
@@ -420,6 +435,32 @@ pub(crate) mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn a_gate_is_one_for_the_items_it_is_for() {
+        let rules = made(github);
+        assert!(rules.is_gate(TASK, " gate: plan"));
+        assert!(!rules.is_gate(TASK, "Small") && !rules.is_gate(TASK, "anything"));
+        // Linear's Epics can have a label of that name that says something else.
+        let rules = made(|source| {
+            let scoped = |mut group: Value| {
+                group["scope"] = json!("workspace");
+                group
+            };
+            let plan = [("plan", "Plan")];
+            let tracker = json!({
+                "provider": "linear", "mcp_server": "linear", "team": "ENG",
+                "statuses": {"issues": statuses(), "projects": statuses()},
+                "labels": {"groups": {
+                    "gate": scoped(group(&["deliverable"], "zeroOrMore", &plan)),
+                    "part": scoped(group(&["epic"], "zeroOrMore", &plan)),
+                }},
+            });
+            with_tracker(source, tracker)
+        });
+        assert!(rules.is_gate(TASK, "Plan"));
+        assert!(!rules.is_gate(ItemKind::Epic, "Plan"));
     }
 
     #[test]

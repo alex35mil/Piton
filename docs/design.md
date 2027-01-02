@@ -4522,8 +4522,8 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   refer to a project by its path.
 
 **Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. An
-agent's request reads its own project's ("Which items an agent reaches"), and the apps' connection reads and changes them ("Boards and items").
-The apps' screens, the agents' tools, and the workflows still use the tracker and the relations.
+agent's tools read and change its own project's ("Which items an agent reaches"), and so does the apps' connection ("Boards and items").
+The apps' screens and the workflows still use the tracker and the relations.
 
 - An item is a Task (with what it is, such as a feature, once that's said), an Epic, or a review of someone else's pull
   request. Its number is permanent in its project, written `P-12`, and found as `p12` too. A refused creation uses none.
@@ -4546,7 +4546,7 @@ The apps' screens, the agents' tools, and the workflows still use the tracker an
   can't edit the user's comment, whosever words it brings, and nobody edits a tracker person's here.
 
 **Attempts** (`work/attempt.rs`, `work/delivery.rs`, `state/attempts.rs`): the lines of work on an item, and what of them landed.
-Nothing changes them yet. They replace the relations' entities, stages, and pull requests once the workflows have moved.
+Nothing starts one yet, and an agent moves the stage of one that's there. They replace the relations' entities, stages, and pull requests once the workflows have moved.
 
 - **One way in:** `State::start_attempt`, `change_attempt`, and `read_pull_request`, each one transaction with the item's own state.
   Who makes a change is given with it, and that's the user also when an agent passes on their word.
@@ -4608,7 +4608,7 @@ shows it yet.
 - **No text,** and rows outlive a deleted session. Its item, attempt, stage, and account are empty until sessions know them.
 
 **What blocks an item** (`work/blocker.rs`, `state/item_blockers.rs`): what it waits for, also while it's queued, so what can start is
-known without a tracker. An agent's request reads it, and the apps' connection reads and changes it. It replaces the entities' blockers ("Blockers" under the agent's channel).
+known without a tracker. Agents' tools and the apps' connection read and change it. It replaces the entities' blockers ("Blockers" under the agent's channel).
 
 - **A blocker** is another item, of any project, or an issue on a tracker that Piton only knows about. The relation stays when
   the blocker finishes, and whether it holds the item up is worked out each time: it waits, the user waived it, or it's finished.
@@ -4635,13 +4635,30 @@ known without a tracker. An agent's request reads it, and the apps' connection r
 for messages too. `Daemon::own_work` reads that from the session's record each time and answers an `OwnWork`, the only way from a
 session to items, comments, attempts, and documents.
 
-- **An agent names work as people do:** `P-12`, an attempt's number, a document's path, a comment together with its item. Each is
+- **An agent names work as people do:** `P-12`, an attempt's number, a comment's place on its item. Each is
   looked up in that project. Their numbers on the host are never taken from an agent: a test fails when a file under `agent/`
   names one of those types.
 - **What the project doesn't have** is refused in the same words, whether another one has it or nobody does.
 - **An agent without a project,** the Assistant's, reaches none. Access between projects is #1089's.
-- **The request** is `item`, from pi's process only: `{kind: "list"}`, `{kind: "read", item}`, or
-  `{kind: "document", item, attempt, path}`. It changes nothing and reads what was saved last. No tool sends it yet (#1130).
+- **The request** is `item`, from pi's process only, with one `action` for each tool of the `items` extension: `find`, `read`, `create`,
+  `change`, `comment`, `edit_comment`, `stage`, and `waive` (`agent/items.rs`). It's answered by `item_answer` or `item_refused`, whose
+  message says what to do next. It asks the user nothing: permission rules decide about the tools. Documents are read as files: `read`
+  gives an attempt's folder and the paths in it.
+
+**What an agent changes** (`daemon/own_work_changes.rs`): one call is one change, applied whole or not at all.
+
+- **Names first.** The item, its parent, its neighbor in the order, a blocker, and a comment are looked up through `OwnWork` before
+  the state's lock is taken. Then the operations the user's changes go through apply them, with the project's rules. A blocker to remove
+  is one that reading the item names, and nothing else.
+- **Words replace only what was read.** `read` gives a version, a short hash of the title and text, or of a comment. An edit names it,
+  and another one is refused, with what's there now. An agent puts the two together itself. Nothing is stored for it. The answer to a
+  change has a new version only when the change wrote the words: after any other, they may be someone's the agent hasn't read.
+- **Whose words and whose decision** are said apart: `users_own_words` for a text the agent passes on, and `on_users_word` for what the
+  user decided. Without that, finishing a Task without subtasks that was worked on, waiving a blocker, and a label of the `gate` group are refused.
+  An agent's own text has the model its session's pi last reported.
+- **Files first.** Before a stage moves or an item is closed, the attempt's folder is saved, and nothing moves when that fails.
+- **Ready** keeps what the session's checkout would ship when it's on the attempt's branch, and is read later otherwise.
+- **Not here:** starting, dropping, and reopening an attempt, a blocker on a tracker, sharing, deleting, and shipping.
 
 **Issues on a tracker** (`state/trackers.rs`): each is under the connection of a project, so two projects that know one have a row
 each, read with each one's own login. Nothing reads them yet.

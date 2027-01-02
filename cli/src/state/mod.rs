@@ -113,7 +113,7 @@ pub use self::{
     relations::StatusPublication,
     runs::RunOf,
     sessions::check_draft,
-    shown_items::Showing,
+    shown_items::{FOUND, Showing, Within},
     trackers::Declined,
     transfer::{NamedFiles, check, check_copy, export, import, read_local_file, read_trust, read_workers},
     trust::{Decision, TrustAnswer, TrustKey, TrustRecord, TrustRow},

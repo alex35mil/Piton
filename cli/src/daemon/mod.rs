@@ -38,6 +38,7 @@ mod messages;
 mod models;
 mod notifications;
 mod own_work;
+mod own_work_changes;
 mod pi_files;
 mod places;
 mod preview_comments;
@@ -96,7 +97,10 @@ pub use self::{
     merge_queue::MergeTurn,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
-    own_work::{OwnBlockedBy, OwnWork, OwnWorkRefusal},
+    own_work::{More, OwnBlockedBy, OwnBlocker, OwnFound, OwnItem, OwnWork, OwnWorkRefusal},
+    own_work_changes::{
+        NewOwnItem, OwnChange, OwnChanged, OwnEdit, OwnStage, Setting, Words, comment_version, item_version,
+    },
     places::deleted_workers_source,
     project_apps::{AlwaysOffer, Asks, ProjectAppAction, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
     project_moves::ProjectMoved,
@@ -111,7 +115,7 @@ pub use self::{
     source_updates::{SourceUpdateError, SourceUpdated},
     subagents::SubagentError,
     tracker_connections::{Named, Said, Stands, TrackerStatus},
-    work_changes::WorkChange,
+    work_changes::{Side, WorkChange},
     work_feeds::WatchedWork,
     worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, Deleted, NotCleared},
 };
